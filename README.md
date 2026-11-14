@@ -4,7 +4,9 @@
 
 ## Сборка
 
-Нужны CMake, extra-cmake-modules, Qt 6, KF6 CoreAddons, I18n и XmlGui, дерево исходников Konsole той же версии, что установленный Konsole, и его версионные библиотеки.
+Нужны CMake, extra-cmake-modules, утилита `patch`, Qt 6, KF6 CoreAddons, I18n и XmlGui, дерево исходников Konsole той же версии, что установленный Konsole, и его версионные библиотеки.
+
+При настройке плагина CMake применяет `patches/konsole-session-context-menu.patch` к дереву Konsole. Патч только передаёт плагинам сигнал перед показом контекстного меню сессии. Для работы этого API нужно собрать и установить Konsole из пропатченного дерева, а плагин слинковать с его библиотеками.
 
 ```sh
 cmake -S . -B build -G Ninja \

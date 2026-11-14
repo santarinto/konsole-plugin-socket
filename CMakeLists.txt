@@ -11,7 +11,49 @@ if(NOT KONSOLE_SOURCE_DIR)
     message(FATAL_ERROR "Set KONSOLE_SOURCE_DIR to the Konsole source tree")
 endif()
 
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KONSOLE_SOURCE_DIR}/CMakeLists.txt")
+find_program(PATCH_EXECUTABLE NAMES patch)
+if(NOT PATCH_EXECUTABLE)
+    message(FATAL_ERROR "The patch utility is required to patch Konsole")
+endif()
+set(KONSOLE_CONTEXT_MENU_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/patches/konsole-session-context-menu.patch")
+execute_process(
+    COMMAND "${PATCH_EXECUTABLE}" -p1 --forward --dry-run
+    INPUT_FILE "${KONSOLE_CONTEXT_MENU_PATCH}"
+    WORKING_DIRECTORY "${KONSOLE_SOURCE_DIR}"
+    RESULT_VARIABLE PATCH_DRY_RUN_RESULT
+    OUTPUT_VARIABLE PATCH_DRY_RUN_OUTPUT
+    ERROR_VARIABLE PATCH_DRY_RUN_ERROR
+)
+if(PATCH_DRY_RUN_RESULT EQUAL 0)
+    execute_process(
+        COMMAND "${PATCH_EXECUTABLE}" -p1 --forward
+        INPUT_FILE "${KONSOLE_CONTEXT_MENU_PATCH}"
+        WORKING_DIRECTORY "${KONSOLE_SOURCE_DIR}"
+        RESULT_VARIABLE PATCH_RESULT
+        OUTPUT_VARIABLE PATCH_OUTPUT
+        ERROR_VARIABLE PATCH_ERROR
+    )
+    if(NOT PATCH_RESULT EQUAL 0)
+        message(FATAL_ERROR "Could not patch Konsole: ${PATCH_OUTPUT}${PATCH_ERROR}")
+    endif()
+    message(STATUS "Applied the Konsole session context menu patch")
+else()
+    execute_process(
+        COMMAND "${PATCH_EXECUTABLE}" -p1 --reverse --dry-run
+        INPUT_FILE "${KONSOLE_CONTEXT_MENU_PATCH}"
+        WORKING_DIRECTORY "${KONSOLE_SOURCE_DIR}"
+        RESULT_VARIABLE PATCH_REVERSE_RESULT
+        OUTPUT_VARIABLE PATCH_REVERSE_OUTPUT
+        ERROR_VARIABLE PATCH_REVERSE_ERROR
+    )
+    if(PATCH_REVERSE_RESULT EQUAL 0)
+        message(STATUS "Konsole session context menu patch is already applied")
+    else()
+        message(FATAL_ERROR "Konsole is incompatible with the context menu patch: ${PATCH_DRY_RUN_OUTPUT}${PATCH_DRY_RUN_ERROR}${PATCH_REVERSE_OUTPUT}${PATCH_REVERSE_ERROR}")
+    endif()
+endif()
+
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KONSOLE_CONTEXT_MENU_PATCH}" "${KONSOLE_SOURCE_DIR}/CMakeLists.txt")
 file(READ "${KONSOLE_SOURCE_DIR}/CMakeLists.txt" KONSOLE_CMAKE)
 string(REGEX MATCH "set\\(RELEASE_SERVICE_VERSION_MAJOR \"([0-9]+)\"\\)" _ "${KONSOLE_CMAKE}")
 set(KONSOLE_VERSION_MAJOR "${CMAKE_MATCH_1}")

@@ -1,0 +1,65 @@
+--- a/src/MainWindow.cpp
++++ b/src/MainWindow.cpp
+@@ -339,6 +339,7 @@
+     updateProgress();
+
+     for (IKonsolePlugin *plugin : _plugins) {
++        connect(controller, &Konsole::SessionController::contextMenuAboutToShow, plugin, &IKonsolePlugin::sessionContextMenuAboutToShow, Qt::UniqueConnection);
+         plugin->activeViewChanged(controller, this);
+     }
+ }
+--- a/src/pluginsystem/IKonsolePlugin.h
++++ b/src/pluginsystem/IKonsolePlugin.h
+@@ -19,6 +19,8 @@
+
+ #include "konsoleapp_export.h"
+
++class QMenu;
++
+ namespace Konsole
+ {
+ class MainWindow;
+@@ -45,6 +47,13 @@
+         return {};
+     }
+
++public Q_SLOTS:
++    virtual void sessionContextMenuAboutToShow(SessionController *controller, QMenu *menu)
++    {
++        Q_UNUSED(controller)
++        Q_UNUSED(menu)
++    }
++
+ protected:
+     void setName(const QString &pluginName);
+
+--- a/src/session/SessionController.cpp
++++ b/src/session/SessionController.cpp
+@@ -2173,6 +2173,8 @@
+         // so we must verify to know if we need to add it or not.
+         appendHamburgerMenuIfNeeded(popup.data());
+
++        Q_EMIT contextMenuAboutToShow(this, popup.data());
++
+         // they are here.
+         // qDebug() << popup->actions().indexOf(contentActions[0]) << popup->actions().indexOf(contentActions[1]) << popup->actions()[3];
+         QAction *chosen = popup->exec(QCursor::pos());
+--- a/src/session/SessionController.h
++++ b/src/session/SessionController.h
+@@ -27,6 +27,7 @@
+ #include "konsoleprivate_export.h"
+
+ class QAction;
++class QMenu;
+ class QTextCodec;
+ class QKeyEvent;
+ class QTimer;
+@@ -176,6 +177,8 @@
+
+     void rawTitleChanged();
+
++    void contextMenuAboutToShow(SessionController *controller, QMenu *menu);
++
+     /*
+      * Emitted when the user requests to split the view from the context menu.
+      */
