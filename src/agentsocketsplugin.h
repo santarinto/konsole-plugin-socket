@@ -2,6 +2,8 @@
 
 #include <pluginsystem/IKonsolePlugin.h>
 
+class QMenu;
+
 namespace Konsole
 {
 class SessionController;
@@ -16,4 +18,7 @@ public:
 
     void createWidgetsForMainWindow(Konsole::MainWindow *mainWindow) override;
     void activeViewChanged(Konsole::SessionController *controller, Konsole::MainWindow *mainWindow) override;
+
+public Q_SLOTS:
+    void sessionContextMenuAboutToShow(Konsole::SessionController *controller, QMenu *menu) override;
 };
