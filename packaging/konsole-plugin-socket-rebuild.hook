@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = konsole
+
+[Action]
+Description = Rebuilding Konsole Agent Sockets plugin...
+When = PostTransaction
+Exec = /usr/bin/cmake --build /var/lib/konsole-plugin-socket/build --target install
+Depends = cmake
