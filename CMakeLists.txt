@@ -93,7 +93,7 @@ include(KDEInstallDirs)
 include(KDECMakeSettings)
 include(KDECompilerSettings NO_POLICY_SCOPE)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core DBus Widgets)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core DBus Network Widgets)
 find_package(KF6 6.0 REQUIRED COMPONENTS CoreAddons I18n XmlGui)
 
 configure_file(src/konsole_agentsockets.in.json konsole_agentsockets.json @ONLY)
@@ -108,6 +108,8 @@ file(COPY "${KONSOLE_SOURCE_DIR}/src/characters" DESTINATION "${CMAKE_CURRENT_BI
 
 kcoreaddons_add_plugin(konsole_agentsocketsplugin
     SOURCES
+        src/agentsessionbridge.cpp
+        src/agentsessionbridge.h
         src/agentruntime.cpp
         src/agentruntime.h
         src/agentsocketsplugin.cpp
@@ -123,6 +125,7 @@ target_include_directories(konsole_agentsocketsplugin PRIVATE
 target_link_libraries(konsole_agentsocketsplugin PRIVATE
     Qt6::Core
     Qt6::DBus
+    Qt6::Network
     Qt6::Widgets
     KF6::CoreAddons
     KF6::I18n
