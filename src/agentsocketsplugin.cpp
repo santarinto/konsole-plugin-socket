@@ -1,5 +1,6 @@
 #include "agentsocketsplugin.h"
 
+#include "agentruntime.h"
 #include "session/SessionController.h"
 #include "terminalDisplay/TerminalDisplay.h"
 
@@ -17,6 +18,14 @@ AgentSocketsPlugin::AgentSocketsPlugin(QObject *parent, const QVariantList &args
 {
     setName(QStringLiteral("AgentSockets"));
     qCDebug(agentSocketsLog) << "Agent Sockets plugin loaded";
+
+    QString runtimeRoot;
+    QString error;
+    if (AgentRuntime::ensureRoot(&runtimeRoot, &error)) {
+        AgentRuntime::cleanupStaleEntries(runtimeRoot);
+    } else {
+        qCDebug(agentSocketsLog) << error;
+    }
 }
 
 void AgentSocketsPlugin::createWidgetsForMainWindow(Konsole::MainWindow *mainWindow)

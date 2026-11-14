@@ -108,6 +108,8 @@ file(COPY "${KONSOLE_SOURCE_DIR}/src/characters" DESTINATION "${CMAKE_CURRENT_BI
 
 kcoreaddons_add_plugin(konsole_agentsocketsplugin
     SOURCES
+        src/agentruntime.cpp
+        src/agentruntime.h
         src/agentsocketsplugin.cpp
         src/agentsocketsplugin.h
     INSTALL_NAMESPACE "konsoleplugins"
