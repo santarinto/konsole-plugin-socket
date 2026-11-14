@@ -1,0 +1,8 @@
+{
+    "KPlugin": {
+        "Id": "org.kde.konsole.agentsockets",
+        "Name": "Agent Sockets",
+        "Version": "@KONSOLE_PLUGIN_VERSION@",
+        "EnabledByDefault": true
+    }
+}
