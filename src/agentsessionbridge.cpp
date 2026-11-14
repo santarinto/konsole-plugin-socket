@@ -39,11 +39,12 @@ bool AgentSessionBridge::start(QString *error)
         return false;
     }
 
-    _directoryPath = _runtimeRoot + QStringLiteral("/%1").arg(_controller->session()->sessionId());
-    if (!QDir(_runtimeRoot).mkdir(_directoryPath)) {
-        *error = QStringLiteral("Не удалось создать каталог %1").arg(_directoryPath);
+    const QString directoryPath = _runtimeRoot + QStringLiteral("/%1").arg(_controller->session()->sessionId());
+    if (!QDir(_runtimeRoot).mkdir(directoryPath)) {
+        *error = QStringLiteral("Не удалось создать каталог %1").arg(directoryPath);
         return false;
     }
+    _directoryPath = directoryPath;
     if (!QFile::setPermissions(_directoryPath, QFileDevice::ReadUser | QFileDevice::WriteUser | QFileDevice::ExeUser)) {
         return failStart(QStringLiteral("Не удалось установить права 0700 на %1").arg(_directoryPath), error);
     }
