@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalSocket>
 #include <QLoggingCategory>
 #include <QSaveFile>
 
@@ -21,6 +22,12 @@ AgentSessionBridge::AgentSessionBridge(Konsole::SessionController *controller, c
     , _inServer(this)
     , _outServer(this)
 {
+    connect(&_inServer, &QLocalServer::newConnection, this, [this]() {
+        acceptPending(&_inServer, _inClients);
+    });
+    connect(&_outServer, &QLocalServer::newConnection, this, [this]() {
+        acceptPending(&_outServer, _outClients);
+    });
     updateController(controller);
 }
 
@@ -86,12 +93,40 @@ void AgentSessionBridge::stop()
     if (!_directoryPath.isEmpty()) {
         QFile::remove(_directoryPath + QStringLiteral("/meta.json"));
     }
+
+    const QByteArray bye = QByteArrayLiteral("{\"type\":\"bye\"}\n");
+    const auto inClients = _inClients;
+    for (auto *client : inClients) {
+        client->write(bye);
+        client->flush();
+        client->disconnectFromServer();
+    }
+    const auto outClients = _outClients;
+    for (auto *client : outClients) {
+        client->write(bye);
+        client->flush();
+        client->disconnectFromServer();
+    }
+    _inClients.clear();
+    _outClients.clear();
     _inServer.close();
     _outServer.close();
     _started = false;
     if (!_directoryPath.isEmpty()) {
         QDir(_directoryPath).removeRecursively();
         _directoryPath.clear();
+    }
+}
+
+void AgentSessionBridge::acceptPending(QLocalServer *server, QList<QLocalSocket *> &clients)
+{
+    while (server->hasPendingConnections()) {
+        auto *client = server->nextPendingConnection();
+        clients.append(client);
+        connect(client, &QLocalSocket::disconnected, this, [this, client, &clients]() {
+            clients.removeAll(client);
+            client->deleteLater();
+        });
     }
 }
 
