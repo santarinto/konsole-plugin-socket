@@ -6,6 +6,7 @@
 #include "session/SessionController.h"
 #include "terminalDisplay/TerminalDisplay.h"
 
+#include <KAcceleratorManager>
 #include <KPluginFactory>
 #include <QAction>
 #include <QLoggingCategory>
@@ -54,6 +55,8 @@ void AgentSocketsPlugin::sessionContextMenuAboutToShow(Konsole::SessionControlle
     if (!controller || !controller->session() || !controller->view() || !menu) {
         return;
     }
+
+    KAcceleratorManager::setNoAccel(menu);
 
     auto *session = controller->session().data();
     auto view = controller->view();
