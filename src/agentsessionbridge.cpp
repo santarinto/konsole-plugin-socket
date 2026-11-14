@@ -17,7 +17,6 @@ Q_LOGGING_CATEGORY(agentSessionBridgeLog, "org.kde.konsole.agentsockets")
 
 AgentSessionBridge::AgentSessionBridge(Konsole::SessionController *controller, const QString &runtimeRoot, QObject *parent)
     : QObject(parent)
-    , _controller(controller)
     , _runtimeRoot(runtimeRoot)
     , _inServer(this)
     , _outServer(this)
