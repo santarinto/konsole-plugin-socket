@@ -2,10 +2,16 @@
 
 #include <pluginsystem/IKonsolePlugin.h>
 
+#include <QHash>
+#include <QPointer>
+
+class QAction;
 class QMenu;
+class AgentSessionBridge;
 
 namespace Konsole
 {
+class Session;
 class SessionController;
 }
 
@@ -21,4 +27,14 @@ public:
 
 public Q_SLOTS:
     void sessionContextMenuAboutToShow(Konsole::SessionController *controller, QMenu *menu) override;
+
+private:
+    void setBridgeEnabled(Konsole::SessionController *controller, bool enabled);
+    void removeBridge(Konsole::Session *session);
+    void updateActions(Konsole::Session *session);
+
+    QString _runtimeRoot;
+    QString _runtimeError;
+    QHash<Konsole::Session *, AgentSessionBridge *> _bridges;
+    QHash<Konsole::Session *, QList<QPointer<QAction>>> _actions;
 };
