@@ -1,5 +1,7 @@
 #pragma once
 
+#include "agentinputhandler.h"
+
 #include <QLocalServer>
 #include <QPointer>
 #include <QString>
@@ -33,13 +35,14 @@ private:
     bool failStart(const QString &message, QString *error);
     bool writeMetadata(QString *error);
     void acceptPending(QLocalServer *server, QList<QLocalSocket *> &clients);
+    void acceptInput();
 
     QPointer<Konsole::SessionController> _controller;
     QString _runtimeRoot;
     QString _directoryPath;
     QLocalServer _inServer;
     QLocalServer _outServer;
-    QList<QLocalSocket *> _inClients;
     QList<QLocalSocket *> _outClients;
+    AgentInputHandler _input;
     bool _started = false;
 };

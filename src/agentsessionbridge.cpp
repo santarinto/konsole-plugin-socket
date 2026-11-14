@@ -21,10 +21,9 @@ AgentSessionBridge::AgentSessionBridge(Konsole::SessionController *controller, c
     , _runtimeRoot(runtimeRoot)
     , _inServer(this)
     , _outServer(this)
+    , _input(this)
 {
-    connect(&_inServer, &QLocalServer::newConnection, this, [this]() {
-        acceptPending(&_inServer, _inClients);
-    });
+    connect(&_inServer, &QLocalServer::newConnection, this, &AgentSessionBridge::acceptInput);
     connect(&_outServer, &QLocalServer::newConnection, this, [this]() {
         acceptPending(&_outServer, _outClients);
     });
@@ -95,19 +94,13 @@ void AgentSessionBridge::stop()
     }
 
     const QByteArray bye = QByteArrayLiteral("{\"type\":\"bye\"}\n");
-    const auto inClients = _inClients;
-    for (auto *client : inClients) {
-        client->write(bye);
-        client->flush();
-        client->disconnectFromServer();
-    }
+    _input.stop();
     const auto outClients = _outClients;
     for (auto *client : outClients) {
         client->write(bye);
         client->flush();
         client->disconnectFromServer();
     }
-    _inClients.clear();
     _outClients.clear();
     _inServer.close();
     _outServer.close();
@@ -130,8 +123,16 @@ void AgentSessionBridge::acceptPending(QLocalServer *server, QList<QLocalSocket 
     }
 }
 
+void AgentSessionBridge::acceptInput()
+{
+    while (_inServer.hasPendingConnections()) {
+        _input.acceptClient(_inServer.nextPendingConnection());
+    }
+}
+
 void AgentSessionBridge::updateController(Konsole::SessionController *controller)
 {
+    _input.setController(controller);
     if (_controller == controller) {
         updateMetadata();
         return;
