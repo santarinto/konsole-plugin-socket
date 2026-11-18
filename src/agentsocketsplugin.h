@@ -13,7 +13,7 @@ namespace Konsole
 {
 class Session;
 class SessionController;
-class TabbedViewContainer;
+class ViewSplitter;
 class ViewManager;
 }
 
@@ -31,7 +31,7 @@ private:
     void registerViewManager(Konsole::ViewManager *manager);
     void scheduleViewManagerUpdate(Konsole::ViewManager *manager);
     void updateViewManager(Konsole::ViewManager *manager);
-    void watchContainer(Konsole::TabbedViewContainer *container, Konsole::ViewManager *manager);
+    void watchSplitter(Konsole::ViewSplitter *container, Konsole::ViewManager *manager);
     void ensureControllerAction(Konsole::SessionController *controller);
     void setBridgeEnabled(Konsole::SessionController *controller, bool enabled);
     void removeBridge(Konsole::Session *session);
@@ -40,7 +40,7 @@ private:
     QString _runtimeRoot;
     QString _runtimeError;
     QHash<Konsole::ViewManager *, QList<QAction *>> _externalActions;
-    QSet<Konsole::TabbedViewContainer *> _watchedContainers;
+    QSet<Konsole::ViewSplitter *> _watchedSplitters;
     QHash<Konsole::Session *, AgentSessionBridge *> _bridges;
     QHash<Konsole::Session *, QList<QPointer<QAction>>> _actions;
 };

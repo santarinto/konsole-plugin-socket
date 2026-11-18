@@ -8,6 +8,7 @@
 #include "session/SessionController.h"
 #include "terminalDisplay/TerminalDisplay.h"
 #include "widgets/ViewContainer.h"
+#include "widgets/ViewSplitter.h"
 
 #include <KPluginFactory>
 #include <QAction>
@@ -102,7 +103,9 @@ void AgentSocketsPlugin::updateViewManager(Konsole::ViewManager *manager)
         return;
     }
 
-    watchContainer(manager->activeContainer(), manager);
+    if (auto *container = manager->activeContainer()) {
+        watchSplitter(container->activeViewSplitter(), manager);
+    }
     QList<Konsole::SessionController *> controllers;
     if (auto *activeController = manager->activeViewController()) {
         controllers.append(activeController);
@@ -137,21 +140,21 @@ void AgentSocketsPlugin::updateViewManager(Konsole::ViewManager *manager)
     }
 }
 
-void AgentSocketsPlugin::watchContainer(Konsole::TabbedViewContainer *container, Konsole::ViewManager *manager)
+void AgentSocketsPlugin::watchSplitter(Konsole::ViewSplitter *splitter, Konsole::ViewManager *manager)
 {
-    if (!container || !manager || _watchedContainers.contains(container)) {
+    if (!splitter || !manager || _watchedSplitters.contains(splitter)) {
         return;
     }
 
-    _watchedContainers.insert(container);
+    _watchedSplitters.insert(splitter);
     const QPointer<Konsole::ViewManager> guardedManager(manager);
-    connect(container, &Konsole::TabbedViewContainer::terminalDisplayDropped, this, [this, guardedManager]() {
+    connect(splitter, &Konsole::ViewSplitter::terminalDisplayDropped, this, [this, guardedManager]() {
         if (guardedManager) {
             scheduleViewManagerUpdate(guardedManager);
         }
     });
-    connect(container, &QObject::destroyed, this, [this, container]() {
-        _watchedContainers.remove(container);
+    connect(splitter, &QObject::destroyed, this, [this, splitter]() {
+        _watchedSplitters.remove(splitter);
     });
 }
 
