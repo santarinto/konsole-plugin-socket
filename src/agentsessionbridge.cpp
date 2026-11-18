@@ -152,6 +152,33 @@ void AgentSessionBridge::updateController(Konsole::SessionController *controller
     connect(_controller, &Konsole::SessionController::rawTitleChanged, this, &AgentSessionBridge::updateMetadata);
     connect(_controller, &Konsole::SessionController::titleChanged, this, &AgentSessionBridge::updateMetadata);
     connect(_controller, &Konsole::SessionController::currentDirectoryChanged, this, &AgentSessionBridge::updateMetadata);
+    const QPointer<Konsole::Session> session = _controller->session();
+    auto *expiredController = _controller.data();
+    connect(_controller, &QObject::destroyed, this, [this, session, expiredController]() {
+        if (!session) {
+            updateController(nullptr);
+            return;
+        }
+        Konsole::SessionController *fallback = nullptr;
+        const auto views = session->views();
+        for (auto *view : views) {
+            if (!view) {
+                continue;
+            }
+            auto *candidate = view->sessionController();
+            if (!candidate || candidate == expiredController) {
+                continue;
+            }
+            if (view->hasFocus()) {
+                fallback = candidate;
+                break;
+            }
+            if (!fallback) {
+                fallback = candidate;
+            }
+        }
+        updateController(fallback);
+    });
     if (_controller->view()) {
         connect(_controller->view(), &Konsole::TerminalDisplay::changedContentSizeSignal, this, &AgentSessionBridge::updateMetadata);
     }
