@@ -102,6 +102,7 @@ target_include_directories(konsole_agentsocketsplugin PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}"
     "${CMAKE_CURRENT_BINARY_DIR}/generated"
     "${KONSOLE_SOURCE_DIR}/src"
+    # ScreenWindow.h includes ../characters/Character.h; this resolves it to src/characters.
     "${KONSOLE_SOURCE_DIR}/src/terminalDisplay"
 )
 target_link_libraries(konsole_agentsocketsplugin PRIVATE
