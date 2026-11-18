@@ -122,6 +122,8 @@ wait_for_bye() {
 start_out() {
     socat -u UNIX-CONNECT:"$1/out" CREATE:"$2" &
     OUT_PID=$!
+    sleep 0.3
+    kill -0 "$OUT_PID" 2>/dev/null || fail "out-клиент не подключился к $1/out"
 }
 
 stop_out() {
