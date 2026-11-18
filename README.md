@@ -52,6 +52,20 @@ QA_BUILD_DIR="$PWD/build" qa/stock-konsole-xvfb.sh
 
 ## Пересборка после обновления Konsole
 
-`packaging/konsole-plugin-socket-rebuild.hook` предназначен для `/etc/pacman.d/hooks/`. Он запускает `cmake --build /var/lib/konsole-plugin-socket/build --target install` после обновления пакета `konsole`.
+После обновления Konsole создайте source cache по новому тегу и зафиксируйте его SHA в README:
 
-Ставьте hook только если сборка заранее настроена именно в `/var/lib/konsole-plugin-socket/build` с установкой в `/usr`, а source cache обновляется вместе с системным пакетом Konsole. Иначе измените путь в `Exec` либо пересобирайте вручную: старое дерево исходников после обновления даст старую `MAJOR.MINOR`, и Konsole молча не загрузит плагин.
+```sh
+KONSOLE_VERSION=$(konsole --version | awk '{print $2}')
+KONSOLE_SOURCE_DIR="$HOME/.cache/konsole-plugin-socket/konsole-$KONSOLE_VERSION"
+git clone --depth 1 --branch "v$KONSOLE_VERSION" \
+    https://invent.kde.org/utilities/konsole.git "$KONSOLE_SOURCE_DIR"
+git -C "$KONSOLE_SOURCE_DIR" rev-parse HEAD
+```
+
+Затем используйте чистый build-dir и новый путь к кешу:
+
+```sh
+rm -rf build
+cmake -S . -B build -G Ninja -DKONSOLE_SOURCE_DIR="$KONSOLE_SOURCE_DIR"
+cmake --build build
+```
