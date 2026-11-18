@@ -38,6 +38,7 @@ private:
     void acceptInput();
 
     QPointer<Konsole::SessionController> _controller;
+    QPointer<Konsole::TerminalDisplay> _view;
     QString _runtimeRoot;
     QString _directoryPath;
     QLocalServer _inServer;

@@ -140,11 +140,12 @@ void AgentSessionBridge::updateController(Konsole::SessionController *controller
 
     if (_controller) {
         disconnect(_controller, nullptr, this, nullptr);
-        if (_controller->view()) {
-            disconnect(_controller->view(), nullptr, this, nullptr);
-        }
+    }
+    if (_view) {
+        disconnect(_view, nullptr, this, nullptr);
     }
     _controller = controller;
+    _view = _controller ? _controller->view() : nullptr;
     if (!_controller) {
         return;
     }
@@ -179,8 +180,8 @@ void AgentSessionBridge::updateController(Konsole::SessionController *controller
         }
         updateController(fallback);
     });
-    if (_controller->view()) {
-        connect(_controller->view(), &Konsole::TerminalDisplay::changedContentSizeSignal, this, &AgentSessionBridge::updateMetadata);
+    if (_view) {
+        connect(_view, &Konsole::TerminalDisplay::changedContentSizeSignal, this, &AgentSessionBridge::updateMetadata);
     }
 }
 
