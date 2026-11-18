@@ -2,17 +2,18 @@
 
 #include "agentruntime.h"
 #include "agentsessionbridge.h"
+#include "MainWindow.h"
+#include "ViewManager.h"
 #include "session/Session.h"
 #include "session/SessionController.h"
 #include "terminalDisplay/TerminalDisplay.h"
 
-#include <KAcceleratorManager>
 #include <KPluginFactory>
 #include <QAction>
 #include <QLoggingCategory>
-#include <QMenu>
 #include <QMessageBox>
 #include <QSignalBlocker>
+#include <QTimer>
 
 Q_LOGGING_CATEGORY(agentSocketsLog, "org.kde.konsole.agentsockets")
 
@@ -33,13 +34,18 @@ AgentSocketsPlugin::AgentSocketsPlugin(QObject *parent, const QVariantList &args
 
 void AgentSocketsPlugin::createWidgetsForMainWindow(Konsole::MainWindow *mainWindow)
 {
-    Q_UNUSED(mainWindow)
     qCDebug(agentSocketsLog) << "Agent Sockets plugin registered for a main window";
+    if (mainWindow) {
+        registerViewManager(mainWindow->viewManager());
+    }
 }
 
 void AgentSocketsPlugin::activeViewChanged(Konsole::SessionController *controller, Konsole::MainWindow *mainWindow)
 {
-    Q_UNUSED(mainWindow)
+    if (mainWindow) {
+        registerViewManager(mainWindow->viewManager());
+        scheduleViewManagerUpdate(mainWindow->viewManager());
+    }
     if (!controller || !controller->session()) {
         return;
     }
@@ -50,41 +56,112 @@ void AgentSocketsPlugin::activeViewChanged(Konsole::SessionController *controlle
     }
 }
 
-void AgentSocketsPlugin::sessionContextMenuAboutToShow(Konsole::SessionController *controller, QMenu *menu)
+void AgentSocketsPlugin::registerViewManager(Konsole::ViewManager *manager)
 {
-    if (!controller || !controller->session() || !controller->view() || !menu) {
+    if (!manager || _externalActions.contains(manager)) {
         return;
     }
 
-    KAcceleratorManager::setNoAccel(menu);
+    _externalActions.insert(manager, {});
+    const QPointer<Konsole::ViewManager> guardedManager(manager);
+    connect(manager, &Konsole::ViewManager::contextMenuAdditionalActionsChanged, this,
+            [this, guardedManager](const QList<QAction *> &extension) {
+                if (!guardedManager) {
+                    return;
+                }
+                auto *manager = guardedManager.data();
+                _externalActions[manager] = extension;
+                updateViewManager(manager);
+            },
+            Qt::QueuedConnection);
+    connect(manager, &QObject::destroyed, this, [this, manager]() {
+        _externalActions.remove(manager);
+    });
+    scheduleViewManagerUpdate(manager);
+}
+
+void AgentSocketsPlugin::scheduleViewManagerUpdate(Konsole::ViewManager *manager)
+{
+    const QPointer<Konsole::ViewManager> guardedManager(manager);
+    QTimer::singleShot(0, this, [this, guardedManager]() {
+        if (guardedManager) {
+            updateViewManager(guardedManager);
+        }
+    });
+}
+
+void AgentSocketsPlugin::updateViewManager(Konsole::ViewManager *manager)
+{
+    if (!manager) {
+        return;
+    }
+
+    QList<Konsole::SessionController *> controllers;
+    if (auto *activeController = manager->activeViewController()) {
+        controllers.append(activeController);
+    }
+    const auto sessions = manager->sessions();
+    for (auto *session : sessions) {
+        if (!session) {
+            continue;
+        }
+        const auto views = session->views();
+        for (auto *view : views) {
+            if (!view) {
+                continue;
+            }
+            auto *controller = view->sessionController();
+            if (controller && controller->parent() == manager && !controllers.contains(controller)) {
+                controllers.append(controller);
+            }
+        }
+    }
+
+    for (auto *controller : controllers) {
+        ensureControllerAction(controller);
+        auto *action = controller->findChild<QAction *>(QStringLiteral("agent-sockets"), Qt::FindDirectChildrenOnly);
+        if (!action) {
+            continue;
+        }
+        auto actions = _externalActions.value(manager);
+        actions.removeAll(action);
+        actions.append(action);
+        controller->setContextMenuAdditionalActions(actions);
+    }
+}
+
+void AgentSocketsPlugin::ensureControllerAction(Konsole::SessionController *controller)
+{
+    if (!controller || !controller->session() || !controller->view()) {
+        return;
+    }
+    if (controller->findChild<QAction *>(QStringLiteral("agent-sockets"), Qt::FindDirectChildrenOnly)) {
+        return;
+    }
 
     auto *session = controller->session().data();
-    auto view = controller->view();
-    auto *action = view->findChild<QAction *>(QStringLiteral("agent-sockets"), Qt::FindDirectChildrenOnly);
-    if (!action) {
-        const bool firstAction = !_actions.contains(session);
-        action = new QAction(QStringLiteral("Сокеты агента"), view);
-        action->setObjectName(QStringLiteral("agent-sockets"));
-        action->setCheckable(true);
-        _actions[session].append(action);
-        if (firstAction) {
-            connect(session, &QObject::destroyed, this, [this, session]() {
-                removeBridge(session);
-            });
+    const bool firstAction = !_actions.contains(session);
+    auto *action = new QAction(QStringLiteral("Сокеты агента"), controller);
+    action->setObjectName(QStringLiteral("agent-sockets"));
+    action->setCheckable(true);
+    _actions[session].append(action);
+    if (firstAction) {
+        connect(session, &QObject::destroyed, this, [this, session]() {
+            removeBridge(session);
+        });
+    }
+    const QPointer<Konsole::SessionController> guardedController(controller);
+    connect(action, &QAction::toggled, this, [this, guardedController](bool checked) {
+        if (guardedController) {
+            setBridgeEnabled(guardedController, checked);
         }
-        connect(action, &QAction::toggled, this, [this, controller](bool checked) {
-            setBridgeEnabled(controller, checked);
-        });
-        connect(action, &QObject::destroyed, this, [this, session, action]() {
-            if (_actions.contains(session)) {
-                _actions[session].removeAll(action);
-            }
-        });
-    }
+    });
+    connect(action, &QObject::destroyed, this, [this, session, action]() {
+        if (_actions.contains(session)) {
+            _actions[session].removeAll(action);
+        }
+    });
     updateActions(session);
-    if (!menu->actions().contains(action)) {
-        menu->addAction(action);
-    }
 }
 
 void AgentSocketsPlugin::setBridgeEnabled(Konsole::SessionController *controller, bool enabled)

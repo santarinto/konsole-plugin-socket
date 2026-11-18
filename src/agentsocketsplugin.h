@@ -6,13 +6,13 @@
 #include <QPointer>
 
 class QAction;
-class QMenu;
 class AgentSessionBridge;
 
 namespace Konsole
 {
 class Session;
 class SessionController;
+class ViewManager;
 }
 
 class AgentSocketsPlugin final : public Konsole::IKonsolePlugin
@@ -25,16 +25,18 @@ public:
     void createWidgetsForMainWindow(Konsole::MainWindow *mainWindow) override;
     void activeViewChanged(Konsole::SessionController *controller, Konsole::MainWindow *mainWindow) override;
 
-public Q_SLOTS:
-    void sessionContextMenuAboutToShow(Konsole::SessionController *controller, QMenu *menu) override;
-
 private:
+    void registerViewManager(Konsole::ViewManager *manager);
+    void scheduleViewManagerUpdate(Konsole::ViewManager *manager);
+    void updateViewManager(Konsole::ViewManager *manager);
+    void ensureControllerAction(Konsole::SessionController *controller);
     void setBridgeEnabled(Konsole::SessionController *controller, bool enabled);
     void removeBridge(Konsole::Session *session);
     void updateActions(Konsole::Session *session);
 
     QString _runtimeRoot;
     QString _runtimeError;
+    QHash<Konsole::ViewManager *, QList<QAction *>> _externalActions;
     QHash<Konsole::Session *, AgentSessionBridge *> _bridges;
     QHash<Konsole::Session *, QList<QPointer<QAction>>> _actions;
 };
