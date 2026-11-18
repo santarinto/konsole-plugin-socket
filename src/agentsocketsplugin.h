@@ -4,7 +4,6 @@
 
 #include <QHash>
 #include <QPointer>
-#include <QSet>
 
 class QAction;
 class AgentSessionBridge;
@@ -40,7 +39,6 @@ private:
     QString _runtimeRoot;
     QString _runtimeError;
     QHash<Konsole::ViewManager *, QList<QAction *>> _externalActions;
-    QSet<Konsole::ViewSplitter *> _watchedSplitters;
     QHash<Konsole::Session *, AgentSessionBridge *> _bridges;
     QHash<Konsole::Session *, QList<QPointer<QAction>>> _actions;
 };

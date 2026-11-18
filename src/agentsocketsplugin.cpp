@@ -142,19 +142,16 @@ void AgentSocketsPlugin::updateViewManager(Konsole::ViewManager *manager)
 
 void AgentSocketsPlugin::watchSplitter(Konsole::ViewSplitter *splitter, Konsole::ViewManager *manager)
 {
-    if (!splitter || !manager || _watchedSplitters.contains(splitter)) {
+    if (!splitter || !manager) {
         return;
     }
 
-    _watchedSplitters.insert(splitter);
     const QPointer<Konsole::ViewManager> guardedManager(manager);
+    disconnect(splitter, &Konsole::ViewSplitter::terminalDisplayDropped, this, nullptr);
     connect(splitter, &Konsole::ViewSplitter::terminalDisplayDropped, this, [this, guardedManager]() {
         if (guardedManager) {
             scheduleViewManagerUpdate(guardedManager);
         }
-    });
-    connect(splitter, &QObject::destroyed, this, [this, splitter]() {
-        _watchedSplitters.remove(splitter);
     });
 }
 
