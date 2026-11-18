@@ -7,6 +7,7 @@
 #include "session/Session.h"
 #include "session/SessionController.h"
 #include "terminalDisplay/TerminalDisplay.h"
+#include "widgets/ViewContainer.h"
 
 #include <KPluginFactory>
 #include <QAction>
@@ -101,6 +102,7 @@ void AgentSocketsPlugin::updateViewManager(Konsole::ViewManager *manager)
         return;
     }
 
+    watchContainer(manager->activeContainer(), manager);
     QList<Konsole::SessionController *> controllers;
     if (auto *activeController = manager->activeViewController()) {
         controllers.append(activeController);
@@ -133,6 +135,24 @@ void AgentSocketsPlugin::updateViewManager(Konsole::ViewManager *manager)
         actions.append(action);
         controller->setContextMenuAdditionalActions(actions);
     }
+}
+
+void AgentSocketsPlugin::watchContainer(Konsole::TabbedViewContainer *container, Konsole::ViewManager *manager)
+{
+    if (!container || !manager || _watchedContainers.contains(container)) {
+        return;
+    }
+
+    _watchedContainers.insert(container);
+    const QPointer<Konsole::ViewManager> guardedManager(manager);
+    connect(container, &Konsole::TabbedViewContainer::terminalDisplayDropped, this, [this, guardedManager]() {
+        if (guardedManager) {
+            scheduleViewManagerUpdate(guardedManager);
+        }
+    });
+    connect(container, &QObject::destroyed, this, [this, container]() {
+        _watchedContainers.remove(container);
+    });
 }
 
 void AgentSocketsPlugin::ensureControllerAction(Konsole::SessionController *controller)
