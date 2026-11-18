@@ -50,7 +50,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for command in Xvfb xdotool socat konsole; do
+for command in Xvfb xdotool socat konsole qdbus6 realpath; do
     command -v "$command" >/dev/null || fail "не найдена команда $command"
 done
 [[ -f $BUILD_DIR/konsoleplugins/konsole_agentsocketsplugin.so ]] || fail "плагин не собран в $BUILD_DIR"
@@ -92,6 +92,11 @@ for _ in {1..100}; do
 done
 [[ -n $WINDOW_ID ]] || fail "окно Konsole не появилось"
 xdotool_qa windowfocus "$WINDOW_ID"
+
+expected_plugin=$(realpath "$BUILD_DIR/konsoleplugins/konsole_agentsocketsplugin.so")
+mapfile -t loaded_plugins < <(awk '$6 ~ /konsole_agentsocketsplugin[.]so$/ {print $6}' "/proc/$KONSOLE_PID/maps" | sort -u)
+[[ ${#loaded_plugins[@]} -eq 1 ]] || fail "ожидалась одна загруженная копия плагина, найдено: ${#loaded_plugins[@]}"
+[[ ${loaded_plugins[0]} == "$expected_plugin" ]] || fail "загружена другая копия плагина: ${loaded_plugins[0]}"
 
 wait_for_path() {
     for _ in {1..50}; do
@@ -175,13 +180,12 @@ sleep 0.2
 xdotool_qa mousemove 550 568 click 1
 wait_for_path "$RUNTIME_ROOT/2/in"
 
-# Split: отдельная сессия, bye и очистка при закрытии.
-xdotool_qa mousemove 450 200 click 3
-sleep 0.2
-xdotool_qa mousemove 580 315
-sleep 0.7
-xdotool_qa mousemove 900 315 click 1
-sleep 1
+# Split через штатный D-Bus API: отдельная сессия, bye и очистка при закрытии.
+view_layout=$(qdbus6 "org.kde.konsole-$KONSOLE_PID" /Windows/1 org.kde.konsole.Window.viewHierarchy | tail -n 1)
+[[ $view_layout =~ \[([0-9]+)\] ]] || fail "не удалось определить активный view: $view_layout"
+view_id=${BASH_REMATCH[1]}
+qdbus6 "org.kde.konsole-$KONSOLE_PID" /Windows/1 org.kde.konsole.Window.createSplit "$view_id" true >/dev/null
+sleep 0.5
 xdotool_qa mousemove 650 200 click 3
 sleep 0.2
 xdotool_qa mousemove 750 568 click 1
