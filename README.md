@@ -2,27 +2,56 @@
 
 Внешний плагин `IKonsolePlugin` на C++20 и Qt 6. Пункт «Сокеты агента» включает для сессии каталог обнаружения, сокеты `in` и `out` и `meta.json`. Канал `in` принимает кадры `text` и `key`, а при выключении клиенты получают `bye`; кадры `out` пока не реализованы.
 
+Плагин использует штатный `SessionController::setContextMenuAdditionalActions` и работает с установленным Konsole без патча. Настройка и сборка не изменяют дерево исходников Konsole.
+
+## Source cache
+
+Нужны CMake, extra-cmake-modules, Qt 6, KF6 CoreAddons, I18n и XmlGui, дерево исходников Konsole той же версии, что установленный Konsole, и его версионные библиотеки.
+
+Для Konsole 26.08.2 source cache создаётся командами:
+
+```sh
+git clone --depth 1 --branch v26.08.2 \
+    https://invent.kde.org/utilities/konsole.git \
+    "$HOME/.cache/konsole-plugin-socket/konsole-26.08.2"
+git -C "$HOME/.cache/konsole-plugin-socket/konsole-26.08.2" rev-parse HEAD
+```
+
+Зафиксированный commit для v26.08.2: `c21993d0b73b6fe5d4c52da50b25370b40389e4e`. Перед сборкой сверяйте `HEAD` с этим SHA; для другой установленной версии используйте соответствующий тег и отдельный каталог кеша.
+
 ## Сборка
-
-Нужны CMake, extra-cmake-modules, утилита `patch`, Qt 6, KF6 CoreAddons, I18n и XmlGui, дерево исходников Konsole той же версии, что установленный Konsole, и его версионные библиотеки.
-
-При настройке плагина CMake применяет `patches/konsole-session-context-menu.patch` к дереву Konsole. Патч только передаёт плагинам сигнал перед показом контекстного меню сессии. Для работы этого API нужно собрать и установить Konsole из пропатченного дерева, а плагин слинковать с его библиотеками.
 
 ```sh
 cmake -S . -B build -G Ninja \
-    -DKONSOLE_SOURCE_DIR=/path/to/konsole \
-    -DCMAKE_INSTALL_PREFIX=/usr
+    -DKONSOLE_SOURCE_DIR="$HOME/.cache/konsole-plugin-socket/konsole-26.08.2"
 cmake --build build
+git -C "$HOME/.cache/konsole-plugin-socket/konsole-26.08.2" status --short
 ```
 
-Если библиотеки находятся не в стандартном каталоге, задайте `KONSOLE_LIBRARY_DIR`. Если ECM не установлен системно, задайте `ECM_DIR=/path/to/share/ECM/cmake`.
+Последняя команда должна ничего не выводить. Если библиотеки находятся не в стандартном каталоге, задайте `KONSOLE_LIBRARY_DIR`.
 
 Версия плагина по умолчанию берётся из `RELEASE_SERVICE_VERSION` дерева Konsole. Для проверки отказа загрузчика можно переопределить только метаданные через `KONSOLE_PLUGIN_VERSION`.
 
-Результат сборки находится в `build/konsoleplugins/konsole_agentsocketsplugin.so`. Для проверки без установки добавьте `build` в `QT_PLUGIN_PATH`. Установка выполняется в `${KDE_INSTALL_PLUGINDIR}/konsoleplugins`.
+## Запуск без установки
+
+Результат сборки находится в `build/konsoleplugins/konsole_agentsocketsplugin.so`. Konsole ищет плагины в каталоге `konsoleplugins` по путям Qt, включая `QT_PLUGIN_PATH`:
+
+```sh
+QT_PLUGIN_PATH="$PWD/build" konsole
+```
+
+Установка в `/usr`, `sudo` и сборка модифицированного Konsole не нужны. Runtime-каталоги создаются в `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<id>`.
+
+## QA
+
+`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, split, detach, `in:text`, `in:key`, `bye` и очистку runtime-каталогов. Нужны Xvfb, xdotool и socat:
+
+```sh
+QA_BUILD_DIR="$PWD/build" qa/stock-konsole-xvfb.sh
+```
 
 ## Пересборка после обновления Konsole
 
 `packaging/konsole-plugin-socket-rebuild.hook` предназначен для `/etc/pacman.d/hooks/`. Он запускает `cmake --build /var/lib/konsole-plugin-socket/build --target install` после обновления пакета `konsole`.
 
-Ставьте hook только если сборка заранее настроена именно в `/var/lib/konsole-plugin-socket/build` с установкой в `/usr`, а дерево `KONSOLE_SOURCE_DIR` обновляется вместе с системным пакетом Konsole. Иначе измените путь в `Exec` либо пересобирайте вручную: старое дерево исходников после обновления даст старую `MAJOR.MINOR`, и Konsole молча не загрузит плагин.
+Ставьте hook только если сборка заранее настроена именно в `/var/lib/konsole-plugin-socket/build` с установкой в `/usr`, а source cache обновляется вместе с системным пакетом Konsole. Иначе измените путь в `Exec` либо пересобирайте вручную: старое дерево исходников после обновления даст старую `MAJOR.MINOR`, и Konsole молча не загрузит плагин.
