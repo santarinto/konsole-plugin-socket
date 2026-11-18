@@ -74,6 +74,11 @@ void AgentSocketsPlugin::registerViewManager(Konsole::ViewManager *manager)
                 updateViewManager(manager);
             },
             Qt::QueuedConnection);
+    connect(manager, &Konsole::ViewManager::viewPropertiesChanged, this, [this, guardedManager]() {
+        if (guardedManager) {
+            scheduleViewManagerUpdate(guardedManager);
+        }
+    });
     connect(manager, &QObject::destroyed, this, [this, manager]() {
         _externalActions.remove(manager);
     });
