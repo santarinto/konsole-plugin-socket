@@ -3,6 +3,9 @@
 # Регрессионный сценарий: cross-window drag и последовательное закрытие сессий.
 # QA_BUILD_DIR выбирает плагин, QA_MODE=stock запускает контроль без плагина.
 # QA_DISPLAY меняет Xvfb-дисплей, QA_KEEP_TMP=1 сохраняет временные файлы.
+# QA_UPSTREAM_CRASH=1 отключает предварительную активацию для репро upstream SIGSEGV.
+# QA_CONTROL_MENU=open-close открывает меню и закрывает его через Esc.
+# QA_MODE=stock QA_CONTROL_MENU=stock-readonly дважды переключает штатный Read-Only.
 
 set -euo pipefail
 
@@ -348,7 +351,9 @@ source_count=$(view_count 1)
 target_count=$(view_count 2)
 printf 'DROP_COUNTS source=%s target=%s\n' "$source_count" "$target_count"
 [[ $source_count == 1 && $target_count == 3 ]] || fail "drop не дал ожидаемой раскладки"
-if [[ ${QA_FORCE_ACTIVATE:-0} == 1 ]]; then
+# Без предварительной активации открытие меню после cross-window drag
+# приводит к upstream SIGSEGV в QToolBarAreaLayoutInfo при закрытии сессий.
+if [[ ${QA_UPSTREAM_CRASH:-0} != 1 ]]; then
     xdotool_qa windowfocus "$original_window"
     xdotool_qa mousemove 450 200 click 1
     sleep "$ACTION_DELAY"
@@ -358,20 +363,39 @@ if [[ ${QA_FORCE_ACTIVATE:-0} == 1 ]]; then
 fi
 
 stage verify-drag-menu
-if [[ $MODE == plugin && ${QA_SKIP_DRAG_MENU:-0} != 1 ]]; then
-    xdotool_qa mousemove 650 500 click 3
-    sleep "$ACTION_DELAY"
-    xdotool_qa key End
-    sleep "$ACTION_DELAY"
-    xdotool_qa key Return
-    wait_for_missing "$RUNTIME_ROOT/3"
-    xdotool_qa mousemove 650 500 click 3
-    sleep "$ACTION_DELAY"
-    xdotool_qa key End
-    sleep "$ACTION_DELAY"
-    xdotool_qa key Return
-    wait_for_path "$RUNTIME_ROOT/3/in"
-fi
+case ${QA_CONTROL_MENU:-default} in
+    open-close)
+        xdotool_qa mousemove 650 500 click 3
+        sleep "$ACTION_DELAY"
+        xdotool_qa key Escape
+        sleep "$ACTION_DELAY"
+        ;;
+    stock-readonly)
+        [[ $MODE == stock ]] || fail "QA_CONTROL_MENU=stock-readonly требует QA_MODE=stock"
+        for _ in 1 2; do
+            xdotool_qa mousemove 650 500 click 3
+            sleep "$ACTION_DELAY"
+            xdotool_qa mousemove 735 655 click 1
+            sleep "$ACTION_DELAY"
+        done
+        ;;
+    default)
+        if [[ $MODE == plugin && ${QA_SKIP_DRAG_MENU:-0} != 1 ]]; then
+            xdotool_qa mousemove 650 500 click 3
+            sleep "$ACTION_DELAY"
+            xdotool_qa key End
+            sleep "$ACTION_DELAY"
+            xdotool_qa key Return
+            wait_for_missing "$RUNTIME_ROOT/3"
+            xdotool_qa mousemove 650 500 click 3
+            sleep "$ACTION_DELAY"
+            xdotool_qa key End
+            sleep "$ACTION_DELAY"
+            xdotool_qa key Return
+            wait_for_path "$RUNTIME_ROOT/3/in"
+        fi
+        ;;
+esac
 
 stage close-moved-3
 close_session 3
