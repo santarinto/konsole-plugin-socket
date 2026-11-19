@@ -11,49 +11,7 @@ if(NOT KONSOLE_SOURCE_DIR)
     message(FATAL_ERROR "Set KONSOLE_SOURCE_DIR to the Konsole source tree")
 endif()
 
-find_program(PATCH_EXECUTABLE NAMES patch)
-if(NOT PATCH_EXECUTABLE)
-    message(FATAL_ERROR "The patch utility is required to patch Konsole")
-endif()
-set(KONSOLE_CONTEXT_MENU_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/patches/konsole-session-context-menu.patch")
-execute_process(
-    COMMAND "${PATCH_EXECUTABLE}" -p1 --forward --dry-run
-    INPUT_FILE "${KONSOLE_CONTEXT_MENU_PATCH}"
-    WORKING_DIRECTORY "${KONSOLE_SOURCE_DIR}"
-    RESULT_VARIABLE PATCH_DRY_RUN_RESULT
-    OUTPUT_VARIABLE PATCH_DRY_RUN_OUTPUT
-    ERROR_VARIABLE PATCH_DRY_RUN_ERROR
-)
-if(PATCH_DRY_RUN_RESULT EQUAL 0)
-    execute_process(
-        COMMAND "${PATCH_EXECUTABLE}" -p1 --forward
-        INPUT_FILE "${KONSOLE_CONTEXT_MENU_PATCH}"
-        WORKING_DIRECTORY "${KONSOLE_SOURCE_DIR}"
-        RESULT_VARIABLE PATCH_RESULT
-        OUTPUT_VARIABLE PATCH_OUTPUT
-        ERROR_VARIABLE PATCH_ERROR
-    )
-    if(NOT PATCH_RESULT EQUAL 0)
-        message(FATAL_ERROR "Could not patch Konsole: ${PATCH_OUTPUT}${PATCH_ERROR}")
-    endif()
-    message(STATUS "Applied the Konsole session context menu patch")
-else()
-    execute_process(
-        COMMAND "${PATCH_EXECUTABLE}" -p1 --reverse --dry-run
-        INPUT_FILE "${KONSOLE_CONTEXT_MENU_PATCH}"
-        WORKING_DIRECTORY "${KONSOLE_SOURCE_DIR}"
-        RESULT_VARIABLE PATCH_REVERSE_RESULT
-        OUTPUT_VARIABLE PATCH_REVERSE_OUTPUT
-        ERROR_VARIABLE PATCH_REVERSE_ERROR
-    )
-    if(PATCH_REVERSE_RESULT EQUAL 0)
-        message(STATUS "Konsole session context menu patch is already applied")
-    else()
-        message(FATAL_ERROR "Konsole is incompatible with the context menu patch: ${PATCH_DRY_RUN_OUTPUT}${PATCH_DRY_RUN_ERROR}${PATCH_REVERSE_OUTPUT}${PATCH_REVERSE_ERROR}")
-    endif()
-endif()
-
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KONSOLE_CONTEXT_MENU_PATCH}" "${KONSOLE_SOURCE_DIR}/CMakeLists.txt")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KONSOLE_SOURCE_DIR}/CMakeLists.txt")
 file(READ "${KONSOLE_SOURCE_DIR}/CMakeLists.txt" KONSOLE_CMAKE)
 string(REGEX MATCH "set\\(RELEASE_SERVICE_VERSION_MAJOR \"([0-9]+)\"\\)" _ "${KONSOLE_CMAKE}")
 set(KONSOLE_VERSION_MAJOR "${CMAKE_MATCH_1}")
@@ -65,6 +23,31 @@ if(KONSOLE_VERSION_MAJOR STREQUAL "" OR KONSOLE_VERSION_MINOR STREQUAL "" OR KON
     message(FATAL_ERROR "Could not read RELEASE_SERVICE_VERSION from ${KONSOLE_SOURCE_DIR}/CMakeLists.txt")
 endif()
 set(KONSOLE_VERSION "${KONSOLE_VERSION_MAJOR}.${KONSOLE_VERSION_MINOR}.${KONSOLE_VERSION_MICRO}")
+
+find_program(KONSOLE_EXECUTABLE NAMES konsole)
+if(KONSOLE_EXECUTABLE)
+    execute_process(
+        COMMAND "${KONSOLE_EXECUTABLE}" --version
+        RESULT_VARIABLE KONSOLE_VERSION_RESULT
+        OUTPUT_VARIABLE KONSOLE_VERSION_STDOUT
+        ERROR_VARIABLE KONSOLE_VERSION_STDERR
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_STRIP_TRAILING_WHITESPACE
+    )
+    if(NOT KONSOLE_VERSION_RESULT EQUAL 0)
+        message(WARNING "Could not run konsole --version; source cache version was not verified")
+    else()
+        string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" INSTALLED_KONSOLE_VERSION "${KONSOLE_VERSION_STDOUT}\n${KONSOLE_VERSION_STDERR}")
+        if(INSTALLED_KONSOLE_VERSION STREQUAL "")
+            message(WARNING "Could not parse konsole --version; source cache version was not verified")
+        elseif(NOT INSTALLED_KONSOLE_VERSION STREQUAL KONSOLE_VERSION)
+            message(FATAL_ERROR "KONSOLE_SOURCE_DIR version ${KONSOLE_VERSION} does not match installed Konsole ${INSTALLED_KONSOLE_VERSION}; update the source cache to tag v${INSTALLED_KONSOLE_VERSION} and use a clean build directory")
+        endif()
+    endif()
+else()
+    message(WARNING "konsole was not found in PATH; source cache version was not verified")
+endif()
+
 if(NOT DEFINED KONSOLE_PLUGIN_VERSION)
     set(KONSOLE_PLUGIN_VERSION "${KONSOLE_VERSION}")
 endif()
@@ -103,9 +86,6 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/konsoleprivate_export.h"
     "#pragma once\n#define KONSOLEPRIVATE_EXPORT\n#define KONSOLEPRIVATE_NO_EXPORT\n")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/config-konsole.h"
     "#pragma once\n#define HAVE_DBUS 1\n#define HAVE_XKBCOMMON 1\n")
-file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/konsole/src")
-file(COPY "${KONSOLE_SOURCE_DIR}/src/characters" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/konsole")
-
 kcoreaddons_add_plugin(konsole_agentsocketsplugin
     SOURCES
         src/agentinputhandler.cpp
@@ -121,8 +101,9 @@ kcoreaddons_add_plugin(konsole_agentsocketsplugin
 target_include_directories(konsole_agentsocketsplugin PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}"
     "${CMAKE_CURRENT_BINARY_DIR}/generated"
-    "${CMAKE_CURRENT_BINARY_DIR}/konsole/src"
     "${KONSOLE_SOURCE_DIR}/src"
+    # ScreenWindow.h includes ../characters/Character.h; this resolves it to src/characters.
+    "${KONSOLE_SOURCE_DIR}/src/terminalDisplay"
 )
 target_link_libraries(konsole_agentsocketsplugin PRIVATE
     Qt6::Core

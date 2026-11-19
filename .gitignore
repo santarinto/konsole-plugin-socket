@@ -1,0 +1,4 @@
+/build/
+/build-*/
+/.kimi-code/
+/.mcp.json
