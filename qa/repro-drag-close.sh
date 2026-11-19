@@ -298,7 +298,9 @@ enable_session_3
 if [[ $MODE == plugin ]]; then
     start_out "$RUNTIME_ROOT/3" "$TMP_DIR/out-initial-3.jsonl"
 fi
-xdotool_qa mousemove 895 75 click 1
+xdotool_qa mousemove 650 200 click 1
+sleep "$ACTION_DELAY"
+xdotool_qa mousemove 895 123 click 1
 if [[ $MODE == plugin ]]; then
     wait_for_bye "$TMP_DIR/out-initial-3.jsonl"
     stop_out
