@@ -1,5 +1,7 @@
 #pragma once
 
+#include "agentprotocol.h"
+
 #include <QByteArray>
 #include <QJsonValue>
 #include <QObject>
@@ -27,7 +29,6 @@ public:
 
 private:
     void readInput();
-    void processBuffer();
     void processFrame(const QByteArray &frame);
     void sendKey(const QString &name);
     void sendSnapshot(const QJsonValue &id);
@@ -37,6 +38,5 @@ private:
     QPointer<Konsole::SessionController> _controller;
     AgentSnapshot &_snapshot;
     QLocalSocket *_writer = nullptr;
-    QByteArray _buffer;
-    bool _discardUntilNewline = false;
+    AgentProtocol::FrameDecoder _decoder;
 };

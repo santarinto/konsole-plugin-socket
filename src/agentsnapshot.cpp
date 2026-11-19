@@ -1,23 +1,11 @@
 #include "agentsnapshot.h"
 
+#include "agentprotocol.h"
+
 #include "Screen.h"
 #include "ScreenWindow.h"
 #include "session/Session.h"
 #include "terminalDisplay/TerminalDisplay.h"
-
-#include <QJsonArray>
-
-namespace
-{
-QJsonObject emptySnapshot()
-{
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("snapshot")},
-                       {QStringLiteral("columns"), 0},
-                       {QStringLiteral("rows"), 0},
-                       {QStringLiteral("cursor"), QJsonValue::Null},
-                       {QStringLiteral("lines"), QJsonArray{}}};
-}
-}
 
 AgentSnapshot::AgentSnapshot(QObject *parent)
     : QObject(parent)
@@ -82,39 +70,32 @@ QJsonObject AgentSnapshot::snapshot()
         view = views.isEmpty() ? nullptr : views.constFirst();
     }
     if (!view || view->screenWindow().isNull()) {
-        return emptySnapshot();
+        return AgentProtocol::snapshotObject({});
     }
 
     const auto screenWindow = view->screenWindow();
     auto *screen = screenWindow->screen();
     if (!screen) {
-        return emptySnapshot();
+        return AgentProtocol::snapshotObject({});
     }
 
-    const int columns = screenWindow->windowColumns();
-    const int rows = screenWindow->windowLines();
-    QJsonObject snapshot{{QStringLiteral("type"), QStringLiteral("snapshot")},
-                         {QStringLiteral("columns"), columns},
-                         {QStringLiteral("rows"), rows}};
+    AgentProtocol::SnapshotData snapshot;
+    snapshot.columns = screenWindow->windowColumns();
+    snapshot.rows = screenWindow->windowLines();
 
     const int cursorRow = screen->getCursorY() - (screenWindow->currentLine() - screen->getHistLines());
     const int cursorColumn = screen->getCursorX();
-    if (cursorRow >= 0 && cursorRow < rows && cursorColumn >= 0 && cursorColumn < columns) {
-        snapshot.insert(QStringLiteral("cursor"),
-                        QJsonObject{{QStringLiteral("row"), cursorRow}, {QStringLiteral("column"), cursorColumn}});
-    } else {
-        snapshot.insert(QStringLiteral("cursor"), QJsonValue::Null);
+    if (cursorRow >= 0 && cursorRow < snapshot.rows && cursorColumn >= 0 && cursorColumn < snapshot.columns) {
+        snapshot.cursor = AgentProtocol::Cursor{cursorRow, cursorColumn};
     }
 
-    QJsonArray lines;
-    for (int row = 0; row < rows; ++row) {
-        const int startIndex = (screenWindow->currentLine() + row) * columns;
-        QString line = screen->text(startIndex, startIndex + columns - 1, Konsole::Screen::PlainText);
+    for (int row = 0; row < snapshot.rows; ++row) {
+        const int startIndex = (screenWindow->currentLine() + row) * snapshot.columns;
+        QString line = screen->text(startIndex, startIndex + snapshot.columns - 1, Konsole::Screen::PlainText);
         if (line.endsWith(QLatin1Char('\n'))) {
             line.chop(1);
         }
-        lines.append(line);
+        snapshot.lines.append(line);
     }
-    snapshot.insert(QStringLiteral("lines"), lines);
-    return snapshot;
+    return AgentProtocol::snapshotObject(snapshot);
 }

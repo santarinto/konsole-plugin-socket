@@ -6,6 +6,39 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 
+option(BUILD_PLUGIN "Build the Konsole plugin" ON)
+include(CTest)
+
+if(BUILD_PLUGIN)
+    find_package(ECM 6.0 REQUIRED NO_MODULE)
+    set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
+    set(KDE_INSTALL_USE_QT_SYS_PATHS ON)
+    include(KDEInstallDirs)
+    include(KDECMakeSettings)
+    include(KDECompilerSettings NO_POLICY_SCOPE)
+endif()
+
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core)
+
+add_library(agentprotocol STATIC
+    src/agentprotocol.cpp
+    src/agentprotocol.h
+)
+set_target_properties(agentprotocol PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(agentprotocol PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(agentprotocol PUBLIC Qt6::Core)
+
+if(BUILD_TESTING)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+    add_executable(agentprotocoltest tests/agentprotocoltest.cpp)
+    target_link_libraries(agentprotocoltest PRIVATE agentprotocol Qt6::Test)
+    add_test(NAME agentprotocol COMMAND agentprotocoltest)
+endif()
+
+if(NOT BUILD_PLUGIN)
+    return()
+endif()
+
 set(KONSOLE_SOURCE_DIR "" CACHE PATH "Path to the Konsole source tree")
 if(NOT KONSOLE_SOURCE_DIR)
     message(FATAL_ERROR "Set KONSOLE_SOURCE_DIR to the Konsole source tree")
@@ -69,13 +102,6 @@ if(NOT KONSOLEAPP_LIBRARY OR NOT KONSOLEPRIVATE_LIBRARY)
     message(FATAL_ERROR "Could not find libkonsoleapp.so.${KONSOLE_VERSION} and libkonsoleprivate.so.${KONSOLE_VERSION}; set KONSOLE_LIBRARY_DIR")
 endif()
 
-find_package(ECM 6.0 REQUIRED NO_MODULE)
-set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
-set(KDE_INSTALL_USE_QT_SYS_PATHS ON)
-include(KDEInstallDirs)
-include(KDECMakeSettings)
-include(KDECompilerSettings NO_POLICY_SCOPE)
-
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core DBus Network Widgets)
 find_package(KF6 6.0 REQUIRED COMPONENTS CoreAddons I18n XmlGui)
 
@@ -108,6 +134,7 @@ target_include_directories(konsole_agentsocketsplugin PRIVATE
     "${KONSOLE_SOURCE_DIR}/src/terminalDisplay"
 )
 target_link_libraries(konsole_agentsocketsplugin PRIVATE
+    agentprotocol
     Qt6::Core
     Qt6::DBus
     Qt6::Network

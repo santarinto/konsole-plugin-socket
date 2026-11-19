@@ -6,30 +6,9 @@
 #include "session/Session.h"
 #include "session/SessionController.h"
 
-#include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonParseError>
 #include <QKeyEvent>
 #include <QLocalSocket>
-
-namespace
-{
-constexpr qint64 MAX_FRAME_SIZE = 8 * 1024 * 1024;
-
-bool validText(const QString &text)
-{
-    for (const auto &character : text) {
-        if (character.category() == QChar::Other_Control) {
-            return false;
-        }
-        const ushort code = character.unicode();
-        if ((code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)) {
-            return false;
-        }
-    }
-    return true;
-}
-}
 
 AgentInputHandler::AgentInputHandler(AgentSnapshot &snapshot, QObject *parent)
     : QObject(parent)
@@ -57,14 +36,12 @@ void AgentInputHandler::acceptClient(QLocalSocket *client)
     }
 
     _writer = client;
-    _buffer.clear();
-    _discardUntilNewline = false;
+    _decoder.reset();
     connect(client, &QLocalSocket::readyRead, this, &AgentInputHandler::readInput);
     connect(client, &QLocalSocket::disconnected, this, [this, client]() {
         if (_writer == client) {
             _writer = nullptr;
-            _buffer.clear();
-            _discardUntilNewline = false;
+            _decoder.reset();
         }
         client->deleteLater();
     });
@@ -73,14 +50,12 @@ void AgentInputHandler::acceptClient(QLocalSocket *client)
 void AgentInputHandler::stop()
 {
     if (_writer) {
-        const QByteArray bye = QByteArrayLiteral("{\"type\":\"bye\"}\n");
-        _writer->write(bye);
+        _writer->write(AgentProtocol::byeFrame());
         _writer->flush();
         _writer->disconnectFromServer();
         _writer = nullptr;
     }
-    _buffer.clear();
-    _discardUntilNewline = false;
+    _decoder.reset();
 }
 
 void AgentInputHandler::readInput()
@@ -88,76 +63,46 @@ void AgentInputHandler::readInput()
     if (!_writer) {
         return;
     }
-    _buffer.append(_writer->readAll());
-    processBuffer();
-}
-
-void AgentInputHandler::processBuffer()
-{
-    while (_writer) {
-        const qint64 newline = _buffer.indexOf('\n');
-        if (_discardUntilNewline) {
-            if (newline < 0) {
-                _buffer.clear();
-                return;
-            }
-            _buffer.remove(0, newline + 1);
-            _discardUntilNewline = false;
-            continue;
-        }
-        if (newline < 0) {
-            if (_buffer.size() > MAX_FRAME_SIZE) {
-                sendError(QByteArrayLiteral("bad-request"), _writer);
-                _buffer.clear();
-                _discardUntilNewline = true;
-            }
+    _decoder.append(_writer->readAll());
+    const auto events = _decoder.takeEvents();
+    for (const auto &event : events) {
+        if (!_writer) {
             return;
         }
-        if (newline > MAX_FRAME_SIZE) {
+        if (event.kind == AgentProtocol::FrameKind::BadRequest) {
             sendError(QByteArrayLiteral("bad-request"), _writer);
-            _buffer.remove(0, newline + 1);
-            continue;
+        } else {
+            processFrame(event.bytes);
         }
-
-        const QByteArray frame = _buffer.left(newline);
-        _buffer.remove(0, newline + 1);
-        processFrame(frame);
     }
 }
 
 void AgentInputHandler::processFrame(const QByteArray &frame)
 {
-    QJsonParseError parseError;
-    const auto document = QJsonDocument::fromJson(frame, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+    const auto result = AgentProtocol::parseInput(frame);
+    if (result.error == AgentProtocol::InputError::BadRequest) {
         sendError(QByteArrayLiteral("bad-request"), _writer);
+        return;
+    }
+    if (result.error == AgentProtocol::InputError::UnknownKey) {
+        sendError(QByteArrayLiteral("unknown-key"), _writer);
+        return;
+    }
+    if (result.error == AgentProtocol::InputError::Ignored) {
         return;
     }
 
-    const auto object = document.object();
-    const auto typeValue = object.value(QStringLiteral("type"));
-    if (!typeValue.isString()) {
-        sendError(QByteArrayLiteral("bad-request"), _writer);
-        return;
-    }
-    const QString type = typeValue.toString();
-    if (type == QLatin1String("text")) {
-        const auto textValue = object.value(QStringLiteral("text"));
-        if (!textValue.isString() || !validText(textValue.toString())) {
-            sendError(QByteArrayLiteral("bad-request"), _writer);
-            return;
-        }
+    switch (result.message.type) {
+    case AgentProtocol::InputType::Text:
         if (_controller && _controller->session() && _controller->session()->emulation()) {
-            _controller->session()->emulation()->sendText(textValue.toString());
+            _controller->session()->emulation()->sendText(result.message.value);
         }
         return;
-    }
-    if (type == QLatin1String("key")) {
-        sendKey(object.value(QStringLiteral("key")).toString());
+    case AgentProtocol::InputType::Key:
+        sendKey(result.message.value);
         return;
-    }
-    if (type == QLatin1String("snapshot")) {
-        sendSnapshot(object.value(QStringLiteral("id")));
+    case AgentProtocol::InputType::Snapshot:
+        sendSnapshot(result.message.id);
         return;
     }
 }
@@ -228,7 +173,7 @@ void AgentInputHandler::sendSnapshot(const QJsonValue &id)
     if (!id.isUndefined()) {
         snapshot.insert(QStringLiteral("id"), id);
     }
-    _writer->write(QJsonDocument(snapshot).toJson(QJsonDocument::Compact) + '\n');
+    _writer->write(AgentProtocol::encodeFrame(snapshot));
     _writer->flush();
 }
 
@@ -237,7 +182,6 @@ void AgentInputHandler::sendError(const QByteArray &code, QLocalSocket *client)
     if (!client) {
         return;
     }
-    const QJsonObject error{{QStringLiteral("type"), QStringLiteral("error")}, {QStringLiteral("code"), QString::fromLatin1(code)}};
-    client->write(QJsonDocument(error).toJson(QJsonDocument::Compact) + '\n');
+    client->write(AgentProtocol::errorFrame(code));
     client->flush();
 }
