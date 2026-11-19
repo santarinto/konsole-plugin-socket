@@ -52,7 +52,7 @@ QT_PLUGIN_PATH="$PWD/build" konsole
 
 ## QA
 
-`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, split, detach, `in:text`, `in:key`, `bye` и очистку runtime-каталогов. Нужны Xvfb, xdotool и socat:
+`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. Нужны Xvfb, xdotool, socat, python3 и vim:
 
 ```sh
 QA_BUILD_DIR="$PWD/build" qa/stock-konsole-xvfb.sh
