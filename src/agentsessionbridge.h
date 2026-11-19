@@ -1,6 +1,7 @@
 #pragma once
 
 #include "agentinputhandler.h"
+#include "agentsnapshot.h"
 
 #include <QLocalServer>
 #include <QPointer>
@@ -44,6 +45,7 @@ private:
     QLocalServer _inServer;
     QLocalServer _outServer;
     QList<QLocalSocket *> _outClients;
+    AgentSnapshot _snapshot;
     AgentInputHandler _input;
     bool _started = false;
 };

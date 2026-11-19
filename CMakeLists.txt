@@ -94,6 +94,8 @@ kcoreaddons_add_plugin(konsole_agentsocketsplugin
         src/agentsessionbridge.h
         src/agentruntime.cpp
         src/agentruntime.h
+        src/agentsnapshot.cpp
+        src/agentsnapshot.h
         src/agentsocketsplugin.cpp
         src/agentsocketsplugin.h
     INSTALL_NAMESPACE "konsoleplugins"

@@ -21,7 +21,8 @@ AgentSessionBridge::AgentSessionBridge(Konsole::SessionController *controller, c
     , _runtimeRoot(runtimeRoot)
     , _inServer(this)
     , _outServer(this)
-    , _input(this)
+    , _snapshot(this)
+    , _input(_snapshot, this)
 {
     connect(&_inServer, &QLocalServer::newConnection, this, &AgentSessionBridge::acceptInput);
     connect(&_outServer, &QLocalServer::newConnection, this, [this]() {
@@ -113,6 +114,7 @@ void AgentSessionBridge::stop()
 
 void AgentSessionBridge::acceptPending(QLocalServer *server, QList<QLocalSocket *> &clients)
 {
+    QByteArray snapshot;
     while (server->hasPendingConnections()) {
         auto *client = server->nextPendingConnection();
         clients.append(client);
@@ -120,6 +122,11 @@ void AgentSessionBridge::acceptPending(QLocalServer *server, QList<QLocalSocket 
             clients.removeAll(client);
             client->deleteLater();
         });
+        if (snapshot.isEmpty()) {
+            snapshot = QJsonDocument(_snapshot.snapshot()).toJson(QJsonDocument::Compact) + '\n';
+        }
+        client->write(snapshot);
+        client->flush();
     }
 }
 
@@ -132,6 +139,7 @@ void AgentSessionBridge::acceptInput()
 
 void AgentSessionBridge::updateController(Konsole::SessionController *controller)
 {
+    _snapshot.setSession(controller ? controller->session().data() : nullptr);
     _input.setController(controller);
     if (_controller == controller) {
         updateMetadata();
