@@ -52,13 +52,15 @@ QT_PLUGIN_PATH="$PWD/build" konsole
 
 ## QA
 
-`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. Нужны Xvfb, xdotool, socat, python3 и vim:
+`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, combining-символы, scrollback, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. Нужны Xvfb, xdotool, socat, python3 и vim:
 
 ```sh
 QA_BUILD_DIR="$PWD/build" qa/stock-konsole-xvfb.sh
 ```
 
 ## Известные ограничения
+
+Выбор между несколькими view одной `Session` автоматически не проверен: штатный split Konsole создаёт новую `Session`.
 
 Действия, выставленные в `ViewManager` до загрузки плагина, теряются при первом обновлении меню: штатный API не предоставляет getter для существующего списка, а сигнал изменения не повторяет прежнее значение. В stock Konsole источников такого списка нет; ограничение относится к внешним плагинам и KPart-host, которые установили действия раньше AgentSockets.
 

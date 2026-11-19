@@ -201,6 +201,17 @@ if mode == "trailing":
 elif mode == "unicode":
     row = next(i for i, line in enumerate(first["lines"]) if ">中🙂" in line)
     assert first["cursor"] == {"row": row, "column": 5}, first["cursor"]
+elif mode == "combining":
+    row = next(i for i, line in enumerate(first["lines"]) if ">e\u0301" in line)
+    assert first["cursor"] == {"row": row, "column": 2}, first["cursor"]
+elif mode == "scrollback":
+    assert first["cursor"] is None, "курсор виден при прокрутке history"
+    numeric_lines = [int(line) for line in first["lines"] if line.isdigit()]
+    assert numeric_lines and all(1 <= line <= 200 for line in numeric_lines), "не показан фрагмент history seq 1 200"
+    assert "SCROLLBACK_END" not in first["lines"], "history не прокрутилась вверх"
+elif mode == "scrollback-bottom":
+    assert first["cursor"] is not None, "курсор не восстановился после возврата к текущему экрану"
+    assert "SCROLLBACK_END" in first["lines"], "прокрутка не вернулась вниз"
 elif mode == "vim":
     text = "\n".join(first["lines"])
     assert "ALT_SCREEN_MARKER" in text and "~" in text, "не виден alternate screen vim"
@@ -268,6 +279,20 @@ send_text "$RUNTIME_ROOT/1" ":q"
 send_enter "$RUNTIME_ROOT/1"
 sleep 0.5
 
+send_command "$RUNTIME_ROOT/1" "seq 1 200"
+send_command "$RUNTIME_ROOT/1" "echo SCROLLBACK_END"
+sleep 0.5
+xdotool_qa key shift+Prior
+sleep 0.3
+snapshot_check "$RUNTIME_ROOT/1" scrollback
+xdotool_qa key shift+Next
+sleep 0.3
+snapshot_check "$RUNTIME_ROOT/1" scrollback-bottom
+send_text "$RUNTIME_ROOT/1" $'e\u0301'
+sleep 0.3
+snapshot_check "$RUNTIME_ROOT/1" combining
+printf '%s\n' '{"type":"key","key":"ctrl-c"}' | socat -t 0.2 - UNIX-CONNECT:"$RUNTIME_ROOT/1/in"
+
 # Новая вкладка получает собственное действие и сокеты.
 xdotool_qa key ctrl+shift+t
 sleep 0.5
@@ -333,4 +358,4 @@ KONSOLE_PID=
 runtime_entries=("$RUNTIME_ROOT"/*)
 [[ ${#runtime_entries[@]} -eq 0 ]] || fail "после выхода остались runtime-каталоги"
 
-printf 'QA OK: stock Konsole, new tab, split isolation, detach, in:text/key/snapshot, out:snapshot, focus, vim, Unicode, bye, cleanup\n'
+printf 'QA OK: stock Konsole, new tab, split isolation, detach, in:text/key/snapshot, out:snapshot, focus, scrollback, combining, vim, Unicode, bye, cleanup\n'
