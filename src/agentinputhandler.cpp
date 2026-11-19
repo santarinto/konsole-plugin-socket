@@ -1,5 +1,7 @@
 #include "agentinputhandler.h"
 
+#include "agentsnapshot.h"
+
 #include "Emulation.h"
 #include "session/Session.h"
 #include "session/SessionController.h"
@@ -29,8 +31,9 @@ bool validText(const QString &text)
 }
 }
 
-AgentInputHandler::AgentInputHandler(QObject *parent)
+AgentInputHandler::AgentInputHandler(AgentSnapshot &snapshot, QObject *parent)
     : QObject(parent)
+    , _snapshot(snapshot)
 {
 }
 
@@ -151,6 +154,11 @@ void AgentInputHandler::processFrame(const QByteArray &frame)
     }
     if (type == QLatin1String("key")) {
         sendKey(object.value(QStringLiteral("key")).toString());
+        return;
+    }
+    if (type == QLatin1String("snapshot")) {
+        sendSnapshot(object.value(QStringLiteral("id")));
+        return;
     }
 }
 
@@ -208,6 +216,20 @@ void AgentInputHandler::sendKey(const QString &name)
         QKeyEvent event(QEvent::KeyPress, qtKey, modifiers, text);
         _controller->session()->emulation()->sendKeyEvent(&event);
     }
+}
+
+void AgentInputHandler::sendSnapshot(const QJsonValue &id)
+{
+    if (!_writer) {
+        return;
+    }
+
+    QJsonObject snapshot = _snapshot.snapshot();
+    if (!id.isUndefined()) {
+        snapshot.insert(QStringLiteral("id"), id);
+    }
+    _writer->write(QJsonDocument(snapshot).toJson(QJsonDocument::Compact) + '\n');
+    _writer->flush();
 }
 
 void AgentInputHandler::sendError(const QByteArray &code, QLocalSocket *client)
