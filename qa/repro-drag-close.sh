@@ -94,7 +94,7 @@ if [[ $MODE == plugin ]]; then
         XDG_RUNTIME_DIR=$RUNTIME_DIR \
         XDG_CONFIG_HOME=$TMP_DIR/config \
         XDG_DATA_HOME=$TMP_DIR/data \
-        "${KONSOLE_LAUNCHER[@]}" konsole --separate --builtin-profile --show-menubar --workdir "$TMP_DIR/work" \
+        "${KONSOLE_LAUNCHER[@]}" konsole --separate --builtin-profile --show-menubar --show-tabbar --workdir "$TMP_DIR/work" \
         >"$TMP_DIR/konsole.log" 2>&1 &
 else
     env -u WAYLAND_DISPLAY -u QT_PLUGIN_PATH \
@@ -102,7 +102,7 @@ else
         XDG_RUNTIME_DIR=$RUNTIME_DIR \
         XDG_CONFIG_HOME=$TMP_DIR/config \
         XDG_DATA_HOME=$TMP_DIR/data \
-        "${KONSOLE_LAUNCHER[@]}" konsole --separate --builtin-profile --show-menubar --workdir "$TMP_DIR/work" \
+        "${KONSOLE_LAUNCHER[@]}" konsole --separate --builtin-profile --show-menubar --show-tabbar --workdir "$TMP_DIR/work" \
         >"$TMP_DIR/konsole.log" 2>&1 &
 fi
 KONSOLE_PID=$!
@@ -180,8 +180,7 @@ send_enter() {
 }
 
 send_command() {
-    send_text "$1" "$2"
-    send_enter "$1"
+    printf '{"type":"text","text":"%s"}\n%s\n' "$2" '{"type":"key","key":"enter"}' | socat -t 0.2 - UNIX-CONNECT:"$1/in"
 }
 
 service=org.kde.konsole-$KONSOLE_PID
@@ -203,11 +202,12 @@ close_session() {
     else
         case $1 in
             1)
-                xdotool_qa windowfocus "$original_window"
-                xdotool_qa mousemove 450 200 click 1
+                xdotool_qa windowfocus "$detached_window"
+                xdotool_qa mousemove 450 500 click 1
                 ;;
             2)
                 xdotool_qa windowfocus "$detached_window"
+                xdotool_qa mousemove 50 392 click 1
                 xdotool_qa mousemove 200 500 click 1
                 ;;
             3)
@@ -215,13 +215,8 @@ close_session() {
                 xdotool_qa mousemove 650 500 click 1
                 ;;
         esac
-        if [[ $1 == 1 ]]; then
-            xdotool_qa type --window "$original_window" exit
-            xdotool_qa key --window "$original_window" Return
-        else
-            xdotool_qa type --window "$detached_window" exit
-            xdotool_qa key --window "$detached_window" Return
-        fi
+        xdotool_qa type --window "$detached_window" exit
+        xdotool_qa key --window "$detached_window" Return
         wait_dbus_closed "$1"
     fi
 }
@@ -258,6 +253,8 @@ enable_session_2() {
 
 enable_session_3() {
     [[ $MODE == plugin ]] || return 0
+    xdotool_qa mousemove 650 200 click 1
+    sleep "$ACTION_DELAY"
     xdotool_qa mousemove 650 200 click 3
     sleep "$ACTION_DELAY"
     xdotool_qa key End
@@ -313,9 +310,9 @@ stage detach
 if [[ $MODE == plugin ]]; then
     start_out "$RUNTIME_ROOT/2" "$TMP_DIR/out-2.jsonl"
 fi
-xdotool_qa mousemove 150 45 click 3
+xdotool_qa mousemove 150 92 click 3
 sleep "$ACTION_DELAY"
-xdotool_qa mousemove 220 63 click 1
+xdotool_qa mousemove 220 110 click 1
 sleep 1
 mapfile -t windows < <(xdotool_qa search --onlyvisible --class konsole)
 [[ ${#windows[@]} -ge 2 ]] || fail "detach не создал второе окно"
@@ -332,18 +329,21 @@ source_layout=$(qdbus6 "$service" /Windows/1 org.kde.konsole.Window.viewHierarch
 [[ $source_layout =~ \[([0-9]+)\] ]] || fail "не удалось определить source view: $source_layout"
 qdbus6 "$service" /Windows/1 org.kde.konsole.Window.createSplit "${BASH_REMATCH[1]}" true >/dev/null
 sleep 0.5
+xdotool_qa windowfocus "$original_window"
 enable_session_3
 
 stage target-split
+xdotool_qa windowfocus "$detached_window"
+sleep "$ACTION_DELAY"
 target_layout=$(qdbus6 "$service" /Windows/2 org.kde.konsole.Window.viewHierarchy | tail -n 1)
 [[ $target_layout =~ \[([0-9]+)\] ]] || fail "не удалось определить target view: $target_layout"
 qdbus6 "$service" /Windows/2 org.kde.konsole.Window.createSplit "${BASH_REMATCH[1]}" true >/dev/null
 sleep 0.5
 
 stage drag-drop
-xdotool_qa mousemove 650 43 mousedown 1
+xdotool_qa mousemove 50 92 mousedown 1
 sleep "$ACTION_DELAY"
-xdotool_qa mousemove 700 80
+xdotool_qa mousemove 100 120
 sleep "$ACTION_DELAY"
 xdotool_qa mousemove 800 550
 sleep 0.5
@@ -352,13 +352,13 @@ sleep 0.5
 source_count=$(view_count 1)
 target_count=$(view_count 2)
 printf 'DROP_COUNTS source=%s target=%s\n' "$source_count" "$target_count"
-[[ $source_count == 1 && $target_count == 3 ]] || fail "drop не дал ожидаемой раскладки"
+[[ $source_count == 0 && $target_count == 2 ]] || fail "drop не дал ожидаемой раскладки"
+if [[ $MODE == plugin ]]; then
+    [[ -S $RUNTIME_ROOT/1/in && -S $RUNTIME_ROOT/3/in ]] || fail "перенесённая вкладка потеряла сокеты"
+fi
 # Без предварительной активации открытие меню после cross-window drag
 # приводит к upstream SIGSEGV в QToolBarAreaLayoutInfo при закрытии сессий.
 if [[ ${QA_UPSTREAM_CRASH:-0} != 1 ]]; then
-    xdotool_qa windowfocus "$original_window"
-    xdotool_qa mousemove 450 200 click 1
-    sleep "$ACTION_DELAY"
     xdotool_qa windowfocus "$detached_window"
     xdotool_qa mousemove 650 500 click 1
     sleep "$ACTION_DELAY"
@@ -410,6 +410,8 @@ fi
 
 stage close-detached-4
 xdotool_qa windowfocus "$detached_window"
+xdotool_qa mousemove 50 392 click 1
+xdotool_qa mousemove 650 500 click 1
 xdotool_qa type --window "$detached_window" exit
 xdotool_qa key --window "$detached_window" Return
 sleep 0.5
