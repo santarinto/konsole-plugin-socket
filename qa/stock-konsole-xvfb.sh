@@ -206,6 +206,12 @@ elif mode == "vim":
     assert "ALT_SCREEN_MARKER" in text and "~" in text, "не виден alternate screen vim"
 elif mode == "focus":
     assert any("DETACHED_VIEW_MARKER" in line for line in first["lines"]), "snapshot не от последнего сфокусированного view"
+elif mode == "isolation-left":
+    text = "\n".join(first["lines"])
+    assert "LEFT_SPLIT_MARKER" in text and "RIGHT_SPLIT_MARKER" not in text, "снимок левой split-сессии содержит чужой вывод"
+elif mode == "isolation-right":
+    text = "\n".join(first["lines"])
+    assert "RIGHT_SPLIT_MARKER" in text and "LEFT_SPLIT_MARKER" not in text, "снимок правой split-сессии содержит чужой вывод"
 
 input_client = socket.socket(socket.AF_UNIX)
 input_client.settimeout(2)
@@ -280,8 +286,15 @@ xdotool_qa mousemove 650 200 click 3
 sleep 0.2
 xdotool_qa mousemove 750 568 click 1
 wait_for_path "$RUNTIME_ROOT/3/in"
+send_command "$RUNTIME_ROOT/2" "echo LEFT_SPLIT_MARKER"
+send_command "$RUNTIME_ROOT/3" "echo RIGHT_SPLIT_MARKER"
+sleep 0.3
+snapshot_check "$RUNTIME_ROOT/2" isolation-left
+snapshot_check "$RUNTIME_ROOT/3" isolation-right
 start_out "$RUNTIME_ROOT/3" "$TMP_DIR/out-3.jsonl"
-xdotool_qa mousemove 895 75 click 1
+xdotool_qa mousemove 650 200 click 1
+sleep 0.2
+xdotool_qa mousemove 895 123 click 1
 wait_for_bye "$TMP_DIR/out-3.jsonl"
 stop_out
 wait_for_missing "$RUNTIME_ROOT/3"
@@ -320,4 +333,4 @@ KONSOLE_PID=
 runtime_entries=("$RUNTIME_ROOT"/*)
 [[ ${#runtime_entries[@]} -eq 0 ]] || fail "после выхода остались runtime-каталоги"
 
-printf 'QA OK: stock Konsole, new tab, split, detach, in:text/key/snapshot, out:snapshot, focus, vim, Unicode, bye, cleanup\n'
+printf 'QA OK: stock Konsole, new tab, split isolation, detach, in:text/key/snapshot, out:snapshot, focus, vim, Unicode, bye, cleanup\n'
