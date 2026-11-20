@@ -1,0 +1,246 @@
+#include "agentprotocol.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QtTest>
+
+using namespace AgentProtocol;
+
+namespace
+{
+QByteArray paddedSnapshot(int size)
+{
+    QByteArray frame = QByteArrayLiteral("{\"type\":\"snapshot\"}");
+    frame += QByteArray(size - frame.size(), ' ');
+    return frame;
+}
+}
+
+class AgentProtocolTest final : public QObject
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void fragmentedFrames();
+    void multipleFrames();
+    void resetDiscardsPartialFrame();
+    void frameSizeBoundary();
+    void oversizedFrameWithoutNewline();
+    void invalidInput_data();
+    void invalidInput();
+    void validInput();
+    void unknownInput();
+    void snapshotIdTypes();
+    void snapshotSerialization();
+    void emptySnapshot();
+    void byeAndErrorSerialization();
+};
+
+void AgentProtocolTest::fragmentedFrames()
+{
+    const QList<QByteArray> frames{
+        QByteArrayLiteral("{\"type\":\"text\",\"text\":\"e\\u0301\"}"),
+        QByteArrayLiteral("{\"type\":\"key\",\"key\":\"enter\"}"),
+        QByteArrayLiteral("{\"type\":\"snapshot\",\"id\":7}"),
+    };
+
+    FrameDecoder decoder;
+    QList<FrameEvent> events;
+    for (const auto &frame : frames) {
+        const QByteArray line = frame + '\n';
+        for (const auto byte : line) {
+            decoder.append(QByteArray(1, byte));
+            events.append(decoder.takeEvents());
+        }
+    }
+
+    QCOMPARE(events.size(), 3);
+    for (int i = 0; i < events.size(); ++i) {
+        QVERIFY(events[i].kind == FrameKind::Frame);
+        QCOMPARE(events[i].bytes, frames[i]);
+        QVERIFY(parseInput(events[i].bytes).error == InputError::None);
+    }
+}
+
+void AgentProtocolTest::multipleFrames()
+{
+    FrameDecoder decoder;
+    decoder.append(QByteArrayLiteral("{\"type\":\"snapshot\"}\n{\"type\":\"key\",\"key\":\"tab\"}\n{\"type\":\"text\",\"text\":\"ok\"}\n"));
+    const auto events = decoder.takeEvents();
+    QCOMPARE(events.size(), 3);
+    QVERIFY(parseInput(events[0].bytes).message.type == InputType::Snapshot);
+    QVERIFY(parseInput(events[1].bytes).message.type == InputType::Key);
+    QVERIFY(parseInput(events[2].bytes).message.type == InputType::Text);
+    QVERIFY(decoder.takeEvents().isEmpty());
+}
+
+void AgentProtocolTest::resetDiscardsPartialFrame()
+{
+    FrameDecoder decoder;
+    decoder.append(QByteArrayLiteral("{\"type\":\"snapshot\""));
+    QVERIFY(decoder.takeEvents().isEmpty());
+    decoder.reset();
+    decoder.append(QByteArrayLiteral("{\"type\":\"key\",\"key\":\"enter\"}\n"));
+    const auto events = decoder.takeEvents();
+    QCOMPARE(events.size(), 1);
+    QVERIFY(parseInput(events[0].bytes).message.type == InputType::Key);
+}
+
+void AgentProtocolTest::frameSizeBoundary()
+{
+    for (const int size : {int(MaxFrameSize - 1), int(MaxFrameSize)}) {
+        FrameDecoder decoder;
+        decoder.append(paddedSnapshot(size) + '\n');
+        const auto events = decoder.takeEvents();
+        QCOMPARE(events.size(), 1);
+        QVERIFY(events[0].kind == FrameKind::Frame);
+        QCOMPARE(events[0].bytes.size(), size);
+        QVERIFY(parseInput(events[0].bytes).error == InputError::None);
+    }
+
+    FrameDecoder decoder;
+    decoder.append(paddedSnapshot(MaxFrameSize + 1) + '\n');
+    decoder.append(QByteArrayLiteral("{\"type\":\"snapshot\"}\n"));
+    const auto events = decoder.takeEvents();
+    QCOMPARE(events.size(), 2);
+    QVERIFY(events[0].kind == FrameKind::BadRequest);
+    QVERIFY(events[1].kind == FrameKind::Frame);
+    QVERIFY(parseInput(events[1].bytes).message.type == InputType::Snapshot);
+}
+
+void AgentProtocolTest::oversizedFrameWithoutNewline()
+{
+    FrameDecoder decoder;
+    decoder.append(QByteArray(MaxFrameSize + 1, ' '));
+    auto events = decoder.takeEvents();
+    QCOMPARE(events.size(), 1);
+    QVERIFY(events[0].kind == FrameKind::BadRequest);
+
+    decoder.append(QByteArrayLiteral("still discarded"));
+    QVERIFY(decoder.takeEvents().isEmpty());
+    decoder.append(QByteArrayLiteral("\n"));
+    QVERIFY(decoder.takeEvents().isEmpty());
+    decoder.append(QByteArrayLiteral("{\"type\":\"snapshot\"}\n"));
+    events = decoder.takeEvents();
+    QCOMPARE(events.size(), 1);
+    QVERIFY(events[0].kind == FrameKind::Frame);
+}
+
+void AgentProtocolTest::invalidInput_data()
+{
+    QTest::addColumn<QByteArray>("frame");
+    QTest::newRow("invalid-json") << QByteArrayLiteral("{");
+    QTest::newRow("array") << QByteArrayLiteral("[]");
+    QTest::newRow("scalar") << QByteArrayLiteral("null");
+    QTest::newRow("missing-type") << QByteArrayLiteral("{}");
+    QTest::newRow("non-string-type") << QByteArrayLiteral("{\"type\":1}");
+    QTest::newRow("missing-text") << QByteArrayLiteral("{\"type\":\"text\"}");
+    QTest::newRow("non-string-text") << QByteArrayLiteral("{\"type\":\"text\",\"text\":1}");
+    QTest::newRow("control-text") << QByteArrayLiteral("{\"type\":\"text\",\"text\":\"a\\nb\"}");
+    QTest::newRow("bidi-text") << QByteArrayLiteral("{\"type\":\"text\",\"text\":\"a\\u202eb\"}");
+}
+
+void AgentProtocolTest::invalidInput()
+{
+    QFETCH(QByteArray, frame);
+    QVERIFY(parseInput(frame).error == InputError::BadRequest);
+}
+
+void AgentProtocolTest::validInput()
+{
+    const auto text = parseInput(QByteArrayLiteral("{\"type\":\"text\",\"text\":\"中 e\\u0301\"}"));
+    QVERIFY(text.error == InputError::None);
+    QVERIFY(text.message.type == InputType::Text);
+    QCOMPARE(text.message.value, QString::fromUtf8("中 e\u0301"));
+
+    const QStringList keys{
+        QStringLiteral("enter"), QStringLiteral("tab"), QStringLiteral("escape"), QStringLiteral("backspace"),
+        QStringLiteral("up"), QStringLiteral("down"), QStringLiteral("left"), QStringLiteral("right"),
+        QStringLiteral("home"), QStringLiteral("end"), QStringLiteral("pageup"), QStringLiteral("pagedown"),
+        QStringLiteral("ctrl-c"), QStringLiteral("ctrl-d"), QStringLiteral("ctrl-z"),
+    };
+    for (const auto &key : keys) {
+        const QJsonObject object{{QStringLiteral("type"), QStringLiteral("key")}, {QStringLiteral("key"), key}};
+        const auto result = parseInput(QJsonDocument(object).toJson(QJsonDocument::Compact));
+        QVERIFY(result.error == InputError::None);
+        QVERIFY(result.message.type == InputType::Key);
+        QCOMPARE(result.message.value, key);
+    }
+}
+
+void AgentProtocolTest::unknownInput()
+{
+    QVERIFY(parseInput(QByteArrayLiteral("{\"type\":\"unknown\"}")).error == InputError::Ignored);
+    QVERIFY(parseInput(QByteArrayLiteral("{\"type\":\"key\",\"key\":\"unknown\"}")).error == InputError::UnknownKey);
+    QVERIFY(parseInput(QByteArrayLiteral("{\"type\":\"key\",\"key\":1}")).error == InputError::UnknownKey);
+}
+
+void AgentProtocolTest::snapshotIdTypes()
+{
+    const QList<QJsonValue> ids{
+        QJsonValue(),
+        QStringLiteral("request"),
+        42.0,
+        true,
+        QJsonValue::Null,
+        QJsonObject{{QStringLiteral("nested"), 1}},
+        QJsonArray{1, QStringLiteral("two")},
+    };
+    for (const auto &id : ids) {
+        QJsonObject object{{QStringLiteral("type"), QStringLiteral("snapshot")}};
+        object.insert(QStringLiteral("id"), id);
+        const auto result = parseInput(QJsonDocument(object).toJson(QJsonDocument::Compact));
+        QVERIFY(result.error == InputError::None);
+        QVERIFY(result.message.type == InputType::Snapshot);
+        QVERIFY(result.message.id == id);
+    }
+
+    const auto absent = parseInput(QByteArrayLiteral("{\"type\":\"snapshot\"}"));
+    QVERIFY(absent.message.id.isUndefined());
+}
+
+void AgentProtocolTest::snapshotSerialization()
+{
+    const SnapshotData snapshot{
+        .columns = 4,
+        .rows = 3,
+        .lines = {QString(), QStringLiteral("tail  "), QString::fromUtf8("e\u0301")},
+        .cursor = Cursor{1, 2},
+    };
+    const QJsonObject object = snapshotObject(snapshot);
+    QVERIFY(object.value(QStringLiteral("type")) == QStringLiteral("snapshot"));
+    QCOMPARE(object.value(QStringLiteral("columns")).toInt(), 4);
+    QCOMPARE(object.value(QStringLiteral("rows")).toInt(), 3);
+    const auto lines = object.value(QStringLiteral("lines")).toArray();
+    QCOMPARE(lines.size(), 3);
+    QVERIFY(lines[0] == QString());
+    QVERIFY(lines[1] == QStringLiteral("tail  "));
+    QVERIFY(lines[2] == QString::fromUtf8("e\u0301"));
+    QCOMPARE(object.value(QStringLiteral("cursor")).toObject().value(QStringLiteral("row")).toInt(), 1);
+    QCOMPARE(object.value(QStringLiteral("cursor")).toObject().value(QStringLiteral("column")).toInt(), 2);
+
+    const QByteArray frame = encodeFrame(object);
+    QVERIFY(frame.endsWith('\n'));
+    QCOMPARE(frame.count('\n'), 1);
+    QVERIFY(QJsonDocument::fromJson(frame).object() == object);
+}
+
+void AgentProtocolTest::emptySnapshot()
+{
+    const QJsonObject object = snapshotObject({});
+    QCOMPARE(object.value(QStringLiteral("columns")).toInt(), 0);
+    QCOMPARE(object.value(QStringLiteral("rows")).toInt(), 0);
+    QVERIFY(object.value(QStringLiteral("lines")).toArray().isEmpty());
+    QVERIFY(object.value(QStringLiteral("cursor")).isNull());
+}
+
+void AgentProtocolTest::byeAndErrorSerialization()
+{
+    QCOMPARE(byeFrame(), QByteArrayLiteral("{\"type\":\"bye\"}\n"));
+    QCOMPARE(errorFrame(QByteArrayLiteral("bad-request")), QByteArrayLiteral("{\"code\":\"bad-request\",\"type\":\"error\"}\n"));
+}
+
+QTEST_GUILESS_MAIN(AgentProtocolTest)
+
+#include "agentprotocoltest.moc"

@@ -50,6 +50,16 @@ QT_PLUGIN_PATH="$PWD/build" konsole
 
 Поля `columns` и `rows` содержат размеры видимой области, `lines` — ровно `rows` строк, включая пустые. Хвостовые пробелы сохраняются, цвета не передаются; длина строки может отличаться от `columns`. `cursor` содержит нулевые координаты `{row,column}` в ячейках терминала, а не в символах строки, либо `null`, если курсор вне видимой области.
 
+## Unit tests
+
+Протокольные компоненты и тесты не используют Konsole, ECM или KF. Для них нужны только Qt 6 Core/Test:
+
+```sh
+cmake -S . -B build-tests -G Ninja -DBUILD_PLUGIN=OFF -DBUILD_TESTING=ON
+cmake --build build-tests
+ctest --test-dir build-tests --output-on-failure
+```
+
 ## QA
 
 `qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, combining-символы, scrollback, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. Нужны Xvfb, xdotool, socat, python3 и vim:

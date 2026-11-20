@@ -1,0 +1,153 @@
+#include "agentprotocol.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonParseError>
+
+namespace AgentProtocol
+{
+namespace
+{
+bool validText(const QString &text)
+{
+    for (const auto &character : text) {
+        if (character.category() == QChar::Other_Control) {
+            return false;
+        }
+        const ushort code = character.unicode();
+        if ((code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool knownKey(const QString &name)
+{
+    static const QStringList keys{
+        QStringLiteral("enter"), QStringLiteral("tab"), QStringLiteral("escape"), QStringLiteral("backspace"),
+        QStringLiteral("up"), QStringLiteral("down"), QStringLiteral("left"), QStringLiteral("right"),
+        QStringLiteral("home"), QStringLiteral("end"), QStringLiteral("pageup"), QStringLiteral("pagedown"),
+        QStringLiteral("ctrl-c"), QStringLiteral("ctrl-d"), QStringLiteral("ctrl-z"),
+    };
+    return keys.contains(name);
+}
+}
+
+void FrameDecoder::append(const QByteArray &data)
+{
+    _buffer.append(data);
+}
+
+QList<FrameEvent> FrameDecoder::takeEvents()
+{
+    QList<FrameEvent> events;
+    while (true) {
+        const qint64 newline = _buffer.indexOf('\n');
+        if (_discardUntilNewline) {
+            if (newline < 0) {
+                _buffer.clear();
+                break;
+            }
+            _buffer.remove(0, newline + 1);
+            _discardUntilNewline = false;
+            continue;
+        }
+        if (newline < 0) {
+            if (_buffer.size() > MaxFrameSize) {
+                events.append({FrameKind::BadRequest, {}});
+                _buffer.clear();
+                _discardUntilNewline = true;
+            }
+            break;
+        }
+        if (newline > MaxFrameSize) {
+            events.append({FrameKind::BadRequest, {}});
+            _buffer.remove(0, newline + 1);
+            continue;
+        }
+
+        events.append({FrameKind::Frame, _buffer.left(newline)});
+        _buffer.remove(0, newline + 1);
+    }
+    return events;
+}
+
+void FrameDecoder::reset()
+{
+    _buffer.clear();
+    _discardUntilNewline = false;
+}
+
+InputResult parseInput(const QByteArray &frame)
+{
+    QJsonParseError parseError;
+    const auto document = QJsonDocument::fromJson(frame, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        return {.message = {}, .error = InputError::BadRequest};
+    }
+
+    const auto object = document.object();
+    const auto typeValue = object.value(QStringLiteral("type"));
+    if (!typeValue.isString()) {
+        return {.message = {}, .error = InputError::BadRequest};
+    }
+
+    const QString type = typeValue.toString();
+    if (type == QLatin1String("text")) {
+        const auto textValue = object.value(QStringLiteral("text"));
+        if (!textValue.isString() || !validText(textValue.toString())) {
+            return {.message = {}, .error = InputError::BadRequest};
+        }
+        return {.message = {.type = InputType::Text, .value = textValue.toString(), .id = {}}, .error = InputError::None};
+    }
+    if (type == QLatin1String("key")) {
+        const QString key = object.value(QStringLiteral("key")).toString();
+        if (!knownKey(key)) {
+            return {.message = {}, .error = InputError::UnknownKey};
+        }
+        return {.message = {.type = InputType::Key, .value = key, .id = {}}, .error = InputError::None};
+    }
+    if (type == QLatin1String("snapshot")) {
+        return {.message = {.type = InputType::Snapshot, .value = {}, .id = object.value(QStringLiteral("id"))}, .error = InputError::None};
+    }
+    return {.message = {}, .error = InputError::Ignored};
+}
+
+QJsonObject snapshotObject(const SnapshotData &snapshot)
+{
+    QJsonArray lines;
+    for (const auto &line : snapshot.lines) {
+        lines.append(line);
+    }
+
+    QJsonObject object{{QStringLiteral("type"), QStringLiteral("snapshot")},
+                       {QStringLiteral("columns"), snapshot.columns},
+                       {QStringLiteral("rows"), snapshot.rows},
+                       {QStringLiteral("lines"), lines}};
+    if (snapshot.cursor) {
+        object.insert(QStringLiteral("cursor"),
+                      QJsonObject{{QStringLiteral("row"), snapshot.cursor->row},
+                                  {QStringLiteral("column"), snapshot.cursor->column}});
+    } else {
+        object.insert(QStringLiteral("cursor"), QJsonValue::Null);
+    }
+    return object;
+}
+
+QByteArray encodeFrame(const QJsonObject &object)
+{
+    return QJsonDocument(object).toJson(QJsonDocument::Compact) + '\n';
+}
+
+QByteArray byeFrame()
+{
+    return encodeFrame({{QStringLiteral("type"), QStringLiteral("bye")}});
+}
+
+QByteArray errorFrame(const QByteArray &code)
+{
+    return encodeFrame({{QStringLiteral("type"), QStringLiteral("error")},
+                        {QStringLiteral("code"), QString::fromLatin1(code)}});
+}
+}

@@ -1,5 +1,7 @@
 #include "agentsessionbridge.h"
 
+#include "agentprotocol.h"
+
 #include "session/Session.h"
 #include "session/SessionController.h"
 #include "terminalDisplay/TerminalDisplay.h"
@@ -94,7 +96,7 @@ void AgentSessionBridge::stop()
         QFile::remove(_directoryPath + QStringLiteral("/meta.json"));
     }
 
-    const QByteArray bye = QByteArrayLiteral("{\"type\":\"bye\"}\n");
+    const QByteArray bye = AgentProtocol::byeFrame();
     _input.stop();
     const auto outClients = _outClients;
     for (auto *client : outClients) {
@@ -123,7 +125,7 @@ void AgentSessionBridge::acceptPending(QLocalServer *server, QList<QLocalSocket 
             client->deleteLater();
         });
         if (snapshot.isEmpty()) {
-            snapshot = QJsonDocument(_snapshot.snapshot()).toJson(QJsonDocument::Compact) + '\n';
+            snapshot = AgentProtocol::encodeFrame(_snapshot.snapshot());
         }
         client->write(snapshot);
         client->flush();
