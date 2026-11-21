@@ -168,6 +168,7 @@ void AgentSessionBridge::updateController(Konsole::SessionController *controller
     if (!_controller) {
         return;
     }
+    scheduleUpdate();
 
     connect(_controller, &Konsole::SessionController::rawTitleChanged, this, &AgentSessionBridge::updateMetadata);
     connect(_controller, &Konsole::SessionController::titleChanged, this, &AgentSessionBridge::updateMetadata);
@@ -237,8 +238,8 @@ void AgentSessionBridge::updateSource(bool forceEpoch)
 AgentProtocol::UpdateState AgentSessionBridge::currentState()
 {
     AgentProtocol::UpdateState state;
-    state.epoch = _epoch;
     state.snapshot = _snapshot.snapshotData();
+    state.epoch = _epoch;
     if (_controller && _controller->session() && !_controller->session()->isPrimaryScreen()) {
         state.buffer = AgentProtocol::Buffer::Alternate;
     }
@@ -247,7 +248,8 @@ AgentProtocol::UpdateState AgentSessionBridge::currentState()
 
 QJsonObject AgentSessionBridge::currentSnapshot()
 {
-    return AgentProtocol::snapshotObject(_snapshot.snapshotData(), _coalescer.sequence(), _epoch);
+    const auto snapshot = _snapshot.snapshotData();
+    return AgentProtocol::snapshotObject(snapshot, _coalescer.sequence(), _epoch);
 }
 
 void AgentSessionBridge::scheduleUpdate()
