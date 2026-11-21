@@ -28,6 +28,7 @@ import json
 import select
 import socket
 import sys
+import time
 
 root, mode = sys.argv[1:]
 
@@ -40,16 +41,27 @@ def read_frame(client):
             raise AssertionError("сокет закрылся до snapshot")
         data.extend(chunk)
     frame, remainder = bytes(data).split(b"\n", 1)
-    if remainder:
-        raise AssertionError("более одного кадра при чтении snapshot")
-    return json.loads(frame)
+    return json.loads(frame), remainder
 
 
 def out_snapshot():
     client = socket.socket(socket.AF_UNIX)
     client.settimeout(2)
     client.connect(root + "/out")
-    return client, read_frame(client)
+    frame, remainder = read_frame(client)
+    return client, frame, remainder
+
+
+def settle_out():
+    if mode == "basic":
+        return
+    client = socket.socket(socket.AF_UNIX)
+    client.settimeout(2)
+    client.connect(root + "/out")
+    while select.select([client], [], [], 0.08)[0]:
+        if not client.recv(65536):
+            break
+    client.close()
 
 
 def validate(frame):
@@ -63,15 +75,31 @@ def not_ready(message):
     raise SystemExit(42)
 
 
-first_client, first = out_snapshot()
+def validate_remainder(snapshot, remainder):
+    parts = remainder.split(b"\n")
+    if parts[-1]:
+        not_ready("частичный следующий кадр")
+    previous_seq = snapshot["seq"]
+    for raw in parts[:-1]:
+        frame = json.loads(raw)
+        assert frame["type"] == "update", ("лишний snapshot в remainder", frame)
+        assert frame["seq"] > previous_seq, ("дублирующийся кадр", frame)
+        previous_seq = frame["seq"]
+
+
+settle_out()
+first_client, first, remainder = out_snapshot()
 validate(first)
+if mode != "basic" and remainder:
+    validate_remainder(first, remainder)
 clients = [first_client]
 if mode == "basic":
-    second_client, second = out_snapshot()
+    second_client, second, second_remainder = out_snapshot()
     clients.append(second_client)
     validate(second)
     assert second == first, "два читателя получили разные снимки"
-    readable, _, _ = select.select(clients, [], [], 0.4)
+    assert not remainder and not second_remainder, "тихий экран отправил дополнительный кадр"
+    readable, _, _ = select.select(clients, [], [], 0.5)
     assert not readable, "тихий экран отправил дополнительный кадр"
 
 if mode == "trailing":
@@ -115,8 +143,11 @@ input_client = socket.socket(socket.AF_UNIX)
 input_client.settimeout(2)
 input_client.connect(root + "/in")
 input_client.sendall(json.dumps({"type": "snapshot", "id": mode}).encode() + b"\n")
-requested = read_frame(input_client)
+requested, requested_remainder = read_frame(input_client)
+assert not requested_remainder, "in:snapshot вернул лишний кадр"
 assert requested.pop("id") == mode
+if requested != first and requested.get("seq") != first.get("seq"):
+    not_ready("снимок изменился между out и in")
 assert requested == first, "in:snapshot и out используют разный снимок"
 input_client.close()
 for client in clients:
@@ -158,19 +189,20 @@ runtime_entries=("$RUNTIME_ROOT"/*)
 send_command "$RUNTIME_ROOT/1" "touch $TMP_DIR/input-ok"
 qa_wait_for_path "$TMP_DIR/input-ok"
 
-stage snapshots-basic
+stage quiet-basic
 snapshot_check "$RUNTIME_ROOT/1" basic
+stage snapshots-basic
 send_command "$RUNTIME_ROOT/1" "echo 'TAIL  '"
 snapshot_check "$RUNTIME_ROOT/1" trailing
 send_command "$RUNTIME_ROOT/1" "PS1='>'"
 send_text "$RUNTIME_ROOT/1" "中🙂"
 snapshot_check "$RUNTIME_ROOT/1" unicode
 printf '%s\n' '{"type":"key","key":"ctrl-c"}' | socat -t 0.2 - UNIX-CONNECT:"$RUNTIME_ROOT/1/in"
+stage vim-epoch
 printf 'ALT_SCREEN_MARKER\n' > "$TMP_DIR/alternate.txt"
-send_command "$RUNTIME_ROOT/1" "vim -Nu NONE -n $TMP_DIR/alternate.txt"
+python3 "$SCRIPT_DIR/stream_check.py" vim-enter "$RUNTIME_ROOT/1" "$TMP_DIR/alternate.txt"
 snapshot_check "$RUNTIME_ROOT/1" vim
-send_text "$RUNTIME_ROOT/1" ":q"
-send_enter "$RUNTIME_ROOT/1"
+python3 "$SCRIPT_DIR/stream_check.py" vim-exit "$RUNTIME_ROOT/1"
 qa_wait_until "vim не завершился" qa_foreground_is_shell 1
 
 stage snapshots-scrollback
@@ -185,9 +217,24 @@ send_text "$RUNTIME_ROOT/1" $'e\u0301'
 snapshot_check "$RUNTIME_ROOT/1" combining
 printf '%s\n' '{"type":"key","key":"ctrl-c"}' | socat -t 0.2 - UNIX-CONNECT:"$RUNTIME_ROOT/1/in"
 
+stage burst
+python3 "$SCRIPT_DIR/stream_check.py" burst "$RUNTIME_ROOT/1"
+
+stage resize
+resize_window_id=$(xdotool_qa getwindowfocus)
+python3 "$SCRIPT_DIR/stream_check.py" resize "$RUNTIME_ROOT/1" "$resize_window_id"
+
+stage nonreading-client
+python3 "$SCRIPT_DIR/stream_check.py" nonreading "$RUNTIME_ROOT/1" "$TMP_DIR"
+
 stage new-tab
 qa_new_session 1 2
 qa_enable_session 1 2 450 200
+
+stage background-isolation
+qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
+python3 "$SCRIPT_DIR/stream_check.py" background "$RUNTIME_ROOT/1" "$RUNTIME_ROOT/2"
+qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 2
 
 stage initial-split
 qa_create_split 1 3
@@ -206,12 +253,21 @@ stop_out
 
 stage detach
 start_out "$RUNTIME_ROOT/2" "$TMP_DIR/out-2.jsonl"
+detach_ready=$TMP_DIR/detach-live-ready
+python3 "$SCRIPT_DIR/stream_check.py" detach-live "$RUNTIME_ROOT/2" "$detach_ready" &
+detach_live_pid=$!
+qa_wait_for_path "$detach_ready"
 qa_detach_tab
+stage detach-epoch
+wait "$detach_live_pid"
+old_epoch=$(<"$detach_ready")
+python3 "$SCRIPT_DIR/stream_check.py" detach "$RUNTIME_ROOT/2" "$old_epoch"
+stage inactive-minimized
+python3 "$SCRIPT_DIR/stream_check.py" window "$RUNTIME_ROOT/2" "$DETACHED_WINDOW_ID" "$WINDOW_ID"
 send_command "$RUNTIME_ROOT/2" "touch $TMP_DIR/detach-input-ok"
 qa_wait_for_path "$TMP_DIR/detach-input-ok"
 [[ -s $TMP_DIR/out-2.jsonl ]] || qa_fail "out не получил начальный snapshot"
 [[ $(<"$TMP_DIR/out-2.jsonl") != *'{"type":"bye"}'* ]] || qa_fail "detach неожиданно закрыл out"
-send_command "$RUNTIME_ROOT/2" "echo DETACHED_VIEW_MARKER"
 qa_focus_window "$WINDOW_ID"
 snapshot_check "$RUNTIME_ROOT/2" focus
 

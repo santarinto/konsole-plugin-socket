@@ -10,6 +10,8 @@
 #include <QKeyEvent>
 #include <QLocalSocket>
 
+#include <utility>
+
 AgentInputHandler::AgentInputHandler(AgentSnapshot &snapshot, QObject *parent)
     : QObject(parent)
     , _snapshot(snapshot)
@@ -19,6 +21,12 @@ AgentInputHandler::AgentInputHandler(AgentSnapshot &snapshot, QObject *parent)
 void AgentInputHandler::setController(Konsole::SessionController *controller)
 {
     _controller = controller;
+}
+
+void AgentInputHandler::setStateProviders(std::function<quint64()> sequence, std::function<quint64()> epoch)
+{
+    _sequence = std::move(sequence);
+    _epoch = std::move(epoch);
 }
 
 bool AgentInputHandler::hasWriter() const
@@ -170,6 +178,10 @@ void AgentInputHandler::sendSnapshot(const QJsonValue &id)
     }
 
     QJsonObject snapshot = _snapshot.snapshot();
+    if (_sequence && _epoch) {
+        snapshot.insert(QStringLiteral("seq"), QJsonValue::fromVariant(_sequence()));
+        snapshot.insert(QStringLiteral("epoch"), QJsonValue::fromVariant(_epoch()));
+    }
     if (!id.isUndefined()) {
         snapshot.insert(QStringLiteral("id"), id);
     }
