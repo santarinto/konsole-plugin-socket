@@ -62,6 +62,8 @@ struct InputResult {
 struct Cursor {
     int row;
     int column;
+
+    bool operator==(const Cursor &) const = default;
 };
 
 struct SnapshotData {
@@ -69,10 +71,31 @@ struct SnapshotData {
     int rows = 0;
     QStringList lines;
     std::optional<Cursor> cursor;
+
+    bool operator==(const SnapshotData &) const = default;
+};
+
+enum class Buffer {
+    Primary,
+    Alternate,
+};
+
+struct UpdateState {
+    quint64 epoch = 0;
+    Buffer buffer = Buffer::Primary;
+    SnapshotData snapshot;
+
+    bool operator==(const UpdateState &) const = default;
+};
+
+struct UpdateData {
+    quint64 seq = 0;
+    UpdateState state;
 };
 
 InputResult parseInput(const QByteArray &frame);
 QJsonObject snapshotObject(const SnapshotData &snapshot);
+QJsonObject updateObject(const UpdateData &update);
 QByteArray encodeFrame(const QJsonObject &object);
 QByteArray byeFrame();
 QByteArray errorFrame(const QByteArray &code);

@@ -135,6 +135,17 @@ QJsonObject snapshotObject(const SnapshotData &snapshot)
     return object;
 }
 
+QJsonObject updateObject(const UpdateData &update)
+{
+    auto object = snapshotObject(update.state.snapshot);
+    object.insert(QStringLiteral("type"), QStringLiteral("update"));
+    object.insert(QStringLiteral("seq"), QJsonValue::fromVariant(update.seq));
+    object.insert(QStringLiteral("epoch"), QJsonValue::fromVariant(update.state.epoch));
+    object.insert(QStringLiteral("buffer"),
+                  update.state.buffer == Buffer::Primary ? QStringLiteral("primary") : QStringLiteral("alternate"));
+    return object;
+}
+
 QByteArray encodeFrame(const QJsonObject &object)
 {
     return QJsonDocument(object).toJson(QJsonDocument::Compact) + '\n';

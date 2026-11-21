@@ -23,6 +23,10 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Core)
 add_library(agentprotocol STATIC
     src/agentprotocol.cpp
     src/agentprotocol.h
+    src/agentframequeue.cpp
+    src/agentframequeue.h
+    src/agentupdatecoalescer.cpp
+    src/agentupdatecoalescer.h
 )
 set_target_properties(agentprotocol PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(agentprotocol PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -33,6 +37,9 @@ if(BUILD_TESTING)
     add_executable(agentprotocoltest tests/agentprotocoltest.cpp)
     target_link_libraries(agentprotocoltest PRIVATE agentprotocol Qt6::Test)
     add_test(NAME agentprotocol COMMAND agentprotocoltest)
+    add_executable(agentupdatetest tests/agentupdatetest.cpp)
+    target_link_libraries(agentupdatetest PRIVATE agentprotocol Qt6::Test)
+    add_test(NAME agentupdate COMMAND agentupdatetest)
 endif()
 
 if(NOT BUILD_PLUGIN)
