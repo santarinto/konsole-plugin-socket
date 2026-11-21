@@ -75,9 +75,23 @@ def not_ready(message):
     raise SystemExit(42)
 
 
+def validate_remainder(snapshot, remainder):
+    parts = remainder.split(b"\n")
+    if parts[-1]:
+        not_ready("частичный следующий кадр")
+    previous_seq = snapshot["seq"]
+    for raw in parts[:-1]:
+        frame = json.loads(raw)
+        assert frame["type"] == "update", ("лишний snapshot в remainder", frame)
+        assert frame["seq"] > previous_seq, ("дублирующийся кадр", frame)
+        previous_seq = frame["seq"]
+
+
 settle_out()
 first_client, first, remainder = out_snapshot()
 validate(first)
+if mode != "basic" and remainder:
+    validate_remainder(first, remainder)
 clients = [first_client]
 if mode == "basic":
     second_client, second, second_remainder = out_snapshot()
@@ -129,7 +143,8 @@ input_client = socket.socket(socket.AF_UNIX)
 input_client.settimeout(2)
 input_client.connect(root + "/in")
 input_client.sendall(json.dumps({"type": "snapshot", "id": mode}).encode() + b"\n")
-requested, _ = read_frame(input_client)
+requested, requested_remainder = read_frame(input_client)
+assert not requested_remainder, "in:snapshot вернул лишний кадр"
 assert requested.pop("id") == mode
 if requested != first and requested.get("seq") != first.get("seq"):
     not_ready("снимок изменился между out и in")
@@ -238,9 +253,14 @@ stop_out
 
 stage detach
 start_out "$RUNTIME_ROOT/2" "$TMP_DIR/out-2.jsonl"
-old_epoch=$(python3 "$SCRIPT_DIR/stream_check.py" epoch "$RUNTIME_ROOT/2")
+detach_ready=$TMP_DIR/detach-live-ready
+python3 "$SCRIPT_DIR/stream_check.py" detach-live "$RUNTIME_ROOT/2" "$detach_ready" &
+detach_live_pid=$!
+qa_wait_for_path "$detach_ready"
 qa_detach_tab
 stage detach-epoch
+wait "$detach_live_pid"
+old_epoch=$(<"$detach_ready")
 python3 "$SCRIPT_DIR/stream_check.py" detach "$RUNTIME_ROOT/2" "$old_epoch"
 stage inactive-minimized
 python3 "$SCRIPT_DIR/stream_check.py" window "$RUNTIME_ROOT/2" "$DETACHED_WINDOW_ID" "$WINDOW_ID"

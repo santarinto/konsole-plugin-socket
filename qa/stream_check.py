@@ -6,12 +6,13 @@ import socket
 import subprocess
 import sys
 import time
+from collections import deque
 
 if "QA_DISPLAY" in os.environ:
     os.environ["DISPLAY"] = os.environ["QA_DISPLAY"]
 
 
-def read_frame(client, timeout=3):
+def read_frame_with_remainder(client, timeout=3):
     client.settimeout(timeout)
     data = bytearray()
     while b"\n" not in data:
@@ -20,9 +21,14 @@ def read_frame(client, timeout=3):
             raise AssertionError("сокет закрылся до кадра")
         data.extend(chunk)
     frame, remainder = bytes(data).split(b"\n", 1)
+    return json.loads(frame), remainder
+
+
+def read_frame(client, timeout=3):
+    frame, remainder = read_frame_with_remainder(client, timeout)
     if remainder:
         raise AssertionError("более одного кадра в буфере")
-    return json.loads(frame)
+    return frame
 
 
 def send_json(client, value):
@@ -35,14 +41,16 @@ class StreamClient:
         self.output = socket.socket(socket.AF_UNIX)
         self.output.settimeout(3)
         self.output.connect(root + "/out")
-        self.initial = read_frame(self.output)
+        self.initial, remainder = read_frame_with_remainder(self.output)
         assert self.initial["type"] == "snapshot"
         assert self.initial["seq"] >= 0 and self.initial["epoch"] > 0
-        self.buffer = bytearray()
+        self.buffer = bytearray(remainder)
+        self.frames = deque()
         self.input = socket.socket(socket.AF_UNIX)
         self.input.settimeout(3)
         self.input.connect(root + "/in")
         self.updates = []
+        self.decode_frames(time.monotonic())
 
     def close(self):
         self.output.close()
@@ -58,9 +66,23 @@ class StreamClient:
     def enter(self):
         send_json(self.input, {"type": "key", "key": "enter"})
 
+    def decode_frames(self, timestamp):
+        while b"\n" in self.buffer:
+            raw, _, rest = self.buffer.partition(b"\n")
+            self.buffer = bytearray(rest)
+            frame = json.loads(raw)
+            if frame["type"] == "bye":
+                raise AssertionError("bye вместо update")
+            assert frame["type"] == "update", frame
+            assert frame["seq"] > 0 and frame["epoch"] > 0
+            self.updates.append((timestamp, frame))
+            self.frames.append(frame)
+
     def read_update(self, timeout):
         deadline = time.monotonic() + timeout
         while True:
+            if self.frames:
+                return self.frames.popleft()
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise AssertionError("update не получен до таймаута")
@@ -70,17 +92,9 @@ class StreamClient:
             chunk = self.output.recv(65536)
             if not chunk:
                 raise AssertionError("out закрылся до update")
+            timestamp = time.monotonic()
             self.buffer.extend(chunk)
-            while b"\n" in self.buffer:
-                raw, _, rest = self.buffer.partition(b"\n")
-                self.buffer = bytearray(rest)
-                frame = json.loads(raw)
-                if frame["type"] == "bye":
-                    raise AssertionError("bye вместо update")
-                assert frame["type"] == "update", frame
-                assert frame["seq"] > 0 and frame["epoch"] > 0
-                self.updates.append((time.monotonic(), frame))
-                return frame
+            self.decode_frames(timestamp)
 
     def expect(self, predicate, timeout=5):
         deadline = time.monotonic() + timeout
@@ -93,6 +107,8 @@ class StreamClient:
                 return frame
 
     def quiet(self, duration=0.5):
+        if self.frames:
+            raise AssertionError(("тихий поток получил кадр", self.frames.popleft()))
         readable, _, _ = select.select([self.output], [], [], duration)
         if readable:
             frame = self.read_update(0.01)
@@ -127,7 +143,7 @@ def background(left_root, right_root):
 def burst(root):
     client = StreamClient(root)
     try:
-        client.command("yes | head -c 10000000; echo BURST_END")
+        client.command("yes | head -c 10000000; echo BURST_''END")
         final = client.expect(lambda frame: has_text(frame, "BURST_END"), timeout=15)
         times = [timestamp for timestamp, _ in client.updates]
         duration = times[-1] - times[0]
@@ -221,6 +237,20 @@ def vim_exit(root):
         client.close()
 
 
+def detach_live(root, ready_file):
+    client = StreamClient(root)
+    try:
+        with open(ready_file, "w") as ready:
+            ready.write(str(client.initial["epoch"]))
+        update = client.expect(lambda frame: frame["epoch"] > client.initial["epoch"])
+        assert update["seq"] > client.initial["seq"]
+        client.command("echo DETACHED_VIEW_MARKER")
+        client.expect(lambda frame: has_text(frame, "DETACHED_VIEW_MARKER"))
+        print("STREAM QA live detach epoch OK")
+    finally:
+        client.close()
+
+
 def detach(root, old_epoch):
     client = StreamClient(root)
     try:
@@ -269,6 +299,8 @@ def main():
         vim_enter(sys.argv[2], sys.argv[3])
     elif mode == "vim-exit":
         vim_exit(sys.argv[2])
+    elif mode == "detach-live":
+        detach_live(sys.argv[2], sys.argv[3])
     elif mode == "detach":
         detach(sys.argv[2], sys.argv[3])
     elif mode == "window":
