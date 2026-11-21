@@ -23,7 +23,7 @@ else
 fi
 REPORT_DIR=$(realpath "$REPORT_DIR")
 RESULTS=$REPORT_DIR/results.tsv
-printf 'scenario\trun\tstatus\trc\tseconds\tstage\tcategory\tlog\tscreenshot\n' > "$RESULTS"
+printf 'scenario\trun\tstatus\trc\tseconds\tstage\tcategory\tlog\tscreenshot\tstages\n' > "$RESULTS"
 printf 'QA_REPORT_DIR=%s\n' "$REPORT_DIR"
 
 passed=0
@@ -50,16 +50,18 @@ for run in $(seq 1 "$RUNS"); do
     elif [[ -f $run_dir/failure.xwd ]]; then
         screenshot=$run_dir/failure.xwd
     fi
+    stage_history=$(awk '/^STAGE / { print $2 }' "$log" | paste -sd, -)
+    [[ -n $stage_history ]] || stage_history=-
     if [[ $rc -eq 0 ]]; then
         passed=$((passed + 1))
         printf 'PASS run=%d/%d seconds=%d\n' "$run" "$RUNS" "$elapsed"
-        printf '%s\t%d\tpass\t0\t%d\t%s\t-\t-\t-\n' "$SCENARIO" "$run" "$elapsed" "$stage_name" >> "$RESULTS"
+        printf '%s\t%d\tpass\t0\t%d\t%s\t-\t-\t-\t%s\n' "$SCENARIO" "$run" "$elapsed" "$stage_name" "$stage_history" >> "$RESULTS"
         if [[ ${QA_KEEP_TMP:-0} != 1 ]]; then
             rm -rf "$run_dir"
         fi
     else
         failed=$((failed + 1))
-        printf '%s\t%d\tfail\t%d\t%d\t%s\t%s\t%s\t%s\n' "$SCENARIO" "$run" "$rc" "$elapsed" "$stage_name" "$category" "$log" "$screenshot" >> "$RESULTS"
+        printf '%s\t%d\tfail\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n' "$SCENARIO" "$run" "$rc" "$elapsed" "$stage_name" "$category" "$log" "$screenshot" "$stage_history" >> "$RESULTS"
         printf 'FAIL run=%d/%d stage=%s category=%s rc=%d\n' "$run" "$RUNS" "$stage_name" "$category" "$rc"
         printf '  log=%s\n' "$log"
         [[ $screenshot == - ]] || printf '  screenshot=%s\n' "$screenshot"
