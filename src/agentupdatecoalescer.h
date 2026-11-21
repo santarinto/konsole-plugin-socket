@@ -14,9 +14,11 @@ public:
         std::optional<qint64> deadline;
     };
 
+    void prime(const AgentProtocol::UpdateState &state);
     Result schedule(const AgentProtocol::UpdateState &state, qint64 now);
     Result fire(qint64 now);
     std::optional<qint64> deadline() const;
+    quint64 sequence() const;
 
 private:
     Result emitPending(qint64 now);

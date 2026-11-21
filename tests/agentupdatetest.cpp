@@ -33,6 +33,8 @@ class AgentUpdateTest final : public QObject
 private Q_SLOTS:
     void updateSerialization();
     void alternateBufferSerialization();
+    void snapshotSequenceSerialization();
+    void primedSnapshotSuppressesDuplicate();
     void firstUpdateIsImmediate();
     void duplicateStateIsSuppressed();
     void epochChangeIsNotDeduplicated();
@@ -73,6 +75,31 @@ void AgentUpdateTest::alternateBufferSerialization()
     QCOMPARE(object.value(QStringLiteral("buffer")).toString(), QStringLiteral("alternate"));
     QCOMPARE(object.value(QStringLiteral("seq")).toInteger(), 8);
     QCOMPARE(object.value(QStringLiteral("epoch")).toInteger(), 4);
+}
+
+void AgentUpdateTest::snapshotSequenceSerialization()
+{
+    const auto object = snapshotObject(state(QStringLiteral("same"), 4).snapshot, 7, 4);
+    QCOMPARE(object.value(QStringLiteral("type")).toString(), QStringLiteral("snapshot"));
+    QCOMPARE(object.value(QStringLiteral("seq")).toInteger(), 7);
+    QCOMPARE(object.value(QStringLiteral("epoch")).toInteger(), 4);
+    QCOMPARE(object.value(QStringLiteral("columns")).toInt(), 80);
+    QCOMPARE(object.value(QStringLiteral("rows")).toInt(), 24);
+    QCOMPARE(object.value(QStringLiteral("lines")).toArray().at(0).toString(), QStringLiteral("same"));
+}
+
+void AgentUpdateTest::primedSnapshotSuppressesDuplicate()
+{
+    AgentUpdateCoalescer coalescer;
+    coalescer.prime(state(QStringLiteral("same"), 4));
+    QCOMPARE(coalescer.sequence(), quint64(0));
+    const auto duplicate = coalescer.schedule(state(QStringLiteral("same"), 4), 10);
+    QVERIFY(!duplicate.update.has_value());
+    QCOMPARE(coalescer.sequence(), quint64(0));
+
+    const auto changed = coalescer.schedule(state(QStringLiteral("changed"), 4), 20);
+    QVERIFY(changed.update.has_value());
+    QCOMPARE(changed.update->seq, quint64(1));
 }
 
 void AgentUpdateTest::firstUpdateIsImmediate()

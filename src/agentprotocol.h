@@ -95,6 +95,7 @@ struct UpdateData {
 
 InputResult parseInput(const QByteArray &frame);
 QJsonObject snapshotObject(const SnapshotData &snapshot);
+QJsonObject snapshotObject(const SnapshotData &snapshot, quint64 seq, quint64 epoch);
 QJsonObject updateObject(const UpdateData &update);
 QByteArray encodeFrame(const QJsonObject &object);
 QByteArray byeFrame();

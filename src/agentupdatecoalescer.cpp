@@ -1,5 +1,13 @@
 #include "agentupdatecoalescer.h"
 
+void AgentUpdateCoalescer::prime(const AgentProtocol::UpdateState &state)
+{
+    _pending.reset();
+    _deadline.reset();
+    _lastSent = state;
+    _lastEmittedAt.reset();
+}
+
 AgentUpdateCoalescer::Result AgentUpdateCoalescer::schedule(const AgentProtocol::UpdateState &state, qint64 now)
 {
     if (_lastSent && *_lastSent == state) {
@@ -35,6 +43,11 @@ AgentUpdateCoalescer::Result AgentUpdateCoalescer::fire(qint64 now)
 std::optional<qint64> AgentUpdateCoalescer::deadline() const
 {
     return _deadline;
+}
+
+quint64 AgentUpdateCoalescer::sequence() const
+{
+    return _nextSeq - 1;
 }
 
 AgentUpdateCoalescer::Result AgentUpdateCoalescer::emitPending(qint64 now)

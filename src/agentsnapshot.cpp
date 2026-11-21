@@ -39,6 +39,7 @@ void AgentSnapshot::refreshViews()
     const auto views = _session->views();
     if (_lastFocusedView && !views.contains(_lastFocusedView)) {
         _lastFocusedView.clear();
+        Q_EMIT sourceChanged();
     }
 
     for (auto *view : views) {
@@ -50,33 +51,48 @@ void AgentSnapshot::refreshViews()
         const QPointer<Konsole::TerminalDisplay> guardedView(view);
         connect(view, &Konsole::TerminalDisplay::compositeFocusChanged, this,
                 [this, guardedView](bool focused) {
-                    if (focused && guardedView) {
+                    if (focused && guardedView && _lastFocusedView != guardedView) {
                         _lastFocusedView = guardedView;
+                        Q_EMIT sourceChanged();
                     }
                 });
-        if (view->hasFocus()) {
+        if (view->hasFocus() && _lastFocusedView != view) {
             _lastFocusedView = view;
+            Q_EMIT sourceChanged();
         }
     }
 }
 
+Konsole::TerminalDisplay *AgentSnapshot::sourceView() const
+{
+    if (_lastFocusedView) {
+        return _lastFocusedView;
+    }
+    if (!_session) {
+        return nullptr;
+    }
+    const auto views = _session->views();
+    return views.isEmpty() ? nullptr : views.constFirst();
+}
+
 QJsonObject AgentSnapshot::snapshot()
+{
+    return AgentProtocol::snapshotObject(snapshotData());
+}
+
+AgentProtocol::SnapshotData AgentSnapshot::snapshotData()
 {
     refreshViews();
 
-    Konsole::TerminalDisplay *view = _lastFocusedView;
-    if (!view && _session) {
-        const auto views = _session->views();
-        view = views.isEmpty() ? nullptr : views.constFirst();
-    }
+    Konsole::TerminalDisplay *view = sourceView();
     if (!view || view->screenWindow().isNull()) {
-        return AgentProtocol::snapshotObject({});
+        return {};
     }
 
     const auto screenWindow = view->screenWindow();
     auto *screen = screenWindow->screen();
     if (!screen) {
-        return AgentProtocol::snapshotObject({});
+        return {};
     }
 
     AgentProtocol::SnapshotData snapshot;
@@ -97,5 +113,5 @@ QJsonObject AgentSnapshot::snapshot()
         }
         snapshot.lines.append(line);
     }
-    return AgentProtocol::snapshotObject(snapshot);
+    return snapshot;
 }

@@ -8,6 +8,8 @@
 #include <QPointer>
 #include <QString>
 
+#include <functional>
+
 class AgentSnapshot;
 class QLocalSocket;
 
@@ -24,6 +26,7 @@ public:
     explicit AgentInputHandler(AgentSnapshot &snapshot, QObject *parent = nullptr);
 
     void setController(Konsole::SessionController *controller);
+    void setStateProviders(std::function<quint64()> sequence, std::function<quint64()> epoch);
     void acceptClient(QLocalSocket *client);
     void stop();
 
@@ -37,6 +40,8 @@ private:
 
     QPointer<Konsole::SessionController> _controller;
     AgentSnapshot &_snapshot;
+    std::function<quint64()> _sequence;
+    std::function<quint64()> _epoch;
     QLocalSocket *_writer = nullptr;
     AgentProtocol::FrameDecoder _decoder;
 };

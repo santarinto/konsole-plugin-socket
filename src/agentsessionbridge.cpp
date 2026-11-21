@@ -2,6 +2,7 @@
 
 #include "agentprotocol.h"
 
+#include "ScreenWindow.h"
 #include "session/Session.h"
 #include "session/SessionController.h"
 #include "terminalDisplay/TerminalDisplay.h"
@@ -12,7 +13,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLocalSocket>
 #include <QLoggingCategory>
 #include <QSaveFile>
 
@@ -26,9 +26,19 @@ AgentSessionBridge::AgentSessionBridge(Konsole::SessionController *controller, c
     , _snapshot(this)
     , _input(_snapshot, this)
 {
+    _clock.start();
+    _updateTimer.setSingleShot(true);
+    connect(&_updateTimer, &QTimer::timeout, this, &AgentSessionBridge::emitUpdates);
     connect(&_inServer, &QLocalServer::newConnection, this, &AgentSessionBridge::acceptInput);
-    connect(&_outServer, &QLocalServer::newConnection, this, [this]() {
-        acceptPending(&_outServer, _outClients);
+    connect(&_outServer, &QLocalServer::newConnection, this, &AgentSessionBridge::acceptPending);
+    connect(&_snapshot, &AgentSnapshot::sourceChanged, this, [this]() {
+        updateSource(false);
+        scheduleUpdate();
+    });
+    _input.setStateProviders([this]() {
+        return _coalescer.sequence();
+    }, [this]() {
+        return _epoch;
     });
     updateController(controller);
 }
@@ -75,7 +85,9 @@ bool AgentSessionBridge::start(QString *error)
         return failStart(QStringLiteral("Не удалось установить права 0600 на %1").arg(outPath), error);
     }
 
+    const auto initialState = currentState();
     _started = true;
+    _coalescer.prime(initialState);
     if (!writeMetadata(error)) {
         stop();
         return false;
@@ -92,43 +104,36 @@ bool AgentSessionBridge::failStart(const QString &message, QString *error)
 
 void AgentSessionBridge::stop()
 {
+    _started = false;
+    _updateTimer.stop();
     if (!_directoryPath.isEmpty()) {
         QFile::remove(_directoryPath + QStringLiteral("/meta.json"));
     }
 
-    const QByteArray bye = AgentProtocol::byeFrame();
     _input.stop();
     const auto outClients = _outClients;
     for (auto *client : outClients) {
-        client->write(bye);
-        client->flush();
-        client->disconnectFromServer();
+        client->finish(AgentProtocol::byeFrame());
     }
     _outClients.clear();
     _inServer.close();
     _outServer.close();
-    _started = false;
     if (!_directoryPath.isEmpty()) {
         QDir(_directoryPath).removeRecursively();
         _directoryPath.clear();
     }
 }
 
-void AgentSessionBridge::acceptPending(QLocalServer *server, QList<QLocalSocket *> &clients)
+void AgentSessionBridge::acceptPending()
 {
-    QByteArray snapshot;
-    while (server->hasPendingConnections()) {
-        auto *client = server->nextPendingConnection();
-        clients.append(client);
-        connect(client, &QLocalSocket::disconnected, this, [this, client, &clients]() {
-            clients.removeAll(client);
-            client->deleteLater();
+    while (_outServer.hasPendingConnections()) {
+        const QByteArray initial = AgentProtocol::encodeFrame(currentSnapshot());
+        auto *writer = new AgentSocketWriter(_outServer.nextPendingConnection(), this);
+        _outClients.append(writer);
+        connect(writer, &AgentSocketWriter::closed, this, [this, writer]() {
+            _outClients.removeAll(writer);
         });
-        if (snapshot.isEmpty()) {
-            snapshot = AgentProtocol::encodeFrame(_snapshot.snapshot());
-        }
-        client->write(snapshot);
-        client->flush();
+        writer->offer(initial);
     }
 }
 
@@ -143,7 +148,10 @@ void AgentSessionBridge::updateController(Konsole::SessionController *controller
 {
     _snapshot.setSession(controller ? controller->session().data() : nullptr);
     _input.setController(controller);
-    if (_controller == controller) {
+    const QPointer<Konsole::TerminalDisplay> nextView = controller ? controller->view() : nullptr;
+    const bool sourceReset = _controller != controller || _view != nextView;
+    if (!sourceReset) {
+        updateSource(false);
         updateMetadata();
         return;
     }
@@ -155,7 +163,8 @@ void AgentSessionBridge::updateController(Konsole::SessionController *controller
         disconnect(_view, nullptr, this, nullptr);
     }
     _controller = controller;
-    _view = _controller ? _controller->view() : nullptr;
+    _view = nextView;
+    updateSource(true);
     if (!_controller) {
         return;
     }
@@ -192,6 +201,87 @@ void AgentSessionBridge::updateController(Konsole::SessionController *controller
     });
     if (_view) {
         connect(_view, &Konsole::TerminalDisplay::changedContentSizeSignal, this, &AgentSessionBridge::updateMetadata);
+    }
+}
+
+void AgentSessionBridge::updateSource(bool forceEpoch)
+{
+    auto *view = _snapshot.sourceView();
+    if (forceEpoch || view != _sourceView) {
+        ++_epoch;
+    }
+
+    if (_sourceView) {
+        disconnect(_sourceView, &Konsole::TerminalDisplay::changedContentSizeSignal, this, &AgentSessionBridge::scheduleUpdate);
+    }
+    if (_sourceScreenWindow) {
+        disconnect(_sourceScreenWindow, nullptr, this, nullptr);
+    }
+    _sourceView = view;
+    _sourceScreenWindow = view ? view->screenWindow() : nullptr;
+
+    if (_sourceView) {
+        connect(_sourceView, &Konsole::TerminalDisplay::changedContentSizeSignal, this, &AgentSessionBridge::scheduleUpdate);
+    }
+    if (!_sourceScreenWindow) {
+        return;
+    }
+    connect(_sourceScreenWindow, &Konsole::ScreenWindow::outputChanged, this, &AgentSessionBridge::scheduleUpdate);
+    connect(_sourceScreenWindow, &Konsole::ScreenWindow::scrolled, this, &AgentSessionBridge::scheduleUpdate);
+    connect(_sourceScreenWindow, &Konsole::ScreenWindow::screenAboutToChange, this, [this]() {
+        ++_epoch;
+        QTimer::singleShot(0, this, &AgentSessionBridge::scheduleUpdate);
+    });
+}
+
+AgentProtocol::UpdateState AgentSessionBridge::currentState()
+{
+    AgentProtocol::UpdateState state;
+    state.epoch = _epoch;
+    state.snapshot = _snapshot.snapshotData();
+    if (_controller && _controller->session() && !_controller->session()->isPrimaryScreen()) {
+        state.buffer = AgentProtocol::Buffer::Alternate;
+    }
+    return state;
+}
+
+QJsonObject AgentSessionBridge::currentSnapshot()
+{
+    return AgentProtocol::snapshotObject(_snapshot.snapshotData(), _coalescer.sequence(), _epoch);
+}
+
+void AgentSessionBridge::scheduleUpdate()
+{
+    if (!_started) {
+        return;
+    }
+    handleResult(_coalescer.schedule(currentState(), _clock.elapsed()));
+}
+
+void AgentSessionBridge::emitUpdates()
+{
+    handleResult(_coalescer.fire(_clock.elapsed()));
+}
+
+void AgentSessionBridge::handleResult(const AgentUpdateCoalescer::Result &result)
+{
+    if (result.update) {
+        publishUpdate(*result.update);
+    }
+    if (result.deadline) {
+        const qint64 remaining = qMax<qint64>(0, *result.deadline - _clock.elapsed());
+        _updateTimer.start(static_cast<int>(remaining));
+    } else {
+        _updateTimer.stop();
+    }
+}
+
+void AgentSessionBridge::publishUpdate(const AgentProtocol::UpdateData &update)
+{
+    const QByteArray frame = AgentProtocol::encodeFrame(AgentProtocol::updateObject(update));
+    const auto outClients = _outClients;
+    for (auto *client : outClients) {
+        client->offer(frame);
     }
 }
 
