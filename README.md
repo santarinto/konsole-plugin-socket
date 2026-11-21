@@ -62,11 +62,18 @@ ctest --test-dir build-tests --output-on-failure
 
 ## QA
 
-`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, combining-символы, scrollback, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. Нужны Xvfb, xdotool, socat, python3 и vim:
+`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, combining-символы, scrollback, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. `qa/repro-drag-close.sh` проверяет закрытие split через GUI-кнопку, cross-window drag вкладки со split-view и последовательное закрытие сессий.
+
+Нужны Xvfb, xdotool, xwininfo, socat, qdbus6, dbus-run-session, python3 и vim. `QA_BUILD_DIR` обязателен в plugin-режиме; harness печатает путь, mtime и SHA-256 загруженного плагина и отклоняет `.so`, собранный раньше последнего коммита в `src/`:
 
 ```sh
-QA_BUILD_DIR="$PWD/build" qa/stock-konsole-xvfb.sh
+QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/stock-konsole-xvfb.sh
+QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/repro-drag-close.sh
 ```
+
+`QA_RUNS` по умолчанию равен 3. Каждый прогон получает отдельный Xvfb-дисплей, `dbus-run-session` и временные `HOME`/`XDG_*_HOME`; security-sensitive D-Bus API включается только во временном `konsolerc`. Обнаружение тестового сервиса на пользовательской шине делает прогон красным.
+
+Итоговая сводка содержит число успешных прогонов и пути к логам и скриншотам сбоев. Файлы сбоев сохраняются всегда, `QA_KEEP_TMP=1` сохраняет также файлы успешных прогонов. Каталог отчёта выбирается автоматически в `/tmp` либо задаётся через `QA_ARTIFACT_DIR`. Для контроля без плагина используется `QA_MODE=stock qa/repro-drag-close.sh`.
 
 ## Известные ограничения
 
