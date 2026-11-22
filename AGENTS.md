@@ -7,3 +7,13 @@
 Квитанция записи и есть состояние, задачу после неё не перечитывай. Неизвестное имя спрашивай через `help`. Код новой задачи бери из строки квитанции `file`, не из текста `!C advise`.
 
 Промт: `My/MyProjects/Support.app/promts/external/t-mcp-onboarding`. Модель в вызовах `t` для этой сессии: `"kimi-k3.1-pro"`.
+
+# Контекст и handoff
+
+В начале новой сессии читай `.kimi-code/HANDOFF.md`: там текущий HEAD, состояние задач, проверенные команды и следующие действия. После merge, разделения задач или изменения архитектурных правил обновляй handoff; файл локальный и не коммитится.
+
+Production-плагин работает со stock Konsole 26.08.2 без установки и патча. Source cache: `~/.cache/konsole-plugin-socket/konsole-26.08.2`, закреплённый commit `c21993d0b73b6fe5d4c52da50b25370b40389e4e`. Для новой версии Konsole нужен соответствующий отдельный cache.
+
+Xvfb-QA запускается через `qa/run-xvfb.sh`, обычно обёртками `qa/stock-konsole-xvfb.sh` и `qa/repro-drag-close.sh`. `QA_BUILD_DIR` обязателен для plugin-режима, `QA_RUNS` по умолчанию 3. После коммитов `src/` используй чистую сборку: freshness-проверка отклоняет `.so` старше последнего коммита `src/`. Каждый прогон имеет собственные D-Bus session, Xvfb, HOME/XDG-каталоги; тестовый сервис на пользовательской шине запрещён.
+
+`out` начинается со snapshot с `seq/epoch`, затем получает полные update с `buffer`. Coalescing — 50 мс, dedup полного состояния, на клиента один active и один pending-кадр, socket write ограничен chunk 64 КиБ. GUI-close split, persistent detach, фоновая вкладка, inactive/minimized, A/B isolation и 500 мс quiet являются обязательными регрессионными проверками.
