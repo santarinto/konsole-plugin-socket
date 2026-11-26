@@ -102,6 +102,9 @@ qa_init() {
     for command in Xvfb xdotool xwininfo socat konsole qdbus6 realpath python3 comm; do
         command -v "$command" >/dev/null || qa_fail "не найдена команда $command"
     done
+    if [[ $MODE == plugin ]]; then
+        qa_require_menu_ocr
+    fi
     mkdir -p "$TMP_DIR/home" "$TMP_DIR/config" "$TMP_DIR/data" "$TMP_DIR/cache" "$TMP_DIR/state" "$TMP_DIR/work" "$RUNTIME_DIR"
     chmod 700 "$RUNTIME_DIR"
     printf '[KonsoleWindow]\nEnableSecuritySensitiveDBusAPI=true\n' > "$TMP_DIR/config/konsolerc"
@@ -289,6 +292,116 @@ qa_visible_windows() {
     } | sort -u
 }
 
+qa_require_menu_ocr() {
+    local command lang langs
+    for command in tesseract convert import; do
+        command -v "$command" >/dev/null \
+            || qa_fail "не найдена команда $command (нужна для выбора пункта меню по тексту)"
+    done
+    langs=$(tesseract --list-langs 2>/dev/null) \
+        || qa_fail "tesseract --list-langs завершился с ошибкой"
+    for lang in rus eng; do
+        grep -qx "$lang" <<< "$langs" \
+            || qa_fail "у tesseract нет языка $lang (нужен для OCR контекстного меню)"
+    done
+}
+
+MENU_WINDOW_ID=
+MENU_ITEM_X=
+MENU_ITEM_Y=
+MENU_ITEM_CONF=
+MENU_ITEM_TEXT=
+QA_MENU_CLICK_SEQ=0
+
+# Ищет пункт открытого контекстного меню по тексту: скриншот окна меню,
+# увеличение, OCR, пересчёт координат строки в экранные. Результат — в
+# MENU_ITEM_X/Y/CONF/TEXT. Ровно одно вхождение, иначе qa_fail.
+qa_menu_item_coordinates() {
+    local needle=$1 base shot scaled tsv geometry win_x win_y result
+    QA_MENU_CLICK_SEQ=$((QA_MENU_CLICK_SEQ + 1))
+    base=$TMP_DIR/menu-click-$(printf '%02d' "$QA_MENU_CLICK_SEQ")
+    shot=$base.png
+    scaled=$base-3x.png
+    tsv=$base.tsv
+    sleep "${QA_ACTION_DELAY:-0.2}"
+    DISPLAY=$QA_DISPLAY import -window "$MENU_WINDOW_ID" "$shot" \
+        || qa_fail "не удалось снять скриншот меню $MENU_WINDOW_ID"
+    convert "$shot" -resize 300% "$scaled" \
+        || qa_fail "не удалось увеличить скриншот меню $shot"
+    tesseract "$scaled" "$base" -l rus+eng tsv 2>/dev/null \
+        || qa_fail "tesseract не смог распознать скриншот меню $scaled"
+    geometry=$(xdotool_qa getwindowgeometry --shell "$MENU_WINDOW_ID")
+    win_x=$(awk -F= '$1 == "X" { print $2 }' <<< "$geometry")
+    win_y=$(awk -F= '$1 == "Y" { print $2 }' <<< "$geometry")
+    [[ $win_x =~ ^-?[0-9]+$ && $win_y =~ ^-?[0-9]+$ ]] \
+        || qa_fail "не удалось получить позицию меню $MENU_WINDOW_ID: $geometry"
+    result=$(awk -F'\t' -v needle="$needle" -v win_x="$win_x" -v win_y="$win_y" '
+        NR == 1 || $1 != 5 { next }
+        {
+            key = $3 SUBSEP $4 SUBSEP $5
+            word = $12
+            for (i = 13; i <= NF; i++) word = word "\t" $i
+            right = $7 + $9
+            bottom = $8 + $10
+            if (key in seen) {
+                text[key] = text[key] " " word
+                if ($7 < left[key]) left[key] = $7
+                if ($8 < top[key]) top[key] = $8
+                if (right > rgt[key]) rgt[key] = right
+                if (bottom > bot[key]) bot[key] = bottom
+                conf[key] += $11
+                words[key]++
+            } else {
+                seen[key] = 1
+                text[key] = word
+                left[key] = $7; top[key] = $8; rgt[key] = right; bot[key] = bottom
+                conf[key] = $11
+                words[key] = 1
+            }
+        }
+        END {
+            total = 0
+            for (key in seen) {
+                rest = text[key]
+                while ((pos = index(rest, needle)) > 0) {
+                    total++
+                    fx = int((left[key] + rgt[key]) / 2)
+                    fy = int((top[key] + bot[key]) / 2)
+                    fconf = conf[key] / words[key]
+                    ftext = text[key]
+                    rest = substr(rest, pos + length(needle))
+                }
+            }
+            if (total == 1) {
+                printf "%d %d %.0f %d %d %s\n", win_x + int(fx / 3), win_y + int(fy / 3), fconf, fx, fy, ftext
+            } else {
+                printf "matches=%d\n", total
+            }
+        }' "$tsv")
+    if [[ $result == matches=* ]]; then
+        printf 'needle=%s\nmatches=%s\n' "$needle" "${result#matches=}" > "$base.txt"
+        qa_fail "пункт меню \"$needle\": ожидалось ровно одно вхождение, OCR нашёл ${result#matches=} (артефакты: $shot, $tsv)"
+    fi
+    local scaled_x scaled_y
+    read -r MENU_ITEM_X MENU_ITEM_Y MENU_ITEM_CONF scaled_x scaled_y MENU_ITEM_TEXT <<< "$result"
+    {
+        printf 'needle=%s\n' "$needle"
+        printf 'found=%s\n' "$MENU_ITEM_TEXT"
+        printf 'confidence=%s\n' "$MENU_ITEM_CONF"
+        printf 'scaled-center=%s,%s\n' "$scaled_x" "$scaled_y"
+        printf 'screen=%s,%s\n' "$MENU_ITEM_X" "$MENU_ITEM_Y"
+        printf 'menu-window=%s at %s,%s\n' "$MENU_WINDOW_ID" "$win_x" "$win_y"
+        printf 'screenshot=%s\nscaled=%s\ntsv=%s\n' "$shot" "$scaled" "$tsv"
+    } > "$base.txt"
+    printf 'MENU_CLICK needle=%s seq=%d x=%s y=%s conf=%s\n' \
+        "$needle" "$QA_MENU_CLICK_SEQ" "$MENU_ITEM_X" "$MENU_ITEM_Y" "$MENU_ITEM_CONF"
+}
+
+qa_click_menu_item() {
+    qa_menu_item_coordinates "$1"
+    xdotool_qa mousemove "$MENU_ITEM_X" "$MENU_ITEM_Y" click 1
+}
+
 qa_open_context_menu() {
     local x=$1 y=$2 before=$TMP_DIR/menu-before.txt after=$TMP_DIR/menu-after.txt
     qa_visible_windows > "$before"
@@ -367,8 +480,7 @@ qa_enable_session() {
     local window=$1 session=$2 x=$3 y=$4
     qa_dbus "/Windows/$window" org.kde.konsole.Window.setCurrentSession "$session"
     qa_open_context_menu "$x" "$y"
-    xdotool_qa key End
-    xdotool_qa key Return
+    qa_click_menu_item "Сокеты агента"
     qa_wait_for_path "$RUNTIME_ROOT/$session/in"
     qa_wait_until "меню не закрылось после включения" qa_menu_closed
 }
@@ -377,8 +489,7 @@ qa_disable_session() {
     local window=$1 session=$2 x=$3 y=$4
     qa_dbus "/Windows/$window" org.kde.konsole.Window.setCurrentSession "$session"
     qa_open_context_menu "$x" "$y"
-    xdotool_qa key End
-    xdotool_qa key Return
+    qa_click_menu_item "Сокеты агента"
     qa_wait_for_missing "$RUNTIME_ROOT/$session"
     qa_wait_until "меню не закрылось после выключения" qa_menu_closed
 }

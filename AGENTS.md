@@ -22,7 +22,7 @@
 
 В начале новой сессии и после сжатия контекста прочитай HANDOFF, сверь с `t` и git и доложи расхождения. После merge, разделения задач или изменения архитектурных правил обновляй HANDOFF.
 
-Production-плагин работает со stock Konsole 26.08.2 без установки и патча. Source cache: `~/.cache/konsole-plugin-socket/konsole-26.08.2`, закреплённый commit `c21993d0b73b6fe5d4c52da50b25370b40389e4e`. Для новой версии Konsole нужен соответствующий отдельный cache.
+Production-плагин работает со stock Konsole 26.08.3 без установки и патча. Source cache: `~/.cache/konsole-plugin-socket/konsole-26.08.3`, закреплённый commit `5665f691b34991adf3edb1ef503b8cf36bac834e`. Для новой версии Konsole нужен соответствующий отдельный cache.
 
 Xvfb-QA запускается через `qa/run-xvfb.sh`, обычно обёртками `qa/stock-konsole-xvfb.sh` и `qa/repro-drag-close.sh`. `QA_BUILD_DIR` обязателен для plugin-режима, `QA_RUNS` по умолчанию 3. После коммитов `src/` используй чистую сборку: freshness-проверка отклоняет `.so` старше последнего коммита `src/`. Каждый прогон имеет собственные D-Bus session, Xvfb, HOME/XDG-каталоги; тестовый сервис на пользовательской шине запрещён.
 

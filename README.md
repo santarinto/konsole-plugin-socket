@@ -8,24 +8,24 @@
 
 Нужны CMake, extra-cmake-modules, Qt 6, KF6 CoreAddons, I18n и XmlGui, дерево исходников Konsole той же версии, что установленный Konsole, и его версионные библиотеки.
 
-Для Konsole 26.08.2 source cache создаётся командами:
+Для Konsole 26.08.3 source cache создаётся командами:
 
 ```sh
-git clone --depth 1 --branch v26.08.2 \
+git clone --depth 1 --branch v26.08.3 \
     https://invent.kde.org/utilities/konsole.git \
-    "$HOME/.cache/konsole-plugin-socket/konsole-26.08.2"
-git -C "$HOME/.cache/konsole-plugin-socket/konsole-26.08.2" rev-parse HEAD
+    "$HOME/.cache/konsole-plugin-socket/konsole-26.08.3"
+git -C "$HOME/.cache/konsole-plugin-socket/konsole-26.08.3" rev-parse HEAD
 ```
 
-Зафиксированный commit для v26.08.2: `c21993d0b73b6fe5d4c52da50b25370b40389e4e`. Перед сборкой сверяйте `HEAD` с этим SHA; для другой установленной версии используйте соответствующий тег и отдельный каталог кеша.
+Зафиксированный commit для v26.08.3: `5665f691b34991adf3edb1ef503b8cf36bac834e`. Перед сборкой сверяйте `HEAD` с этим SHA; для другой установленной версии используйте соответствующий тег и отдельный каталог кеша.
 
 ## Сборка
 
 ```sh
 cmake -S . -B build -G Ninja \
-    -DKONSOLE_SOURCE_DIR="$HOME/.cache/konsole-plugin-socket/konsole-26.08.2"
+    -DKONSOLE_SOURCE_DIR="$HOME/.cache/konsole-plugin-socket/konsole-26.08.3"
 cmake --build build
-git -C "$HOME/.cache/konsole-plugin-socket/konsole-26.08.2" status --short
+git -C "$HOME/.cache/konsole-plugin-socket/konsole-26.08.3" status --short
 ```
 
 Последняя команда должна ничего не выводить. Если библиотеки находятся не в стандартном каталоге, задайте `KONSOLE_LIBRARY_DIR`.
@@ -66,7 +66,7 @@ ctest --test-dir build-tests --output-on-failure
 
 `qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, combining-символы, scrollback, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. `qa/repro-drag-close.sh` проверяет закрытие split через GUI-кнопку, cross-window drag вкладки со split-view и последовательное закрытие сессий.
 
-Нужны Xvfb, xdotool, xwininfo, socat, qdbus6, dbus-run-session, python3 и vim. `QA_BUILD_DIR` обязателен в plugin-режиме; harness печатает путь, mtime и SHA-256 загруженного плагина и отклоняет `.so`, собранный раньше последнего коммита в `src/`:
+Нужны Xvfb, xdotool, xwininfo, socat, qdbus6, dbus-run-session, python3, vim, ImageMagick и tesseract с языками `rus` и `eng`. Пункт «Сокеты агента» выбирается в контекстном меню по тексту: harness снимает скриншот меню, увеличивает его и находит пункт через OCR, поэтому состав меню не влияет на выбор. `QA_BUILD_DIR` обязателен в plugin-режиме; harness печатает путь, mtime и SHA-256 загруженного плагина и отклоняет `.so`, собранный раньше последнего коммита в `src/`:
 
 ```sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/stock-konsole-xvfb.sh
@@ -76,6 +76,8 @@ QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/repro-drag-close.sh
 `QA_RUNS` по умолчанию равен 3. Каждый прогон получает отдельный Xvfb-дисплей, `dbus-run-session` и временные `HOME`/`XDG_*_HOME`; security-sensitive D-Bus API включается только во временном `konsolerc`. Обнаружение тестового сервиса на пользовательской шине делает прогон красным.
 
 Итоговая сводка содержит число успешных прогонов и пути к логам и скриншотам сбоев. Файлы сбоев сохраняются всегда, `QA_KEEP_TMP=1` сохраняет также файлы успешных прогонов. Каталог отчёта выбирается автоматически в `/tmp` либо задаётся через `QA_ARTIFACT_DIR`. Для контроля без плагина используется `QA_MODE=stock qa/repro-drag-close.sh`.
+
+Окно, созданное отсоединением вкладки, открывается со скрытой строкой меню: `--show-menubar` применяется только к первоначальному окну. В таком окне KHamburgerMenu добавляет в контекстное меню штатный пункт «Menu» после действий плагина, поэтому позиция пункта «Сокеты агента» в меню зависит от состояния окна. Сам пункт виден и работает в обоих окнах; QA находит его по тексту, а не по позиции.
 
 ## Известные ограничения
 
