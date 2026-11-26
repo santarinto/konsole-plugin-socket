@@ -8,24 +8,24 @@
 
 Нужны CMake, extra-cmake-modules, Qt 6, KF6 CoreAddons, I18n и XmlGui, дерево исходников Konsole той же версии, что установленный Konsole, и его версионные библиотеки.
 
-Для Konsole 26.08.2 source cache создаётся командами:
+Для Konsole 26.08.3 source cache создаётся командами:
 
 ```sh
-git clone --depth 1 --branch v26.08.2 \
+git clone --depth 1 --branch v26.08.3 \
     https://invent.kde.org/utilities/konsole.git \
-    "$HOME/.cache/konsole-plugin-socket/konsole-26.08.2"
-git -C "$HOME/.cache/konsole-plugin-socket/konsole-26.08.2" rev-parse HEAD
+    "$HOME/.cache/konsole-plugin-socket/konsole-26.08.3"
+git -C "$HOME/.cache/konsole-plugin-socket/konsole-26.08.3" rev-parse HEAD
 ```
 
-Зафиксированный commit для v26.08.2: `c21993d0b73b6fe5d4c52da50b25370b40389e4e`. Перед сборкой сверяйте `HEAD` с этим SHA; для другой установленной версии используйте соответствующий тег и отдельный каталог кеша.
+Зафиксированный commit для v26.08.3: `5665f691b34991adf3edb1ef503b8cf36bac834e`. Перед сборкой сверяйте `HEAD` с этим SHA; для другой установленной версии используйте соответствующий тег и отдельный каталог кеша.
 
 ## Сборка
 
 ```sh
 cmake -S . -B build -G Ninja \
-    -DKONSOLE_SOURCE_DIR="$HOME/.cache/konsole-plugin-socket/konsole-26.08.2"
+    -DKONSOLE_SOURCE_DIR="$HOME/.cache/konsole-plugin-socket/konsole-26.08.3"
 cmake --build build
-git -C "$HOME/.cache/konsole-plugin-socket/konsole-26.08.2" status --short
+git -C "$HOME/.cache/konsole-plugin-socket/konsole-26.08.3" status --short
 ```
 
 Последняя команда должна ничего не выводить. Если библиотеки находятся не в стандартном каталоге, задайте `KONSOLE_LIBRARY_DIR`.
