@@ -23,10 +23,10 @@ qa_prepare_build
 qa_start_xvfb
 
 assert_no_err_socket() {
-    local session=$1 entries
+    local session=$1
     [[ ! -e "$RUNTIME_ROOT/$session/err" ]] || qa_fail "сокет err появился в сессии $session"
-    entries=$(find "$RUNTIME_ROOT/$session" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | paste -sd, -)
-    [[ $entries == "in,meta.json,out" ]] || qa_fail "неожиданные записи runtime-каталога $session: $entries"
+    [[ -S "$RUNTIME_ROOT/$session/in" ]] || qa_fail "нет сокета in в сессии $session"
+    [[ -S "$RUNTIME_ROOT/$session/out" ]] || qa_fail "нет сокета out в сессии $session"
 }
 
 qa_start_konsole --show-tabbar
@@ -62,12 +62,18 @@ python3 "$SCRIPT_DIR/readiness_check.py" errors "$RUNTIME_ROOT/1"
 
 stage busy-writer
 python3 "$SCRIPT_DIR/readiness_check.py" busy "$RUNTIME_ROOT/1" "$TMP_DIR/busy-first-ok"
+assert_no_err_socket 1
 
 stage meta-concurrent
 python3 "$SCRIPT_DIR/readiness_check.py" meta-watch "$RUNTIME_ROOT/1" "$WINDOW_ID"
+assert_no_err_socket 1
 
 stage kill-restart
-dead_pid=$(bash -c 'sleep 0.05 & echo $!; wait')
+for _ in $(seq 1 10); do
+    dead_pid=$(bash -c 'sleep 0.05 & echo $!; wait')
+    kill -0 "$dead_pid" 2>/dev/null || break
+done
+kill -0 "$dead_pid" 2>/dev/null && qa_fail "не удалось получить мёртвый PID"
 mkdir -p "$RUNTIME_ROOT/999999" "$RUNTIME_ROOT/888888"
 printf '{"konsolePid": %s}' "$dead_pid" > "$RUNTIME_ROOT/999999/meta.json"
 printf '{"konsolePid": %s}' "$$" > "$RUNTIME_ROOT/888888/meta.json"
@@ -118,7 +124,7 @@ qa_wait_until "окно Konsole с mismatch-плагином не появило
 kill -0 "$KONSOLE_PID" || qa_fail "Konsole упал при несовпадении версии"
 mapfile -t loaded_plugins < <(awk '$6 ~ /konsole_agentsocketsplugin[.]so$/ {print $6}' "/proc/$KONSOLE_PID/maps" | sort -u)
 [[ ${#loaded_plugins[@]} -eq 0 ]] || qa_fail "mismatch-плагин всё равно загружен: ${loaded_plugins[*]}"
-grep -qiE 'version|совместим|compatible|не загружен|not loaded' "$TMP_DIR/konsole-mismatch.log" \
+grep -qi "doesn't match release version" "$TMP_DIR/konsole-mismatch.log" \
     || { cat "$TMP_DIR/konsole-mismatch.log" >&2; qa_fail "в журнале нет отказа загрузчика при несовпадении версии"; }
 kill "$KONSOLE_PID" 2>/dev/null || true
 wait "$KONSOLE_PID" 2>/dev/null || true

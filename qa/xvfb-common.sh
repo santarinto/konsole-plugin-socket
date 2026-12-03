@@ -107,8 +107,9 @@ qa_init() {
     fi
     mkdir -p "$TMP_DIR/home" "$TMP_DIR/config" "$TMP_DIR/data" "$TMP_DIR/cache" "$TMP_DIR/state" "$TMP_DIR/work" "$RUNTIME_DIR"
     chmod 700 "$RUNTIME_DIR"
-    # Пустой rc подавляет first-run мастер zsh/bash: он съедает ввод из сокета
-    # и ломает сценарии ввода в терминал.
+    # Минимальный rc подавляет first-run мастер zsh/bash: он съедает ввод из
+    # сокета и ломает сценарии ввода в терминал. combiningchars нужен, чтобы
+    # combining-символ попадал в снимок как есть, а не как <0301>.
     printf "setopt combiningchars\n" > "$TMP_DIR/home/.zshrc"
     : > "$TMP_DIR/home/.bashrc"
     printf '[KonsoleWindow]\nEnableSecuritySensitiveDBusAPI=true\n' > "$TMP_DIR/config/konsolerc"

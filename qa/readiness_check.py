@@ -9,6 +9,9 @@ import sys
 import threading
 import time
 
+if "QA_DISPLAY" in os.environ:
+    os.environ["DISPLAY"] = os.environ["QA_DISPLAY"]
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from stream_check import StreamClient, has_text  # noqa: E402
 
@@ -43,8 +46,19 @@ def scroll_isolation(root, other_root):
             other.read_update(0.1)
         source.command("seq 1 200; echo SCROLLBACK_END")
         bottom = source.expect(lambda frame: has_text(frame, "SCROLLBACK_END"))
+
+        def numbers(frame):
+            return [int(line) for line in frame["lines"] if line.strip().isdigit()]
+
+        bottom_numbers = numbers(bottom)
+        assert bottom_numbers, "в нижнем снимке нет номеров scrollback"
+
+        def scrolled_up(frame):
+            current = numbers(frame)
+            return bool(current) and min(current) < min(bottom_numbers) and not has_text(frame, "SCROLLBACK_END")
+
         subprocess.run(["xdotool", "key", "shift+Prior"], check=True)
-        scrolled = source.expect(lambda frame: frame["lines"] != bottom["lines"])
+        scrolled = source.expect(scrolled_up)
         assert scrolled["seq"] > bottom["seq"], "прокрутка не увеличила seq"
         other.quiet()
         subprocess.run(["xdotool", "key", "shift+Next"], check=True)
@@ -61,10 +75,14 @@ def errors(root):
         client.sendall(b"this is not a frame\n")
         bad = read_line(client)
         assert bad == {"type": "error", "code": "bad-request"}, bad
+        for forbidden in ("\u0007", "\u202e"):
+            client.sendall(json.dumps({"type": "text", "text": f"echo {forbidden}"}).encode() + b"\n")
+            control = read_line(client)
+            assert control == {"type": "error", "code": "bad-request"}, (repr(forbidden), control)
         client.sendall(b'{"type":"key","key":"no-such-key"}\n')
         unknown = read_line(client)
         assert unknown == {"type": "error", "code": "unknown-key"}, unknown
-        print("READINESS QA wire errors bad-request/unknown-key OK")
+        print("READINESS QA wire errors bad-request (json, control, bidi)/unknown-key OK")
     finally:
         client.close()
 
@@ -94,6 +112,9 @@ def meta_watch(root, window_id):
     stop = threading.Event()
     problems = []
     reads = [0]
+    seen_titles = set()
+    seen_cwds = set()
+    seen_sizes = set()
 
     def validate(document):
         assert document["version"] == 1, document
@@ -110,6 +131,10 @@ def meta_watch(root, window_id):
                 with open(path, "rb") as handle:
                     document = json.loads(handle.read())
                 validate(document)
+                seen_titles.add(document["title"])
+                seen_sizes.add((document["columns"], document["rows"]))
+                if document.get("cwd"):
+                    seen_cwds.add(document["cwd"])
                 reads[0] += 1
             except FileNotFoundError:
                 problems.append("meta.json исчез во время чтения")
@@ -135,6 +160,9 @@ def meta_watch(root, window_id):
         subprocess.run(["xdotool", "windowsize", window_id, original[0], original[1]], check=False)
     assert reads[0] > 20, f"слишком мало чтений meta.json: {reads[0]}"
     assert not problems, problems[:3]
+    assert len(seen_titles) >= 2, sorted(seen_titles)[:5]
+    assert any(cwd.startswith("/tmp") for cwd in seen_cwds), sorted(seen_cwds)[:5]
+    assert len(seen_sizes) >= 2, sorted(seen_sizes)[:5]
     print(f"READINESS QA concurrent meta.json reads are complete and valid reads={reads[0]} OK")
 
 

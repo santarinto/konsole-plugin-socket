@@ -64,13 +64,14 @@ ctest --test-dir build-tests --output-on-failure
 
 ## QA
 
-`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, combining-символы, scrollback, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. `qa/repro-drag-close.sh` проверяет закрытие split через GUI-кнопку, cross-window drag вкладки со split-view и последовательное закрытие сессий.
+`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, combining-символы, scrollback, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. `qa/repro-drag-close.sh` проверяет закрытие split через GUI-кнопку, cross-window drag вкладки со split-view и последовательное закрытие сессий. `qa/readiness-xvfb.sh` проверяет отсутствие runtime-каталога и сокета `err` до и после enable, ввод через `xdotool`, update при прокрутке с изоляцией второй сессии, wire-ошибки `bad-request`/`unknown-key`, `busy` второго писателя, конкурентное чтение целого `meta.json` при title/cwd/resize, подметание мёртвого PID после `kill -9` и отказ загрузчика при несовпадении версии плагина.
 
 Нужны Xvfb, xdotool, xwininfo, socat, qdbus6, dbus-run-session, python3, vim, ImageMagick и tesseract с языками `rus` и `eng`. Пункт «Сокеты агента» выбирается в контекстном меню по тексту: harness снимает скриншот меню, увеличивает его и находит пункт через OCR, поэтому состав меню не влияет на выбор. `QA_BUILD_DIR` обязателен в plugin-режиме; harness печатает путь, mtime и SHA-256 загруженного плагина и отклоняет `.so`, собранный раньше последнего коммита в `src/`:
 
 ```sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/stock-konsole-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/repro-drag-close.sh
+QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/readiness-xvfb.sh
 ```
 
 `QA_RUNS` по умолчанию равен 3. Каждый прогон получает отдельный Xvfb-дисплей, `dbus-run-session` и временные `HOME`/`XDG_*_HOME`; security-sensitive D-Bus API включается только во временном `konsolerc`. Обнаружение тестового сервиса на пользовательской шине делает прогон красным.
