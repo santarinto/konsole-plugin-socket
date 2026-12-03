@@ -113,7 +113,8 @@ elif mode == "unicode":
 elif mode == "combining":
     row = next((i for i, line in enumerate(first["lines"]) if ">e\u0301" in line), None)
     if row is None or first["cursor"] != {"row": row, "column": 2}:
-        not_ready("combining-текст или курсор ещё не обновлён")
+        prompt_lines = [repr(line) for line in first["lines"] if ">" in line]
+        not_ready(f"combining row={row} cursor={first['cursor']} prompt-lines={prompt_lines[-2:]}")
 elif mode == "scrollback":
     numeric_lines = [int(line) for line in first["lines"] if line.isdigit()]
     if first["cursor"] is not None or not numeric_lines or not all(1 <= line <= 200 for line in numeric_lines) or "SCROLLBACK_END" in first["lines"]:

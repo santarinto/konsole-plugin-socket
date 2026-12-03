@@ -7,7 +7,7 @@ trap 'exit 143' TERM
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 SCENARIO=$1
 case $SCENARIO in
-    stock-konsole-xvfb|repro-drag-close) ;;
+    stock-konsole-xvfb|repro-drag-close|readiness-xvfb) ;;
     *) printf 'Неизвестный QA-сценарий: %s\n' "$SCENARIO" >&2; exit 2 ;;
 esac
 

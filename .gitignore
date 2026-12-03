@@ -2,3 +2,4 @@
 /build-*/
 /.kimi-code/
 /.mcp.json
+__pycache__/

@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+
+# Readiness-QA существующего поведения плагина в изолированном Xvfb (KPLS-10).
+# Покрывает отсутствие runtime/err до и во всех состояниях, xdotool-ввод, update
+# при прокрутке с изоляцией сессий, wire-ошибки, busy, конкурентное чтение
+# meta.json, подметание мёртвых PID после kill -9 и отказ загрузчика при
+# несовпадении версии. Каждый этап именован; сбой сохраняет stage/log/screenshot.
+
+set -euo pipefail
+
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+REPO_ROOT=$(cd -- "$SCRIPT_DIR/.." && pwd)
+if [[ ${QA_RUN_CHILD:-0} != 1 ]]; then
+    exec "$SCRIPT_DIR/run-xvfb.sh" readiness-xvfb
+fi
+
+MODE=plugin
+QA_LABEL=READINESS
+# shellcheck source=qa/xvfb-common.sh
+source "$SCRIPT_DIR/xvfb-common.sh"
+qa_init
+qa_prepare_build
+qa_start_xvfb
+
+assert_no_err_socket() {
+    local session=$1 entries
+    [[ ! -e "$RUNTIME_ROOT/$session/err" ]] || qa_fail "сокет err появился в сессии $session"
+    entries=$(find "$RUNTIME_ROOT/$session" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | paste -sd, -)
+    [[ $entries == "in,meta.json,out" ]] || qa_fail "неожиданные записи runtime-каталога $session: $entries"
+}
+
+qa_start_konsole --show-tabbar
+
+stage runtime-absent
+[[ ! -e "$RUNTIME_ROOT/1" ]] || qa_fail "runtime-каталог сессии существует до enable"
+
+stage initial-enable
+qa_enable_session 1 1 450 200
+assert_no_err_socket 1
+stage disable-enable
+qa_disable_session 1 1 450 200
+[[ ! -e "$RUNTIME_ROOT/1" ]] || qa_fail "runtime-каталог остался после disable"
+qa_enable_session 1 1 450 200
+assert_no_err_socket 1
+
+stage xdotool-type
+qa_focus_window "$WINDOW_ID"
+xdotool_qa mousemove 450 200 click 1
+xdotool_qa type --delay 30 "touch $TMP_DIR/xdotool-ok"
+xdotool_qa key Return
+qa_wait_for_path "$TMP_DIR/xdotool-ok"
+
+stage scroll-isolation
+qa_new_session 1 2
+qa_enable_session 1 2 450 200
+assert_no_err_socket 2
+qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
+python3 "$SCRIPT_DIR/readiness_check.py" scroll-isolation "$RUNTIME_ROOT/1" "$RUNTIME_ROOT/2"
+
+stage wire-errors
+python3 "$SCRIPT_DIR/readiness_check.py" errors "$RUNTIME_ROOT/1"
+
+stage busy-writer
+python3 "$SCRIPT_DIR/readiness_check.py" busy "$RUNTIME_ROOT/1" "$TMP_DIR/busy-first-ok"
+
+stage meta-concurrent
+python3 "$SCRIPT_DIR/readiness_check.py" meta-watch "$RUNTIME_ROOT/1" "$WINDOW_ID"
+
+stage kill-restart
+dead_pid=$(bash -c 'sleep 0.05 & echo $!; wait')
+mkdir -p "$RUNTIME_ROOT/999999" "$RUNTIME_ROOT/888888"
+printf '{"konsolePid": %s}' "$dead_pid" > "$RUNTIME_ROOT/999999/meta.json"
+printf '{"konsolePid": %s}' "$$" > "$RUNTIME_ROOT/888888/meta.json"
+kill -9 "$KONSOLE_PID"
+wait "$KONSOLE_PID" 2>/dev/null || true
+KONSOLE_PID=
+qa_start_konsole --show-tabbar
+[[ ! -e "$RUNTIME_ROOT/999999" ]] || qa_fail "запись мёртвого PID не подметена"
+[[ -e "$RUNTIME_ROOT/888888" ]] || qa_fail "запись живого PID удалена"
+rm -rf "$RUNTIME_ROOT/888888"
+qa_close_session 1
+qa_wait_process_exit
+wait "$KONSOLE_PID"
+KONSOLE_PID=
+
+stage version-mismatch
+MISMATCH_DIR=$TMP_DIR/mismatch
+mkdir -p "$MISMATCH_DIR/konsoleplugins"
+MISMATCH_PLUGIN=$MISMATCH_DIR/konsoleplugins/konsole_agentsocketsplugin.so
+cp "$EXPECTED_PLUGIN" "$MISMATCH_PLUGIN"
+KONSOLE_VERSION=$(konsole --version | awk '{print $2}')
+python3 - "$MISMATCH_PLUGIN" "$KONSOLE_VERSION" <<'PY'
+import sys
+path, version = sys.argv[1:]
+data = bytearray(open(path, "rb").read())
+needle = b"Versiong" + version.encode()
+count = data.count(needle)
+assert count >= 1, (needle, count)
+data = data.replace(needle, b"Versiong99.99.9")
+open(path, "wb").write(data)
+print(f"MISMATCH_PATCHED version={version} occurrences={count}")
+PY
+env -u WAYLAND_DISPLAY \
+    "DISPLAY=$QA_DISPLAY" \
+    "HOME=$TMP_DIR/home" \
+    "XDG_RUNTIME_DIR=$RUNTIME_DIR" \
+    "XDG_CONFIG_HOME=$TMP_DIR/config" \
+    "XDG_DATA_HOME=$TMP_DIR/data" \
+    "XDG_CACHE_HOME=$TMP_DIR/cache" \
+    "XDG_STATE_HOME=$TMP_DIR/state" \
+    "QT_PLUGIN_PATH=$MISMATCH_DIR" \
+    "QT_FORCE_STDERR_LOGGING=1" \
+    konsole --separate --builtin-profile --show-menubar --workdir "$TMP_DIR/work" \
+    > "$TMP_DIR/konsole-mismatch.log" 2>&1 &
+KONSOLE_PID=$!
+qa_wait_until "окно Konsole с mismatch-плагином не появилось" \
+    bash -c 'DISPLAY=$1 xdotool search --onlyvisible --class konsole 2>/dev/null | head -n 1 | grep -q .' _ "$QA_DISPLAY"
+kill -0 "$KONSOLE_PID" || qa_fail "Konsole упал при несовпадении версии"
+mapfile -t loaded_plugins < <(awk '$6 ~ /konsole_agentsocketsplugin[.]so$/ {print $6}' "/proc/$KONSOLE_PID/maps" | sort -u)
+[[ ${#loaded_plugins[@]} -eq 0 ]] || qa_fail "mismatch-плагин всё равно загружен: ${loaded_plugins[*]}"
+grep -qiE 'version|совместим|compatible|не загружен|not loaded' "$TMP_DIR/konsole-mismatch.log" \
+    || { cat "$TMP_DIR/konsole-mismatch.log" >&2; qa_fail "в журнале нет отказа загрузчика при несовпадении версии"; }
+kill "$KONSOLE_PID" 2>/dev/null || true
+wait "$KONSOLE_PID" 2>/dev/null || true
+KONSOLE_PID=
+
+printf 'READINESS QA OK: runtime/err absent, xdotool input, scroll update+isolation, wire errors, busy, concurrent meta.json, stale PID sweep, version mismatch refusal\n'

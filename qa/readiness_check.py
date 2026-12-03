@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Проверки готовности поведения плагина в изолированном Xvfb (KPLS-10)."""
+import json
+import os
+import select
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stream_check import StreamClient, has_text  # noqa: E402
+
+
+def read_line(client, timeout=3):
+    client.settimeout(timeout)
+    data = bytearray()
+    while b"\n" not in data:
+        chunk = client.recv(65536)
+        if not chunk:
+            raise AssertionError("сокет закрылся до кадра")
+        data.extend(chunk)
+    frame, _, _ = bytes(data).partition(b"\n")
+    return json.loads(frame)
+
+
+def connect_in(root):
+    client = socket.socket(socket.AF_UNIX)
+    client.settimeout(3)
+    client.connect(root + "/in")
+    return client
+
+
+def scroll_isolation(root, other_root):
+    source = StreamClient(root)
+    other = StreamClient(other_root)
+    try:
+        # У другой сессии может быть собственный начальный рендер промпта:
+        # сначала вычерпываем его, чтобы quiet() проверял именно влияние прокрутки.
+        other.frames.clear()
+        while select.select([other.output], [], [], 0.5)[0]:
+            other.read_update(0.1)
+        source.command("seq 1 200; echo SCROLLBACK_END")
+        bottom = source.expect(lambda frame: has_text(frame, "SCROLLBACK_END"))
+        subprocess.run(["xdotool", "key", "shift+Prior"], check=True)
+        scrolled = source.expect(lambda frame: frame["lines"] != bottom["lines"])
+        assert scrolled["seq"] > bottom["seq"], "прокрутка не увеличила seq"
+        other.quiet()
+        subprocess.run(["xdotool", "key", "shift+Next"], check=True)
+        source.expect(lambda frame: has_text(frame, "SCROLLBACK_END"))
+        print("READINESS QA scroll creates update and other session stays isolated OK")
+    finally:
+        source.close()
+        other.close()
+
+
+def errors(root):
+    client = connect_in(root)
+    try:
+        client.sendall(b"this is not a frame\n")
+        bad = read_line(client)
+        assert bad == {"type": "error", "code": "bad-request"}, bad
+        client.sendall(b'{"type":"key","key":"no-such-key"}\n')
+        unknown = read_line(client)
+        assert unknown == {"type": "error", "code": "unknown-key"}, unknown
+        print("READINESS QA wire errors bad-request/unknown-key OK")
+    finally:
+        client.close()
+
+
+def busy(root, marker):
+    first = connect_in(root)
+    second = connect_in(root)
+    try:
+        busy_frame = read_line(second)
+        assert busy_frame == {"type": "error", "code": "busy"}, busy_frame
+        second.settimeout(3)
+        assert second.recv(65536) == b"", "второй писатель не отключён после busy"
+        first.sendall(json.dumps({"type": "text", "text": f"touch {marker}"}).encode() + b"\n")
+        first.sendall(b'{"type":"key","key":"enter"}\n')
+        deadline = time.monotonic() + 5
+        while not os.path.exists(marker) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert os.path.exists(marker), "первый писатель перестал работать после busy"
+        print("READINESS QA second writer gets busy and first keeps working OK")
+    finally:
+        first.close()
+        second.close()
+
+
+def meta_watch(root, window_id):
+    path = os.path.join(root, "meta.json")
+    stop = threading.Event()
+    problems = []
+    reads = [0]
+
+    def validate(document):
+        assert document["version"] == 1, document
+        assert isinstance(document["id"], int), document
+        assert isinstance(document["title"], str), document
+        assert document["columns"] > 0 and document["rows"] > 0, document
+        assert document["konsolePid"] > 0, document
+        assert "in" in document["channels"] and "out" in document["channels"], document
+        assert document["reserved"] == ["err"], document
+
+    def reader():
+        while not stop.is_set():
+            try:
+                with open(path, "rb") as handle:
+                    document = json.loads(handle.read())
+                validate(document)
+                reads[0] += 1
+            except FileNotFoundError:
+                problems.append("meta.json исчез во время чтения")
+            except Exception as error:  # noqa: BLE001 - отчёт о любой порче
+                problems.append(repr(error))
+
+    thread = threading.Thread(target=reader)
+    thread.start()
+    client = StreamClient(root)
+    geometry = subprocess.check_output(["xdotool", "getwindowgeometry", "--shell", window_id], text=True)
+    values = dict(line.split("=", 1) for line in geometry.splitlines() if "=" in line)
+    original = (values["WIDTH"], values["HEIGHT"])
+    try:
+        for index in range(8):
+            client.command(f"echo -ne '\\033]0;META_TITLE_{index}\\007'")
+            client.command("cd /tmp" if index % 2 else "cd .")
+            subprocess.run(["xdotool", "windowsize", window_id, str(760 + index * 10), str(560 + index * 10)], check=True)
+            time.sleep(0.25)
+    finally:
+        stop.set()
+        thread.join()
+        client.close()
+        subprocess.run(["xdotool", "windowsize", window_id, original[0], original[1]], check=False)
+    assert reads[0] > 20, f"слишком мало чтений meta.json: {reads[0]}"
+    assert not problems, problems[:3]
+    print(f"READINESS QA concurrent meta.json reads are complete and valid reads={reads[0]} OK")
+
+
+def main():
+    mode = sys.argv[1]
+    if mode == "scroll-isolation":
+        scroll_isolation(sys.argv[2], sys.argv[3])
+    elif mode == "errors":
+        errors(sys.argv[2])
+    elif mode == "busy":
+        busy(sys.argv[2], sys.argv[3])
+    elif mode == "meta-watch":
+        meta_watch(sys.argv[2], sys.argv[3])
+    else:
+        raise SystemExit(f"unknown mode {mode}")
+
+
+if __name__ == "__main__":
+    main()
