@@ -18,6 +18,8 @@
 #include <QLoggingCategory>
 #include <QSaveFile>
 
+#include <limits>
+
 Q_LOGGING_CATEGORY(agentSessionBridgeLog, "org.kde.konsole.agentsockets")
 
 AgentSessionBridge::AgentSessionBridge(Konsole::SessionController *controller, const QString &runtimeRoot, QObject *parent)
@@ -35,6 +37,8 @@ AgentSessionBridge::AgentSessionBridge(Konsole::SessionController *controller, c
     connect(&_silenceTimer, &QTimer::timeout, this, [this]() {
         publishCommand(_commandState.silence());
     });
+    _linesDrainTimer.setSingleShot(true);
+    connect(&_linesDrainTimer, &QTimer::timeout, this, &AgentSessionBridge::flushLines);
     connect(&_inServer, &QLocalServer::newConnection, this, &AgentSessionBridge::acceptInput);
     connect(&_outServer, &QLocalServer::newConnection, this, &AgentSessionBridge::acceptPending);
     connect(&_snapshot, &AgentSnapshot::sourceChanged, this, [this]() {
@@ -118,6 +122,7 @@ void AgentSessionBridge::stop()
     _silenceTimer.stop();
     _readers.clear();
     _linesEnabled = false;
+    _linesDrainTimer.stop();
     if (!_directoryPath.isEmpty()) {
         QFile::remove(_directoryPath + QStringLiteral("/meta.json"));
     }
@@ -143,9 +148,9 @@ void AgentSessionBridge::acceptPending()
         auto *writer = new AgentSocketWriter(_outServer.nextPendingConnection(), this);
         _outClients.append(writer);
         if (_linesEnabled) {
-            AgentLineTracker tracker;
-            tracker.reset(currentHead(), _dropped, _linesEpochBase);
-            _readers.insert(writer, tracker);
+            ReaderState reader;
+            reader.tracker.reset(currentHead(), _dropped, _linesEpochBase);
+            _readers.insert(writer, reader);
         }
         connect(writer, &AgentSocketWriter::closed, this, [this, writer]() {
             _outClients.removeAll(writer);
@@ -198,7 +203,18 @@ void AgentSessionBridge::updateController(Konsole::SessionController *controller
     if (_emulation) {
         connect(_emulation, &Konsole::Emulation::osc777Received, this, &AgentSessionBridge::handleOsc777);
         connect(_emulation, &Konsole::Emulation::updateDroppedLines, this, [this](int dropped) {
-            _dropped += quint64(qMax(0, dropped));
+            const int delta = qMax(0, dropped);
+            if (delta == 0) {
+                return;
+            }
+            auto *screen = _sourceScreenWindow ? _sourceScreenWindow->screen() : nullptr;
+            const int history = screen ? screen->getHistLines() : 0;
+            const int shrunk = qMax(0, _lastHistLines - history);
+            // reset (RIS) сообщает о dump экрана, не удаляя history: прирост
+            // dropped не равен убыли history. Обычный front-drop равен.
+            invalidateLines(delta == shrunk ? QStringLiteral("history-drop") : QStringLiteral("reset"));
+            _dropped += quint64(delta);
+            _lastHistLines = history;
         });
     }
     // Порядок Mode обязан совпадать с REPL_* из Screen.h.
@@ -249,8 +265,9 @@ void AgentSessionBridge::updateSource(bool forceEpoch)
         invalidateLines(QStringLiteral("source-change"));
     }
 
-    if (_sourceView) {
-        disconnect(_sourceView, &Konsole::TerminalDisplay::changedContentSizeSignal, this, nullptr);
+    if (_sourceSizeConnection) {
+        disconnect(_sourceSizeConnection);
+        _sourceSizeConnection = {};
     }
     if (_sourceScreenWindow) {
         disconnect(_sourceScreenWindow, nullptr, this, nullptr);
@@ -259,7 +276,7 @@ void AgentSessionBridge::updateSource(bool forceEpoch)
     _sourceScreenWindow = view ? view->screenWindow() : nullptr;
 
     if (_sourceView) {
-        connect(_sourceView, &Konsole::TerminalDisplay::changedContentSizeSignal, this, [this]() {
+        _sourceSizeConnection = connect(_sourceView, &Konsole::TerminalDisplay::changedContentSizeSignal, this, [this]() {
             invalidateLines(QStringLiteral("resize"));
             flushLines();
             scheduleUpdate();
@@ -435,8 +452,11 @@ QString AgentSessionBridge::readLineText(quint64 absolute, bool *wrapped)
         return {};
     }
     const int columns = _sourceScreenWindow->windowColumns();
-    const int startIndex = int(relative) * columns;
-    QString line = screen->text(startIndex, startIndex + columns - 1, Konsole::Screen::PlainText);
+    const qint64 startIndex = qint64(relative) * columns;
+    if (startIndex > std::numeric_limits<int>::max() - columns) {
+        return {};
+    }
+    QString line = screen->text(int(startIndex), int(startIndex) + columns - 1, Konsole::Screen::PlainText);
     if (line.endsWith(QLatin1Char('\n'))) {
         line.chop(1);
     }
@@ -450,7 +470,8 @@ QString AgentSessionBridge::readLineText(quint64 absolute, bool *wrapped)
 QByteArray AgentSessionBridge::currentUpdateFrame()
 {
     AgentProtocol::UpdateData update;
-    update.seq = _coalescer.sequence();
+    // Новый seq: resync после gap не должен быть отброшен дедупликацией клиента.
+    update.seq = _coalescer.reserveSequence();
     update.state = currentState();
     return AgentProtocol::encodeFrame(AgentProtocol::updateObject(update));
 }
@@ -459,13 +480,16 @@ QJsonObject AgentSessionBridge::setLinesEnabled(bool enabled)
 {
     _linesEnabled = enabled;
     _readers.clear();
+    _linesDrainTimer.stop();
     if (enabled) {
         _linesEpochBase = _linesEpochBase + 1;
+        auto *screen = _sourceScreenWindow ? _sourceScreenWindow->screen() : nullptr;
+        _lastHistLines = screen ? screen->getHistLines() : 0;
         const quint64 head = currentHead();
         for (auto *writer : _outClients) {
-            AgentLineTracker tracker;
-            tracker.reset(head, _dropped, _linesEpochBase);
-            _readers.insert(writer, tracker);
+            ReaderState reader;
+            reader.tracker.reset(head, _dropped, _linesEpochBase);
+            _readers.insert(writer, reader);
         }
     }
     return {{QStringLiteral("type"), QStringLiteral("lines")},
@@ -476,8 +500,8 @@ QJsonObject AgentSessionBridge::setLinesEnabled(bool enabled)
 
 void AgentSessionBridge::invalidateLines(const QString &reason)
 {
-    for (auto &tracker : _readers) {
-        tracker.invalidate(reason);
+    for (auto &reader : _readers) {
+        reader.tracker.invalidate(reason);
     }
 }
 
@@ -489,21 +513,53 @@ void AgentSessionBridge::flushLines()
     if (!_controller->session()->isPrimaryScreen()) {
         return;
     }
+    auto *screen = _sourceScreenWindow->screen();
+    if (!screen) {
+        return;
+    }
+    _lastHistLines = screen->getHistLines();
     const quint64 head = currentHead();
     constexpr quint64 maxBatch = 256;
-    constexpr qsizetype slowBacklog = 64;
-    for (auto it = _readers.begin(); it != _readers.end(); ++it) {
-        auto *writer = it.key();
-        if (!writer) {
+    constexpr int drainBudget = 512;
+    constexpr qsizetype slowBacklog = 8;
+    constexpr qsizetype resumeBacklog = 2;
+
+    QByteArray resyncFrame;
+    const auto resync = [&]() -> const QByteArray & {
+        if (resyncFrame.isEmpty()) {
+            resyncFrame = currentUpdateFrame();
+        }
+        return resyncFrame;
+    };
+
+    bool more = false;
+    const auto writers = _readers.keys();
+    for (auto *writer : writers) {
+        auto iterator = _readers.find(writer);
+        if (iterator == _readers.end() || !writer) {
             continue;
         }
-        auto &tracker = it.value();
-        tracker.setDropped(_dropped);
-        const auto batch = tracker.advance(head, maxBatch);
-        if (batch.gap) {
-            writer->offerReliable(AgentProtocol::encodeFrame(AgentProtocol::gapObject(batch.epoch, batch.gapReason, tracker.next())));
-            writer->offerReliable(currentUpdateFrame());
-        } else if (batch.count > 0) {
+        auto &reader = iterator.value();
+        reader.tracker.setDropped(_dropped);
+        if (reader.paused) {
+            if (writer->reliableCount() > resumeBacklog) {
+                continue;
+            }
+            reader.paused = false;
+            reader.tracker.reset(head, _dropped, reader.tracker.epoch() + 1);
+        }
+
+        int sent = 0;
+        while (sent < drainBudget) {
+            const auto batch = reader.tracker.advance(head, maxBatch);
+            if (batch.gap) {
+                writer->offerReliable(AgentProtocol::encodeFrame(AgentProtocol::gapObject(batch.epoch, batch.gapReason, reader.tracker.next())));
+                writer->offerReliable(resync());
+                break;
+            }
+            if (batch.count == 0) {
+                break;
+            }
             QList<AgentProtocol::LineData> lines;
             lines.reserve(qsizetype(batch.count));
             for (quint64 index = batch.first; index < batch.first + batch.count; ++index) {
@@ -513,16 +569,24 @@ void AgentSessionBridge::flushLines()
                 lines.append(line);
             }
             writer->offerReliable(AgentProtocol::encodeFrame(AgentProtocol::linesObject(batch.epoch, lines)));
+            sent += int(batch.count);
+        }
+        if (reader.tracker.next() < head) {
+            more = true;
         }
         if (writer->reliableCount() > slowBacklog) {
-            // Медленный клиент: не копим строки молча, а явно теряем и
-            // пересинхронизируем его полным update.
-            tracker.invalidate(QStringLiteral("slow-client"));
-            const auto gap = tracker.advance(head, maxBatch);
-            writer->offerReliable(AgentProtocol::encodeFrame(AgentProtocol::gapObject(gap.epoch, gap.gapReason, tracker.next())));
-            writer->offerReliable(currentUpdateFrame());
-            tracker.reset(head, _dropped, gap.epoch);
+            // Медленный клиент: останавливаем производство и пересинхронизируем
+            // его gap + полным update. Очередь не растёт дальше порога.
+            reader.tracker.invalidate(QStringLiteral("slow-client"));
+            const auto gap = reader.tracker.advance(head, maxBatch);
+            writer->offerReliable(AgentProtocol::encodeFrame(AgentProtocol::gapObject(gap.epoch, gap.gapReason, reader.tracker.next())));
+            writer->offerReliable(resync());
+            reader.tracker.reset(head, _dropped, gap.epoch);
+            reader.paused = true;
         }
+    }
+    if (more) {
+        _linesDrainTimer.start(0);
     }
 }
 

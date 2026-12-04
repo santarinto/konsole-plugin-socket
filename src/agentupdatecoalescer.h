@@ -19,6 +19,9 @@ public:
     Result fire(qint64 now);
     std::optional<qint64> deadline() const;
     quint64 sequence() const;
+    // Зарезервировать seq для внеочередного кадра (resync после gap):
+    // монотонность сохраняется, следующий обычный update получит seq больше.
+    quint64 reserveSequence();
 
 private:
     Result emitPending(qint64 now);

@@ -83,10 +83,17 @@ private:
     AgentCommandState _commandState;
     QTimer _silenceTimer;
     int _commandOutputStart = 0;
-    QHash<AgentSocketWriter *, AgentLineTracker> _readers;
+    struct ReaderState {
+        AgentLineTracker tracker;
+        bool paused = false;
+    };
+    QHash<AgentSocketWriter *, ReaderState> _readers;
+    QTimer _linesDrainTimer;
     bool _linesEnabled = false;
     quint64 _dropped = 0;
     quint64 _linesEpochBase = 0;
+    int _lastHistLines = 0;
+    QMetaObject::Connection _sourceSizeConnection;
     quint64 _epoch = 0;
     bool _started = false;
 };

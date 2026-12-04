@@ -45,5 +45,4 @@ private:
     QByteArray _reliableActive;
     qsizetype _reliableOffset = 0;
     bool _acceptUpdates = true;
-    bool _closing = false;
-};
+    bool _closing = false;};

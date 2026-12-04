@@ -36,6 +36,9 @@ python3 "$SCRIPT_DIR/lines_check.py" gap-resize "$RUNTIME_ROOT/1"
 stage gap-clear
 python3 "$SCRIPT_DIR/lines_check.py" gap-clear "$RUNTIME_ROOT/1"
 
+stage gap-reset
+python3 "$SCRIPT_DIR/lines_check.py" gap-reset "$RUNTIME_ROOT/1"
+
 stage alternate
 python3 "$SCRIPT_DIR/lines_check.py" alternate "$RUNTIME_ROOT/1"
 

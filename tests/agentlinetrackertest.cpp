@@ -14,6 +14,9 @@ private Q_SLOTS:
     void gapOnInvalidate();
     void resetStartsAtHead();
     void noDuplicateIndices();
+    void backlogDrainsAcrossAdvance();
+    void pendingGapKeepsFirstReason();
+    void boundaryNextEqualsDropped();
 
 private:
     static QList<quint64> drain(AgentLineTracker &tracker, quint64 head, quint64 maxBatch = 256);
@@ -115,6 +118,38 @@ void AgentLineTrackerTest::noDuplicateIndices()
     for (int i = 1; i < all.size(); ++i) {
         QVERIFY(all[i] > all[i - 1]);
     }
+}
+
+void AgentLineTrackerTest::backlogDrainsAcrossAdvance()
+{
+    AgentLineTracker tracker;
+    tracker.reset(0, 0);
+    QCOMPARE(tracker.advance(100, 10).count, quint64(10));
+    QCOMPARE(tracker.advance(100, 10).first, quint64(10));
+    QCOMPARE(tracker.advance(100, 10).first, quint64(20));
+    QCOMPARE(tracker.next(), quint64(30));
+}
+
+void AgentLineTrackerTest::pendingGapKeepsFirstReason()
+{
+    AgentLineTracker tracker;
+    tracker.reset(0, 0);
+    tracker.invalidate(QStringLiteral("resize"));
+    tracker.invalidate(QStringLiteral("source-change"));
+    const auto batch = tracker.advance(5, 10);
+    QVERIFY(batch.gap);
+    QCOMPARE(batch.gapReason, QStringLiteral("resize"));
+}
+
+void AgentLineTrackerTest::boundaryNextEqualsDropped()
+{
+    AgentLineTracker tracker;
+    tracker.reset(10, 0);
+    tracker.setDropped(10);
+    const auto batch = tracker.advance(12, 10);
+    QVERIFY(!batch.gap);
+    QCOMPARE(batch.first, quint64(10));
+    QCOMPARE(batch.count, quint64(2));
 }
 
 QTEST_GUILESS_MAIN(AgentLineTrackerTest)

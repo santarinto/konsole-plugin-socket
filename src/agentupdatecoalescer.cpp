@@ -50,6 +50,11 @@ quint64 AgentUpdateCoalescer::sequence() const
     return _nextSeq - 1;
 }
 
+quint64 AgentUpdateCoalescer::reserveSequence()
+{
+    return _nextSeq++;
+}
+
 AgentUpdateCoalescer::Result AgentUpdateCoalescer::emitPending(qint64 now)
 {
     if (!_pending) {

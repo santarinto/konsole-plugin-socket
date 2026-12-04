@@ -97,35 +97,28 @@ void AgentSocketWriter::writeNext()
 
     bool wrote = false;
     while (_socket->isWritable() && _socket->bytesToWrite() == 0) {
+        // Edge-события (lines/gap) важнее coalesced-обновлений: при
+        // непрерывном выводе очередь update никогда не пустеет, и reliable
+        // кадры иначе голодали бы. Update остаётся полным состоянием и
+        // пишется сразу после reliable.
         QByteArray chunk;
-        if (_queue.hasActive()) {
+        bool reliable = false;
+        if (!_reliableActive.isEmpty() || !_reliable.isEmpty()) {
+            if (_reliableActive.isEmpty()) {
+                _reliableActive = _reliable.dequeue();
+                _reliableOffset = 0;
+            }
+            chunk = _reliableActive.mid(_reliableOffset, MaxWriteChunk);
+            reliable = true;
+        } else if (_queue.hasActive()) {
             chunk = _queue.activeChunk(MaxWriteChunk);
-            if (chunk.isEmpty()) {
-                break;
-            }
-            const qint64 written = _socket->write(chunk);
-            if (written < 0) {
-                _queue.reset();
-                _socket->disconnectFromServer();
-                return;
-            }
-            if (written == 0) {
-                break;
-            }
-            _queue.advance(written);
-            wrote = true;
-            continue;
         }
-        if (_reliableActive.isEmpty() && !_reliable.isEmpty()) {
-            _reliableActive = _reliable.dequeue();
-            _reliableOffset = 0;
-        }
-        if (_reliableActive.isEmpty()) {
+        if (chunk.isEmpty()) {
             break;
         }
-        chunk = _reliableActive.mid(_reliableOffset, MaxWriteChunk);
         const qint64 written = _socket->write(chunk);
         if (written < 0) {
+            _queue.reset();
             _reliable.clear();
             _reliableActive.clear();
             _reliableOffset = 0;
@@ -135,10 +128,14 @@ void AgentSocketWriter::writeNext()
         if (written == 0) {
             break;
         }
-        _reliableOffset += written;
-        if (_reliableOffset >= _reliableActive.size()) {
-            _reliableActive.clear();
-            _reliableOffset = 0;
+        if (reliable) {
+            _reliableOffset += written;
+            if (_reliableOffset >= _reliableActive.size()) {
+                _reliableActive.clear();
+                _reliableOffset = 0;
+            }
+        } else {
+            _queue.advance(written);
         }
         wrote = true;
     }

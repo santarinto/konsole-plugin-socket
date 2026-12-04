@@ -85,6 +85,7 @@ def new_reader(root):
         check_contiguous(rows)
         texts = {row["text"].strip() for row in rows}
         assert not texts & {str(n) for n in range(1, 21)}, ("новый читатель получил старую history", sorted(texts)[:5])
+        assert not any("seq 1 20" in text for text in texts), ("новый читатель получил старую команду", sorted(texts)[:5])
         print("LINES QA new reader starts at head without old history OK")
     finally:
         first.close()
@@ -124,8 +125,33 @@ def gap_clear(root):
         frames = collect(reader, 3)
         gaps = gaps_of(frames)
         assert gaps, "clear не дал gap"
-        assert any(frame.get("type") == "update" for frame in frames), "после gap нет полного update"
-        print(f"LINES QA clear produces explicit gap ({gaps[0]['reason']}) and update OK")
+        assert gaps[0]["reason"] in {"non-append", "history-drop", "reset", "screen-change"}, gaps[0]
+        gap_index = frames.index(gaps[0])
+        updates = [frame for frame in frames[gap_index:] if frame.get("type") == "update"]
+        assert updates, "после gap нет полного update"
+        before = [frame["seq"] for frame in frames[:gap_index] if frame.get("type") == "update"]
+        assert not before or updates[0]["seq"] > max(before), "resync update не получил новый seq"
+        print(f"LINES QA clear produces explicit gap ({gaps[0]['reason']}) and fresh update OK")
+    finally:
+        reader.close()
+        client.close()
+
+
+def gap_reset(root):
+    reader = OutReader(root)
+    client, _ = enable_lines(root)
+    try:
+        command(client, "seq 1 50")
+        collect(reader, 1)
+        # RIS: сброс экрана и терминала, history при этом не обязана исчезать.
+        client.sendall(json.dumps({"type": "text", "text": "printf '\\033c'"}).encode() + b"\n")
+        client.sendall(b'{"type":"key","key":"enter"}\n')
+        frames = collect(reader, 3)
+        gaps = gaps_of(frames)
+        assert gaps, "reset не дал gap"
+        gap_index = frames.index(gaps[0])
+        assert any(frame.get("type") == "update" for frame in frames[gap_index:]), "после gap нет полного update"
+        print(f"LINES QA reset (RIS) produces explicit gap ({gaps[0]['reason']}) and update OK")
     finally:
         reader.close()
         client.close()
@@ -135,7 +161,9 @@ def alternate(root):
     reader = OutReader(root)
     client, _ = enable_lines(root)
     try:
-        command(client, "printf ALT >/tmp/kpls14-alt; vim -Nu NONE -n /tmp/kpls14-alt")
+        command(client, "printf ALT >/tmp/kpls14-alt")
+        collect(reader, 0.5)
+        command(client, "vim -Nu NONE -n /tmp/kpls14-alt")
         reader.expect(lambda frame: frame.get("type") == "update" and frame.get("buffer") == "alternate", timeout=10)
         assert not lines_of(collect(reader, 1)), "alternate screen дал lines"
         client.sendall(json.dumps({"type": "text", "text": ":q"}).encode() + b"\n")
@@ -184,6 +212,8 @@ def main():
         gap_resize(root)
     elif mode == "gap-clear":
         gap_clear(root)
+    elif mode == "gap-reset":
+        gap_reset(root)
     elif mode == "alternate":
         alternate(root)
     elif mode == "slow":
