@@ -50,7 +50,11 @@ git -C "$HOME/.cache/konsole-plugin-socket/konsole-26.08.3" status --short
 QT_PLUGIN_PATH="$PWD/build" konsole
 ```
 
-Установка в `/usr`, `sudo` и сборка модифицированного Konsole не нужны. Runtime-каталоги создаются в `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<id>`.
+Установка в `/usr`, `sudo` и сборка модифицированного Konsole не нужны. Runtime-каталоги создаются в `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<konsolePid>-<sessionId>`.
+
+У каждой включённой сессии свой каталог обнаружения, названный по процессу Konsole и id сессии (например `4242-1`). PID делает путь уникальным между процессами Konsole: запомненный клиентом путь не указывает молча на сессию перезапущенного Konsole. В `meta.json` дополнительно есть `sessionId`, `instanceId` (UUID этого включения сокетов) и `startedAt`. Поле `id` по-прежнему хранит id сессии Konsole для старых клиентов; новым клиентам для однозначной идентичности нужно `instanceId`. При старте плагина каталоги обнаружения с уже неработающим `konsolePid` удаляются.
+
+**Совместимость.** Кадры сокетов и версия `meta.json` не изменились; новые поля дополняют старые, и старые клиенты их игнорируют. Имя каталога больше не равно чистому id сессии, поэтому клиент, который жёстко подставлял `<id>`, должен искать каталоги (например `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json`) или использовать `list_sessions`. Каталоги старого вида с чистым id сессии по-прежнему обнаруживаются и читаются.
 
 ## Установка
 
@@ -81,11 +85,11 @@ sudo cmake --install build
 
 ## Примеры клиента
 
-В `examples/` лежат минимальный Python-клиент и socat-хелпер. Оба работают с каталогом обнаружения включённой сессии (например `$XDG_RUNTIME_DIR/konsole-agent/1`).
+В `examples/` лежат минимальный Python-клиент и socat-хелпер. Оба работают с каталогом обнаружения включённой сессии (например `$XDG_RUNTIME_DIR/konsole-agent/1234-1`).
 
 ```sh
-python3 examples/python_client.py "$XDG_RUNTIME_DIR/konsole-agent/1" --run "echo hello"
-ROOT="$XDG_RUNTIME_DIR/konsole-agent/1" examples/socat.sh "echo hello"
+python3 examples/python_client.py "$XDG_RUNTIME_DIR/konsole-agent/1234-1" --run "echo hello"
+ROOT="$XDG_RUNTIME_DIR/konsole-agent/1234-1" examples/socat.sh "echo hello"
 ```
 
 Python-клиент читает начальный `snapshot` из `out` и умеет отправить shell-команду в `in` как `text` + `key:enter`. socat-хелпер делает то же через `socat`. Оба проверяются в `qa/examples-xvfb.sh`.
@@ -101,7 +105,7 @@ uv run --project mcp konsole-agent-mcp
 
 Инструменты:
 
-- `list_sessions` — обходит `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` и возвращает id, заголовок, cwd, размер терминала и отвечает ли сокет `out`; устаревшие каталоги помечаются с причиной.
+- `list_sessions` — обходит `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` и возвращает каталог обнаружения, id сессии, `instanceId`, `startedAt`, заголовок, cwd, размер терминала и отвечает ли сокет `out`; устаревшие каталоги помечаются с причиной.
 - `read_screen(session)` — читает текущий `snapshot` из `out`.
 - `send_text(session, text, enter=false)` — вводит текст через `in`. Управляющие символы плагин отвергает, многострочный текст отправляется построчно с Enter между строками.
 - `send_key(session, key)` — нажимает одну именованную клавишу через `in`; `ctrl-c`, `ctrl-d` и `ctrl-z` никогда не отправляются неявно.
@@ -109,7 +113,7 @@ uv run --project mcp konsole-agent-mcp
 - `wait_for(session, pattern|silence, timeout_s)` — ждёт регулярное выражение на экране или тишину в течение `quiet_s`.
 - `tail_lines(session, n)` — ненадолго включает поток lines и возвращает последние `n` строк, с запасным вариантом из видимого snapshot.
 
-`session` — имя каталога обнаружения (например `1`), его полный путь или id из `meta.json`.
+`session` — имя каталога обнаружения (например `4242-1`), его полный путь, id сессии из `meta.json` или `instanceId`. Если чистый id сессии совпадает у нескольких процессов Konsole, сервер отказывает с `ambiguous-session` и перечисляет каталоги. Если запомненное имя теперь указывает на другой экземпляр (Konsole перезапущен, сокеты включены заново), сервер отвечает `session-changed`, а не управляет молча новой сессией.
 
 Сервер открывает только сессии текущего uid под runtime-корнем, проверяет, что путь не выходит за его пределы, и никогда не создаёт сессии или вкладки. Ответы ограничены (200 000 символов, 2 000 строк) и помечаются при обрезке.
 

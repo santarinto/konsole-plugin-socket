@@ -25,23 +25,24 @@ qa_prepare_build
 qa_start_xvfb
 
 assert_no_err_socket() {
-    local session=$1
-    [[ ! -e "$RUNTIME_ROOT/$session/err" ]] || qa_fail "сокет err появился в сессии $session"
-    [[ -S "$RUNTIME_ROOT/$session/in" ]] || qa_fail "нет сокета in в сессии $session"
-    [[ -S "$RUNTIME_ROOT/$session/out" ]] || qa_fail "нет сокета out в сессии $session"
+    local session=$1 directory
+    directory=$(session_dir "$session")
+    [[ ! -e "$directory/err" ]] || qa_fail "сокет err появился в сессии $session"
+    [[ -S "$directory/in" ]] || qa_fail "нет сокета in в сессии $session"
+    [[ -S "$directory/out" ]] || qa_fail "нет сокета out в сессии $session"
 }
 
 qa_start_konsole --show-tabbar
 
 stage runtime-absent
-[[ ! -e "$RUNTIME_ROOT/1" ]] || qa_fail "runtime-каталог сессии существует до enable"
+[[ ! -e "$(session_dir 1)" ]] || qa_fail "runtime-каталог сессии существует до enable"
 
 stage initial-enable
 qa_enable_session 1 1 450 200
 assert_no_err_socket 1
 stage disable-enable
 qa_disable_session 1 1 450 200
-[[ ! -e "$RUNTIME_ROOT/1" ]] || qa_fail "runtime-каталог остался после disable"
+[[ ! -e "$(session_dir 1)" ]] || qa_fail "runtime-каталог остался после disable"
 qa_enable_session 1 1 450 200
 assert_no_err_socket 1
 
@@ -57,17 +58,17 @@ qa_new_session 1 2
 qa_enable_session 1 2 450 200
 assert_no_err_socket 2
 qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
-python3 "$SCRIPT_DIR/readiness_check.py" scroll-isolation "$RUNTIME_ROOT/1" "$RUNTIME_ROOT/2"
+python3 "$SCRIPT_DIR/readiness_check.py" scroll-isolation "$(session_dir 1)" "$(session_dir 2)"
 
 stage wire-errors
-python3 "$SCRIPT_DIR/readiness_check.py" errors "$RUNTIME_ROOT/1"
+python3 "$SCRIPT_DIR/readiness_check.py" errors "$(session_dir 1)"
 
 stage busy-writer
-python3 "$SCRIPT_DIR/readiness_check.py" busy "$RUNTIME_ROOT/1" "$TMP_DIR/busy-first-ok"
+python3 "$SCRIPT_DIR/readiness_check.py" busy "$(session_dir 1)" "$TMP_DIR/busy-first-ok"
 assert_no_err_socket 1
 
 stage meta-concurrent
-python3 "$SCRIPT_DIR/readiness_check.py" meta-watch "$RUNTIME_ROOT/1" "$WINDOW_ID"
+python3 "$SCRIPT_DIR/readiness_check.py" meta-watch "$(session_dir 1)" "$WINDOW_ID"
 assert_no_err_socket 1
 
 stage kill-restart

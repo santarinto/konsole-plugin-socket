@@ -43,7 +43,7 @@ stage initial-split
 qa_create_split 1 3
 if [[ $MODE == plugin ]]; then
     qa_enable_session 1 3 650 200
-    start_out "$RUNTIME_ROOT/3" "$TMP_DIR/out-initial-3.jsonl"
+    start_out "$(session_dir 3)" "$TMP_DIR/out-initial-3.jsonl"
 fi
 
 stage initial-split-close
@@ -53,12 +53,12 @@ qa_wait_until "GUI close не закрыл D-Bus session 3" qa_session_closed 3
 if [[ $MODE == plugin ]]; then
     qa_wait_for_bye "$TMP_DIR/out-initial-3.jsonl"
     stop_out
-    qa_wait_for_missing "$RUNTIME_ROOT/3"
+    qa_wait_for_missing "$(session_dir 3)"
 fi
 
 stage detach
 if [[ $MODE == plugin ]]; then
-    start_out "$RUNTIME_ROOT/2" "$TMP_DIR/out-2.jsonl"
+    start_out "$(session_dir 2)" "$TMP_DIR/out-2.jsonl"
 fi
 qa_detach_tab
 ORIGINAL_WINDOW_ID=$WINDOW_ID
@@ -96,7 +96,7 @@ xdotool_qa mouseup 1
 qa_wait_until "drop не дал ожидаемой раскладки" drop_complete
 printf 'DROP_COUNTS source=%s target=%s\n' "$(qa_view_count 1)" "$(qa_view_count 2)"
 if [[ $MODE == plugin ]]; then
-    [[ -S $RUNTIME_ROOT/1/in && -S $RUNTIME_ROOT/3/in ]] || qa_fail "перенесённая вкладка потеряла сокеты"
+    [[ -S $(session_dir 1)/in && -S $(session_dir 3)/in ]] || qa_fail "перенесённая вкладка потеряла сокеты"
 fi
 # Без предварительной активации меню после cross-window drag может вызвать upstream SIGSEGV.
 if [[ ${QA_UPSTREAM_CRASH:-0} != 1 ]]; then
@@ -140,7 +140,7 @@ qa_close_session 4
 
 stage close-original-1
 if [[ $MODE == plugin ]]; then
-    start_out "$RUNTIME_ROOT/1" "$TMP_DIR/out-1.jsonl"
+    start_out "$(session_dir 1)" "$TMP_DIR/out-1.jsonl"
 fi
 qa_close_session 1
 if [[ $MODE == plugin ]]; then

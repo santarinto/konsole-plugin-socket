@@ -50,7 +50,11 @@ The build result is `build/konsoleplugins/konsole_agentsocketsplugin.so`. Konsol
 QT_PLUGIN_PATH="$PWD/build" konsole
 ```
 
-No installation into `/usr`, no `sudo` and no patched Konsole build are needed. Runtime directories are created under `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<id>`.
+No installation into `/usr`, no `sudo` and no patched Konsole build are needed. Runtime directories are created under `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<konsolePid>-<sessionId>`.
+
+Each enabled session has its own discovery directory, named after the Konsole process and the session id (for example `4242-1`). The pid makes the path unique across Konsole processes, so a path remembered by a client never silently points at a session of a restarted Konsole. `meta.json` additionally carries `sessionId`, `instanceId` (a UUID of this enabled-socket lifetime) and `startedAt`. The legacy `id` field keeps the Konsole session id for older clients; new clients should use `instanceId` when they need an unambiguous identity. At plugin start, discovery directories whose `konsolePid` is no longer running are removed.
+
+**Compatibility.** The socket frames and `meta.json` version are unchanged; the new fields are additive and older clients ignore them. The directory name is no longer the bare session id, so a client that hard-coded `<id>` must discover directories (for example `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json`) or use `list_sessions`. Legacy directories named with the bare session id are still discovered and read.
 
 ## Installation
 
@@ -84,11 +88,11 @@ sudo cmake --install build
 
 ## Client examples
 
-`examples/` contains a minimal Python client and a socat helper. Both talk to the discovery directory of an enabled session (for example `$XDG_RUNTIME_DIR/konsole-agent/1`).
+`examples/` contains a minimal Python client and a socat helper. Both talk to the discovery directory of an enabled session (for example `$XDG_RUNTIME_DIR/konsole-agent/1234-1`).
 
 ```sh
-python3 examples/python_client.py "$XDG_RUNTIME_DIR/konsole-agent/1" --run "echo hello"
-ROOT="$XDG_RUNTIME_DIR/konsole-agent/1" examples/socat.sh "echo hello"
+python3 examples/python_client.py "$XDG_RUNTIME_DIR/konsole-agent/1234-1" --run "echo hello"
+ROOT="$XDG_RUNTIME_DIR/konsole-agent/1234-1" examples/socat.sh "echo hello"
 ```
 
 The Python client reads the initial `snapshot` from `out` and can send a shell command to `in` as `text` + `key:enter`. The socat helper does the same with `socat`. Both are exercised by `qa/examples-xvfb.sh`.
@@ -104,7 +108,7 @@ uv run --project mcp konsole-agent-mcp
 
 Tools:
 
-- `list_sessions` - walks `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` and returns id, title, cwd, terminal size and whether the `out` socket answers; stale directories are marked with a reason.
+- `list_sessions` - walks `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` and returns the discovery directory, session id, `instanceId`, `startedAt`, title, cwd, terminal size and whether the `out` socket answers; stale directories are marked with a reason.
 - `read_screen(session)` - reads the current `snapshot` from `out`.
 - `send_text(session, text, enter=false)` - types text through `in`. Control characters are rejected by the plugin, and multi-line text is sent line by line with Enter between lines.
 - `send_key(session, key)` - presses one named key through `in`; `ctrl-c`, `ctrl-d` and `ctrl-z` are never sent implicitly.
@@ -112,7 +116,7 @@ Tools:
 - `wait_for(session, pattern|silence, timeout_s)` - waits for a regular expression on screen, or until output has been quiet for `quiet_s`.
 - `tail_lines(session, n)` - enables the lines stream briefly and returns the last `n` lines, falling back to the visible snapshot.
 
-`session` is the discovery directory name (for example `1`), its full path, or the id from `meta.json`.
+`session` is the discovery directory name (for example `4242-1`), its full path, the session id from `meta.json`, or the `instanceId`. If a bare session id matches several Konsole processes the server refuses with `ambiguous-session` and lists the directories. When a remembered name now resolves to another instance (Konsole restarted, sockets re-enabled), the server answers `session-changed` instead of silently driving the new session.
 
 The server only opens sessions of the current uid under the runtime root, validates that no path escapes it, and never creates sessions or tabs. Responses are capped (200 000 characters, 2 000 lines) and marked when truncated.
 

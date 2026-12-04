@@ -45,6 +45,14 @@ set_target_properties(agentprotocol PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(agentprotocol PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(agentprotocol PUBLIC Qt6::Core)
 
+add_library(agentruntime STATIC
+    src/agentruntime.cpp
+    src/agentruntime.h
+)
+set_target_properties(agentruntime PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(agentruntime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(agentruntime PUBLIC Qt6::Core)
+
 if(BUILD_PLUGIN OR BUILD_TESTING)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Network)
     add_library(agentsocketwriter STATIC
@@ -72,6 +80,9 @@ if(BUILD_TESTING)
     add_executable(agentlinetrackertest tests/agentlinetrackertest.cpp)
     target_link_libraries(agentlinetrackertest PRIVATE agentprotocol Qt6::Test)
     add_test(NAME agentlinetracker COMMAND agentlinetrackertest)
+    add_executable(agentruntimetest tests/agentruntimetest.cpp)
+    target_link_libraries(agentruntimetest PRIVATE agentruntime Qt6::Test)
+    add_test(NAME agentruntime COMMAND agentruntimetest)
 endif()
 
 if(NOT BUILD_PLUGIN)
@@ -157,8 +168,6 @@ kcoreaddons_add_plugin(konsole_agentsocketsplugin
         src/agentinputhandler.h
         src/agentsessionbridge.cpp
         src/agentsessionbridge.h
-        src/agentruntime.cpp
-        src/agentruntime.h
         src/agentsnapshot.cpp
         src/agentsnapshot.h
         src/agentsocketsplugin.cpp
@@ -174,6 +183,7 @@ target_include_directories(konsole_agentsocketsplugin PRIVATE
 )
 target_link_libraries(konsole_agentsocketsplugin PRIVATE
     agentprotocol
+    agentruntime
     agentsocketwriter
     Qt6::Core
     Qt6::DBus

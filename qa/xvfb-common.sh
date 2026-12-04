@@ -14,6 +14,32 @@ else
 fi
 RUNTIME_ROOT=$RUNTIME_DIR/konsole-agent
 XVFB_PID=
+
+# Discovery directory of a Konsole session id. The plugin names directories
+# <konsolePid>-<sessionId>; older layouts used the bare session id.
+session_dir() {
+    local id=$1 entry meta_id
+    if [[ -d $RUNTIME_ROOT ]]; then
+        for entry in "$RUNTIME_ROOT"/*; do
+            [[ -d $entry ]] || continue
+            if [[ ${entry##*/} == "$id" || ${entry##*/} == *-"$id" ]]; then
+                printf '%s\n' "$entry"
+                return 0
+            fi
+            [[ -f $entry/meta.json ]] || continue
+            meta_id=$(python3 -c 'import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get("id", ""))
+except Exception:
+    pass' "$entry/meta.json" 2>/dev/null) || meta_id=
+            if [[ $meta_id == "$id" ]]; then
+                printf '%s\n' "$entry"
+                return 0
+            fi
+        done
+    fi
+    printf '%s\n' "$RUNTIME_ROOT/$id"
+}
 KONSOLE_PID=
 OUT_PID=
 WINDOW_ID=
@@ -493,8 +519,8 @@ send_command() {
 }
 
 qa_session_command() {
-    if [[ $MODE == plugin && -S $RUNTIME_ROOT/$1/in ]]; then
-        send_command "$RUNTIME_ROOT/$1" "$2"
+    if [[ $MODE == plugin && -S $(session_dir "$1")/in ]]; then
+        send_command "$(session_dir "$1")" "$2"
     else
         qa_dbus "/Sessions/$1" org.kde.konsole.Session.runCommand "$2"
     fi
@@ -505,7 +531,7 @@ qa_enable_session() {
     qa_dbus "/Windows/$window" org.kde.konsole.Window.setCurrentSession "$session"
     qa_open_context_menu "$x" "$y"
     qa_click_menu_item "Agent sockets"
-    qa_wait_for_path "$RUNTIME_ROOT/$session/in"
+    qa_wait_for_path "$(session_dir "$session")/in"
     qa_wait_until "меню не закрылось после включения" qa_menu_closed
 }
 
@@ -514,7 +540,7 @@ qa_disable_session() {
     qa_dbus "/Windows/$window" org.kde.konsole.Window.setCurrentSession "$session"
     qa_open_context_menu "$x" "$y"
     qa_click_menu_item "Agent sockets"
-    qa_wait_for_missing "$RUNTIME_ROOT/$session"
+    qa_wait_for_missing "$(session_dir "$session")"
     qa_wait_until "меню не закрылось после выключения" qa_menu_closed
 }
 
@@ -564,7 +590,7 @@ qa_close_session() {
     qa_session_command "$1" exit
     qa_wait_until "D-Bus session $1 не закрылась" qa_session_closed "$1"
     if [[ $MODE == plugin ]]; then
-        qa_wait_for_missing "$RUNTIME_ROOT/$1"
+        qa_wait_for_missing "$(session_dir "$1")"
     fi
 }
 

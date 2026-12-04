@@ -27,25 +27,25 @@ stage initial-enable
 qa_enable_session 1 1 450 200
 
 stage basic
-python3 "$SCRIPT_DIR/lines_check.py" basic "$RUNTIME_ROOT/1"
+python3 "$SCRIPT_DIR/lines_check.py" basic "$(session_dir 1)"
 
 stage new-reader
-python3 "$SCRIPT_DIR/lines_check.py" new-reader "$RUNTIME_ROOT/1"
+python3 "$SCRIPT_DIR/lines_check.py" new-reader "$(session_dir 1)"
 
 stage gap-resize
-python3 "$SCRIPT_DIR/lines_check.py" gap-resize "$RUNTIME_ROOT/1"
+python3 "$SCRIPT_DIR/lines_check.py" gap-resize "$(session_dir 1)"
 
 stage gap-clear
-python3 "$SCRIPT_DIR/lines_check.py" gap-clear "$RUNTIME_ROOT/1"
+python3 "$SCRIPT_DIR/lines_check.py" gap-clear "$(session_dir 1)"
 
 stage gap-reset
-python3 "$SCRIPT_DIR/lines_check.py" gap-reset "$RUNTIME_ROOT/1"
+python3 "$SCRIPT_DIR/lines_check.py" gap-reset "$(session_dir 1)"
 
 stage alternate
-python3 "$SCRIPT_DIR/lines_check.py" alternate "$RUNTIME_ROOT/1"
+python3 "$SCRIPT_DIR/lines_check.py" alternate "$(session_dir 1)"
 
 stage slow-client
-python3 "$SCRIPT_DIR/lines_check.py" slow "$RUNTIME_ROOT/1" "$TMP_DIR/slow-input-ok"
+python3 "$SCRIPT_DIR/lines_check.py" slow "$(session_dir 1)" "$TMP_DIR/slow-input-ok"
 
 stage close
 qa_close_session 1

@@ -82,6 +82,10 @@ class FakeSession:
         path.write_text(json.dumps(self._metadata))
         os.chmod(path, 0o600)
 
+    def update_meta(self, **values: Any) -> None:
+        self._metadata.update(values)
+        self.write_meta()
+
     def _listen(self, name: str, handler: Callable[[socket.socket], None]) -> None:
         path = self.directory / name
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

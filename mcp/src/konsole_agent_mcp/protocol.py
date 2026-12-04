@@ -110,6 +110,28 @@ class Session:
         return str(self.meta.get("id", self.name))
 
     @property
+    def instance_id(self) -> str | None:
+        value = self.meta.get("instanceId")
+        return str(value) if value else None
+
+    @property
+    def started_at(self) -> str | None:
+        value = self.meta.get("startedAt")
+        return str(value) if value else None
+
+    @property
+    def identity(self) -> str:
+        """Identity of this enabled-socket lifetime.
+
+        New plugins write ``instanceId``. Older ones only have ``konsolePid``,
+        which still changes when the discovery directory is reused by a new
+        Konsole process.
+        """
+        if self.instance_id:
+            return self.instance_id
+        return f"legacy-pid:{self.meta.get('konsolePid', -1)}"
+
+    @property
     def title(self) -> str:
         return str(self.meta.get("title", ""))
 
@@ -280,6 +302,10 @@ class AgentSockets:
     def __init__(self, root: Path | None = None):
         self.root = Path(root) if root is not None else runtime_root()
         self.uid = os.getuid()
+        # Requested name -> (directory name, instance identity) of the session
+        # this server last resolved it to. A different value means the name now
+        # points at another Konsole process or another socket lifetime.
+        self._identities: dict[str, tuple[str, str]] = {}
 
     # -- discovery -----------------------------------------------------
 
@@ -328,7 +354,24 @@ class AgentSockets:
         return Session(name=name, directory=directory, meta=meta)
 
     def resolve(self, session: str) -> Session:
-        """Accept a directory name, a discovery path, or a meta.json session id."""
+        """Accept a directory name, a discovery path, a session id or an instance id."""
+        key = str(session)
+        try:
+            target = self._resolve(session)
+        except AgentSocketError as error:
+            previous = self._identities.get(key)
+            if previous is not None and error.code == "not-found":
+                raise AgentSocketError(
+                    "session-changed",
+                    f"session {key!r} no longer resolves to {previous[0]!r} "
+                    f"(instance {previous[1]}): it was closed, restarted or replaced. "
+                    "Call list_sessions and use the new directory name or instanceId.",
+                ) from error
+            raise
+        self._check_identity(key, target)
+        return target
+
+    def _resolve(self, session: str) -> Session:
         candidate = Path(session)
         if candidate.is_absolute() or "/" in session:
             root = self._root().resolve()
@@ -344,6 +387,7 @@ class AgentSockets:
         except AgentSocketError as original:
             if original.code != "not-found":
                 raise
+            matches: list[Path] = []
             for entry in self._entries():
                 try:
                     _check_owner(entry)
@@ -352,9 +396,35 @@ class AgentSockets:
                     meta = _read_meta(entry)
                 except AgentSocketError:
                     continue
-                if str(meta.get("id", "")) == session:
-                    return self._session(entry.name)
+                if session in (
+                    str(meta.get("id", "")),
+                    str(meta.get("sessionId", "")),
+                    str(meta.get("instanceId", "")),
+                ):
+                    matches.append(entry)
+            if len(matches) > 1:
+                names = ", ".join(sorted(entry.name for entry in matches))
+                raise AgentSocketError(
+                    "ambiguous-session",
+                    f"{session!r} matches several sessions ({names}); "
+                    "pass the discovery directory name or the instanceId from list_sessions",
+                ) from original
+            if matches:
+                return self._session(matches[0].name)
             raise original
+
+    def _check_identity(self, key: str, target: Session) -> None:
+        current = (target.name, target.identity)
+        previous = self._identities.get(key)
+        if previous is not None and previous != current:
+            raise AgentSocketError(
+                "session-changed",
+                f"session {key!r} was {previous[0]!r} (instance {previous[1]}) and is now "
+                f"{current[0]!r} (instance {current[1]}): it belongs to another Konsole "
+                "process or a new socket lifetime. Call list_sessions and use the new "
+                "directory name or instanceId.",
+            )
+        self._identities[key] = current
 
     def list_sessions(self) -> list[dict[str, Any]]:
         if self.root.exists():
@@ -370,6 +440,10 @@ class AgentSockets:
                 record.update(
                     {
                         "id": meta.get("id"),
+                        "sessionId": meta.get("sessionId", meta.get("id")),
+                        "instanceId": meta.get("instanceId"),
+                        "startedAt": meta.get("startedAt"),
+                        "identity": Session(name=entry.name, directory=entry, meta=meta).identity,
                         "title": meta.get("title"),
                         "cwd": meta.get("cwd"),
                         "columns": meta.get("columns"),

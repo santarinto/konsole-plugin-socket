@@ -24,12 +24,12 @@ stage initial-enable
 qa_enable_session 1 1 450 200
 
 stage python-client
-python3 "$REPO_ROOT/examples/python_client.py" "$RUNTIME_ROOT/1" --run "touch $TMP_DIR/python-example-ok" > "$TMP_DIR/python-client.log"
+python3 "$REPO_ROOT/examples/python_client.py" "$(session_dir 1)" --run "touch $TMP_DIR/python-example-ok" > "$TMP_DIR/python-client.log"
 qa_wait_for_path "$TMP_DIR/python-example-ok"
 grep -q '^snapshot ' "$TMP_DIR/python-client.log" || qa_fail "python-клиент не напечатал snapshot"
 
 stage socat-client
-ROOT="$RUNTIME_ROOT/1" "$REPO_ROOT/examples/socat.sh" "touch $TMP_DIR/socat-example-ok" > "$TMP_DIR/socat-client.log"
+ROOT="$(session_dir 1)" "$REPO_ROOT/examples/socat.sh" "touch $TMP_DIR/socat-example-ok" > "$TMP_DIR/socat-client.log"
 qa_wait_for_path "$TMP_DIR/socat-example-ok"
 grep -q '"type":"snapshot"' "$TMP_DIR/socat-client.log" || qa_fail "socat-хелпер не прочитал snapshot"
 

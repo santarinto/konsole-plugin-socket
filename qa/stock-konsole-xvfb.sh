@@ -181,54 +181,54 @@ snapshot_check() {
 
 stage initial-enable
 qa_enable_session 1 1 450 200
-[[ $(stat -c %a "$RUNTIME_ROOT/1") == 700 ]] || qa_fail "права runtime-каталога не 700"
-[[ $(stat -c %a "$RUNTIME_ROOT/1/in") == 600 ]] || qa_fail "права in не 600"
-[[ $(stat -c %a "$RUNTIME_ROOT/1/out") == 600 ]] || qa_fail "права out не 600"
+[[ $(stat -c %a "$(session_dir 1)") == 700 ]] || qa_fail "права runtime-каталога не 700"
+[[ $(stat -c %a "$(session_dir 1)/in") == 600 ]] || qa_fail "права in не 600"
+[[ $(stat -c %a "$(session_dir 1)/out") == 600 ]] || qa_fail "права out не 600"
 qa_disable_session 1 1 450 200
 qa_enable_session 1 1 450 200
 shopt -s nullglob
 runtime_entries=("$RUNTIME_ROOT"/*)
 [[ ${#runtime_entries[@]} -eq 1 ]] || qa_fail "повторное включение создало дубликат"
-send_command "$RUNTIME_ROOT/1" "touch $TMP_DIR/input-ok"
+send_command "$(session_dir 1)" "touch $TMP_DIR/input-ok"
 qa_wait_for_path "$TMP_DIR/input-ok"
 
 stage quiet-basic
-snapshot_check "$RUNTIME_ROOT/1" basic
+snapshot_check "$(session_dir 1)" basic
 stage snapshots-basic
-send_command "$RUNTIME_ROOT/1" "echo 'TAIL  '"
-snapshot_check "$RUNTIME_ROOT/1" trailing
-send_command "$RUNTIME_ROOT/1" "PS1='>'"
-send_text "$RUNTIME_ROOT/1" "中🙂"
-snapshot_check "$RUNTIME_ROOT/1" unicode
-printf '%s\n' '{"type":"key","key":"ctrl-c"}' | socat -t 0.2 - UNIX-CONNECT:"$RUNTIME_ROOT/1/in"
+send_command "$(session_dir 1)" "echo 'TAIL  '"
+snapshot_check "$(session_dir 1)" trailing
+send_command "$(session_dir 1)" "PS1='>'"
+send_text "$(session_dir 1)" "中🙂"
+snapshot_check "$(session_dir 1)" unicode
+printf '%s\n' '{"type":"key","key":"ctrl-c"}' | socat -t 0.2 - UNIX-CONNECT:"$(session_dir 1)/in"
 stage vim-epoch
 printf 'ALT_SCREEN_MARKER\n' > "$TMP_DIR/alternate.txt"
-python3 "$SCRIPT_DIR/stream_check.py" vim-enter "$RUNTIME_ROOT/1" "$TMP_DIR/alternate.txt"
-snapshot_check "$RUNTIME_ROOT/1" vim
-python3 "$SCRIPT_DIR/stream_check.py" vim-exit "$RUNTIME_ROOT/1"
+python3 "$SCRIPT_DIR/stream_check.py" vim-enter "$(session_dir 1)" "$TMP_DIR/alternate.txt"
+snapshot_check "$(session_dir 1)" vim
+python3 "$SCRIPT_DIR/stream_check.py" vim-exit "$(session_dir 1)"
 qa_wait_until "vim не завершился" qa_foreground_is_shell 1
 
 stage snapshots-scrollback
-send_command "$RUNTIME_ROOT/1" "seq 1 200"
-send_command "$RUNTIME_ROOT/1" "echo SCROLLBACK_END"
-snapshot_check "$RUNTIME_ROOT/1" scrollback-bottom
+send_command "$(session_dir 1)" "seq 1 200"
+send_command "$(session_dir 1)" "echo SCROLLBACK_END"
+snapshot_check "$(session_dir 1)" scrollback-bottom
 xdotool_qa key shift+Prior
-snapshot_check "$RUNTIME_ROOT/1" scrollback
+snapshot_check "$(session_dir 1)" scrollback
 xdotool_qa key shift+Next
-snapshot_check "$RUNTIME_ROOT/1" scrollback-bottom
-send_text "$RUNTIME_ROOT/1" $'e\u0301'
-snapshot_check "$RUNTIME_ROOT/1" combining
-printf '%s\n' '{"type":"key","key":"ctrl-c"}' | socat -t 0.2 - UNIX-CONNECT:"$RUNTIME_ROOT/1/in"
+snapshot_check "$(session_dir 1)" scrollback-bottom
+send_text "$(session_dir 1)" $'e\u0301'
+snapshot_check "$(session_dir 1)" combining
+printf '%s\n' '{"type":"key","key":"ctrl-c"}' | socat -t 0.2 - UNIX-CONNECT:"$(session_dir 1)/in"
 
 stage burst
-python3 "$SCRIPT_DIR/stream_check.py" burst "$RUNTIME_ROOT/1"
+python3 "$SCRIPT_DIR/stream_check.py" burst "$(session_dir 1)"
 
 stage resize
 resize_window_id=$(xdotool_qa getwindowfocus)
-python3 "$SCRIPT_DIR/stream_check.py" resize "$RUNTIME_ROOT/1" "$resize_window_id"
+python3 "$SCRIPT_DIR/stream_check.py" resize "$(session_dir 1)" "$resize_window_id"
 
 stage nonreading-client
-python3 "$SCRIPT_DIR/stream_check.py" nonreading "$RUNTIME_ROOT/1" "$TMP_DIR"
+python3 "$SCRIPT_DIR/stream_check.py" nonreading "$(session_dir 1)" "$TMP_DIR"
 
 stage new-tab
 qa_new_session 1 2
@@ -236,43 +236,43 @@ qa_enable_session 1 2 450 200
 
 stage background-isolation
 qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
-python3 "$SCRIPT_DIR/stream_check.py" background "$RUNTIME_ROOT/1" "$RUNTIME_ROOT/2"
+python3 "$SCRIPT_DIR/stream_check.py" background "$(session_dir 1)" "$(session_dir 2)"
 qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 2
 
 stage initial-split
 qa_create_split 1 3
 qa_enable_session 1 3 650 200
-send_command "$RUNTIME_ROOT/2" "echo LEFT_SPLIT_MARKER"
-send_command "$RUNTIME_ROOT/3" "echo RIGHT_SPLIT_MARKER"
-snapshot_check "$RUNTIME_ROOT/2" isolation-left
-snapshot_check "$RUNTIME_ROOT/3" isolation-right
+send_command "$(session_dir 2)" "echo LEFT_SPLIT_MARKER"
+send_command "$(session_dir 3)" "echo RIGHT_SPLIT_MARKER"
+snapshot_check "$(session_dir 2)" isolation-left
+snapshot_check "$(session_dir 3)" isolation-right
 
 stage initial-split-close
-start_out "$RUNTIME_ROOT/3" "$TMP_DIR/out-3.jsonl"
+start_out "$(session_dir 3)" "$TMP_DIR/out-3.jsonl"
 qa_close_session 3
 qa_wait_for_bye "$TMP_DIR/out-3.jsonl"
 stop_out
-[[ -S $RUNTIME_ROOT/2/in ]] || qa_fail "сессия 2 потеряла in после закрытия split"
+[[ -S $(session_dir 2)/in ]] || qa_fail "сессия 2 потеряла in после закрытия split"
 
 stage detach
-start_out "$RUNTIME_ROOT/2" "$TMP_DIR/out-2.jsonl"
+start_out "$(session_dir 2)" "$TMP_DIR/out-2.jsonl"
 detach_ready=$TMP_DIR/detach-live-ready
-python3 "$SCRIPT_DIR/stream_check.py" detach-live "$RUNTIME_ROOT/2" "$detach_ready" &
+python3 "$SCRIPT_DIR/stream_check.py" detach-live "$(session_dir 2)" "$detach_ready" &
 detach_live_pid=$!
 qa_wait_for_path "$detach_ready"
 qa_detach_tab
 stage detach-epoch
 wait "$detach_live_pid"
 old_epoch=$(<"$detach_ready")
-python3 "$SCRIPT_DIR/stream_check.py" detach "$RUNTIME_ROOT/2" "$old_epoch"
+python3 "$SCRIPT_DIR/stream_check.py" detach "$(session_dir 2)" "$old_epoch"
 stage inactive-minimized
-python3 "$SCRIPT_DIR/stream_check.py" window "$RUNTIME_ROOT/2" "$DETACHED_WINDOW_ID" "$WINDOW_ID"
-send_command "$RUNTIME_ROOT/2" "touch $TMP_DIR/detach-input-ok"
+python3 "$SCRIPT_DIR/stream_check.py" window "$(session_dir 2)" "$DETACHED_WINDOW_ID" "$WINDOW_ID"
+send_command "$(session_dir 2)" "touch $TMP_DIR/detach-input-ok"
 qa_wait_for_path "$TMP_DIR/detach-input-ok"
 [[ -s $TMP_DIR/out-2.jsonl ]] || qa_fail "out не получил начальный snapshot"
 [[ $(<"$TMP_DIR/out-2.jsonl") != *'{"type":"bye"}'* ]] || qa_fail "detach неожиданно закрыл out"
 qa_focus_window "$WINDOW_ID"
-snapshot_check "$RUNTIME_ROOT/2" focus
+snapshot_check "$(session_dir 2)" focus
 
 stage close-detached-2
 qa_close_session 2
@@ -280,7 +280,7 @@ qa_wait_for_bye "$TMP_DIR/out-2.jsonl"
 stop_out
 
 stage close-original-1
-start_out "$RUNTIME_ROOT/1" "$TMP_DIR/out-1.jsonl"
+start_out "$(session_dir 1)" "$TMP_DIR/out-1.jsonl"
 qa_close_session 1
 qa_wait_for_bye "$TMP_DIR/out-1.jsonl"
 stop_out

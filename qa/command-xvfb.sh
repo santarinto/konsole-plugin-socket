@@ -31,19 +31,19 @@ qa_enable_session 1 1 450 200
 rc_before=$(konsole_rc_hash)
 
 stage osc777
-python3 "$SCRIPT_DIR/command_check.py" osc777 "$RUNTIME_ROOT/1"
+python3 "$SCRIPT_DIR/command_check.py" osc777 "$(session_dir 1)"
 
 stage osc133
-python3 "$SCRIPT_DIR/command_check.py" osc133 "$RUNTIME_ROOT/1"
+python3 "$SCRIPT_DIR/command_check.py" osc133 "$(session_dir 1)"
 
 stage alternate
-python3 "$SCRIPT_DIR/command_check.py" alternate "$RUNTIME_ROOT/1"
+python3 "$SCRIPT_DIR/command_check.py" alternate "$(session_dir 1)"
 
 stage silence
-python3 "$SCRIPT_DIR/command_check.py" silence "$RUNTIME_ROOT/1"
+python3 "$SCRIPT_DIR/command_check.py" silence "$(session_dir 1)"
 
 stage new-reader
-python3 "$SCRIPT_DIR/command_check.py" new-reader "$RUNTIME_ROOT/1"
+python3 "$SCRIPT_DIR/command_check.py" new-reader "$(session_dir 1)"
 
 stage monitor-settings
 [[ $(konsole_rc_hash) == "$rc_before" ]] || qa_fail "konsolerc изменился во время command-событий"

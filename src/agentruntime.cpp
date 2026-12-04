@@ -3,12 +3,14 @@
 #include "agentruntime.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QUuid>
 
 #include <cerrno>
 #include <csignal>
@@ -49,6 +51,33 @@ void cleanupEntry(const QFileInfo &entry)
         removeEntry(entry);
     }
 }
+}
+
+QString sessionDirectoryName(qint64 konsolePid, int sessionId)
+{
+    return QStringLiteral("%1-%2").arg(konsolePid).arg(sessionId);
+}
+
+QString createInstanceId()
+{
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
+QString currentStartedAt()
+{
+    return QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+}
+
+QString instanceIdentity(const QJsonObject &metadata)
+{
+    const QString instanceId = metadata.value(QStringLiteral("instanceId")).toString();
+    if (!instanceId.isEmpty()) {
+        return instanceId;
+    }
+    // Older plugins wrote no instanceId. The Konsole pid is the best identity
+    // they have: a reused directory after a restart belongs to another process.
+    const qint64 konsolePid = metadata.value(QStringLiteral("konsolePid")).toInteger(-1);
+    return QStringLiteral("legacy-pid:%1").arg(konsolePid);
 }
 
 bool ensureRoot(QString *path, QString *error)

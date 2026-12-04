@@ -74,6 +74,8 @@ private:
     QPointer<Konsole::Emulation> _emulation;
     QString _runtimeRoot;
     QString _directoryPath;
+    QString _instanceId;
+    QString _startedAt;
     QLocalServer _inServer;
     QLocalServer _outServer;
     QList<AgentSocketWriter *> _outClients;

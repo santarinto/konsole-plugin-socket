@@ -33,9 +33,12 @@ def _call(function: Any, *args: Any, **kwargs: Any) -> Any:
 def list_sessions() -> list[dict[str, Any]]:
     """List Konsole sessions with Agent sockets enabled.
 
-    Each entry carries the discovery directory name, id, title, cwd, terminal
-    size, whether the out socket answers, and a stale marker with a reason for
-    directories whose Konsole process or sockets are gone.
+    Each entry carries the discovery directory name, session id, instance id,
+    startedAt, title, cwd, terminal size, whether the out socket answers, and a
+    stale marker with a reason for directories whose Konsole process or sockets
+    are gone. The directory name is `<konsolePid>-<sessionId>`; `instanceId`
+    identifies one enabled-socket lifetime and changes when sockets are enabled
+    again or Konsole restarts.
     """
     return _call(_client.list_sessions)
 
@@ -44,9 +47,9 @@ def list_sessions() -> list[dict[str, Any]]:
 def read_screen(session: str) -> dict[str, Any]:
     """Read the visible screen of a session as a snapshot.
 
-    `session` is the discovery directory name (for example "1"), its full path,
-    or the id from meta.json. Returns columns, rows, buffer, cursor, seq, epoch
-    and the visible lines.
+    `session` is the discovery directory name (for example "4242-1"), its full
+    path, the session id from meta.json, or the instanceId from list_sessions.
+    Returns columns, rows, buffer, cursor, seq, epoch and the visible lines.
     """
     return _call(_client.read_screen, session)
 

@@ -5,7 +5,7 @@
 
 Reads the initial snapshot from <root>/out and optionally sends a shell command
 to <root>/in. <root> is the discovery directory of an enabled session, for
-example $XDG_RUNTIME_DIR/konsole-agent/1.
+example $XDG_RUNTIME_DIR/konsole-agent/1234-1.
 """
 import argparse
 import json
@@ -25,7 +25,7 @@ def read_frame(connection):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", help="session discovery directory, e.g. $XDG_RUNTIME_DIR/konsole-agent/1")
+    parser.add_argument("root", help="session discovery directory, e.g. $XDG_RUNTIME_DIR/konsole-agent/1234-1")
     parser.add_argument("--run", help="shell command to send to the session")
     args = parser.parse_args()
 

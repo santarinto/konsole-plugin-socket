@@ -3,6 +3,7 @@
 #include "agentsessionbridge.h"
 
 #include "agentprotocol.h"
+#include "agentruntime.h"
 
 #include "ScreenWindow.h"
 #include "Screen.h"
@@ -73,7 +74,8 @@ bool AgentSessionBridge::start(QString *error)
         return false;
     }
 
-    const QString directoryPath = _runtimeRoot + QStringLiteral("/%1").arg(_controller->session()->sessionId());
+    const QString directoryPath = _runtimeRoot + QLatin1Char('/')
+        + AgentRuntime::sessionDirectoryName(QCoreApplication::applicationPid(), _controller->session()->sessionId());
     if (!QDir(_runtimeRoot).mkdir(directoryPath)) {
         *error = QStringLiteral("Failed to create directory %1").arg(directoryPath);
         return false;
@@ -101,6 +103,8 @@ bool AgentSessionBridge::start(QString *error)
     }
 
     const auto initialState = currentState();
+    _instanceId = AgentRuntime::createInstanceId();
+    _startedAt = AgentRuntime::currentStartedAt();
     _started = true;
     _coalescer.prime(initialState);
     if (!writeMetadata(error)) {
@@ -614,6 +618,9 @@ bool AgentSessionBridge::writeMetadata(QString *error)
     QJsonObject metadata;
     metadata.insert(QStringLiteral("version"), 1);
     metadata.insert(QStringLiteral("id"), session->sessionId());
+    metadata.insert(QStringLiteral("sessionId"), session->sessionId());
+    metadata.insert(QStringLiteral("instanceId"), _instanceId);
+    metadata.insert(QStringLiteral("startedAt"), _startedAt);
     metadata.insert(QStringLiteral("title"), session->title(Konsole::Session::DisplayedTitleRole));
     const QString cwd = session->currentWorkingDirectory();
     if (!cwd.isEmpty()) {

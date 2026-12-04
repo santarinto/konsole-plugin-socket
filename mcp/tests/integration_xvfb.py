@@ -24,9 +24,14 @@ def direct_checks(root: Path) -> None:
     client = AgentSockets(root=root)
     before = {entry.name for entry in root.iterdir()}
     sessions = client.list_sessions()
-    session = next((entry for entry in sessions if entry["session"] == "1"), None)
+    session = next(
+        (entry for entry in sessions if str(entry.get("sessionId", entry.get("id"))) == "1"),
+        None,
+    )
     check(session is not None, f"session 1 is not listed: {sessions}")
     check(session["live"] is True, f"session 1 is not live: {session}")
+    check(bool(session.get("instanceId")), f"session 1 has no instanceId: {session}")
+    check(bool(session.get("startedAt")), f"session 1 has no startedAt: {session}")
 
     screen = client.read_screen("1")
     check(int(screen["columns"] or 0) > 0, f"read_screen returned no size: {screen}")
@@ -51,7 +56,7 @@ def direct_checks(root: Path) -> None:
     else:
         raise SystemExit("MCP integration failed: send_key accepted f13")
 
-    raw = FrameConnection(root / "1" / "in").connect()
+    raw = FrameConnection(root / session["session"] / "in").connect()
     try:
         raw.send({"type": "key", "key": "f13"})
         try:

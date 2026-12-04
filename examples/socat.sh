@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Read one snapshot from a session and optionally send a shell command.
-# Usage: ROOT=/run/user/1000/konsole-agent/1 examples/socat.sh ["echo hello"]
+# Usage: ROOT=/run/user/1000/konsole-agent/1234-1 examples/socat.sh ["echo hello"]
 set -eu
 
 ROOT=${ROOT:?set ROOT to the session discovery directory}

@@ -286,3 +286,100 @@ def test_invalid_meta_is_stale(client: AgentSockets, fake: FakeSession) -> None:
     by_name = {entry["session"]: entry for entry in sessions}
     assert by_name["1"]["stale"] is True
     assert "valid JSON" in by_name["1"]["reason"]
+
+
+def test_list_sessions_reports_instance_fields(client: AgentSockets, fake: FakeSession) -> None:
+    fake.update_meta(
+        sessionId=7,
+        instanceId="instance-a",
+        startedAt="2026-12-04T12:00:00.000Z",
+    )
+    entry = {item["session"]: item for item in client.list_sessions()}["1"]
+    assert entry["sessionId"] == 7
+    assert entry["instanceId"] == "instance-a"
+    assert entry["startedAt"] == "2026-12-04T12:00:00.000Z"
+    assert entry["identity"] == "instance-a"
+
+
+def test_resolve_by_instance_id(client: AgentSockets, fake: FakeSession) -> None:
+    fake.update_meta(instanceId="instance-a")
+    assert client.resolve("instance-a").name == "1"
+
+
+def test_resolve_ambiguous_session_id(runtime_dir: Path) -> None:
+    first = FakeSession(runtime_dir, "111-1", meta={"id": "1"})
+    second = FakeSession(runtime_dir, "222-1", meta={"id": "1"})
+    client = AgentSockets(root=runtime_dir / "konsole-agent")
+    try:
+        with pytest.raises(AgentSocketError) as error:
+            client.resolve("1")
+        assert error.value.code == "ambiguous-session"
+        assert "111-1" in error.value.message
+        assert "222-1" in error.value.message
+    finally:
+        first.close()
+        second.close()
+
+
+def test_resolve_detects_replaced_instance(runtime_dir: Path) -> None:
+    session = FakeSession(runtime_dir, "1234-1", meta={"id": "same", "instanceId": "a"})
+    client = AgentSockets(root=runtime_dir / "konsole-agent")
+    try:
+        assert client.resolve("same").name == "1234-1"
+        session.update_meta(instanceId="b")
+        with pytest.raises(AgentSocketError) as error:
+            client.resolve("same")
+        assert error.value.code == "session-changed"
+        assert "1234-1" in error.value.message
+        assert "instance a" in error.value.message
+        assert "instance b" in error.value.message
+    finally:
+        session.close()
+
+
+def test_resolve_detects_new_directory_for_same_id(runtime_dir: Path) -> None:
+    import shutil
+
+    first = FakeSession(runtime_dir, "111-1", meta={"id": "same", "instanceId": "a"})
+    client = AgentSockets(root=runtime_dir / "konsole-agent")
+    assert client.resolve("same").name == "111-1"
+    first.close()
+    shutil.rmtree(first.directory)
+    second = FakeSession(runtime_dir, "222-1", meta={"id": "same", "instanceId": "b"})
+    try:
+        with pytest.raises(AgentSocketError) as error:
+            client.resolve("same")
+        assert error.value.code == "session-changed"
+        assert "111-1" in error.value.message
+        assert "222-1" in error.value.message
+    finally:
+        second.close()
+
+
+def test_resolve_detects_legacy_pid_change(runtime_dir: Path) -> None:
+    session = FakeSession(runtime_dir, "1", meta={"id": "legacy"})
+    client = AgentSockets(root=runtime_dir / "konsole-agent")
+    try:
+        assert client.resolve("legacy").name == "1"
+        session.update_meta(konsolePid=os.getpid() + 1)
+        with pytest.raises(AgentSocketError) as error:
+            client.resolve("legacy")
+        assert error.value.code == "session-changed"
+        assert "legacy-pid:" in error.value.message
+    finally:
+        session.close()
+
+
+def test_resolve_path_after_removal_reports_session_changed(runtime_dir: Path) -> None:
+    import shutil
+
+    session = FakeSession(runtime_dir, "1234-1", meta={"id": "same", "instanceId": "a"})
+    client = AgentSockets(root=runtime_dir / "konsole-agent")
+    path = str(session.directory)
+    assert client.resolve(path).name == "1234-1"
+    session.close()
+    shutil.rmtree(session.directory)
+    with pytest.raises(AgentSocketError) as error:
+        client.resolve(path)
+    assert error.value.code == "session-changed"
+    assert "1234-1" in error.value.message

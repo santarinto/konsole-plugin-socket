@@ -9,6 +9,30 @@ built against; see README.
 
 ## [Unreleased]
 
+### Added
+
+- README logo and context-menu screenshots (`docs/logo.png`,
+  `docs/logo-256.png`, `docs/screenshots/`).
+
+### Fixed
+
+- Session discovery directories are now named `<konsolePid>-<sessionId>`
+  instead of the bare session id. After a Konsole restart a remembered path no
+  longer points at the new session that reused id `1`.
+- `meta.json` now carries `sessionId`, `instanceId` (a UUID per enabled-socket
+  lifetime) and `startedAt`; stale directories of dead Konsole processes are
+  removed at plugin start.
+- The MCP server reports `instanceId`/`startedAt`, resolves by instance id,
+  refuses an ambiguous bare session id (`ambiguous-session`) and detects a
+  replaced instance between calls (`session-changed`).
+
+### Changed
+
+- The MCP `session` argument still accepts a directory name, a full path, the
+  legacy session id or the new instance id. Socket frames and the `meta.json`
+  version are unchanged; the new metadata fields are additive and older clients
+  ignore them.
+
 ## [1.0.2] - 2026-12-04
 
 ### Added
