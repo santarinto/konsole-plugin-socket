@@ -9,6 +9,19 @@ built against; see README.
 
 ## [Unreleased]
 
+### Added
+
+- Open-source project files: `CONTRIBUTING.md`, `SECURITY.md`,
+  `CODE_OF_CONDUCT.md`, issue and pull-request templates, and Dependabot
+  configuration.
+- README badges for CI, license, release, KDE Store, Qt/KF6, platform and the
+  MCP server.
+
+### Fixed
+
+- CI unit tests run in an Arch Linux container with Qt 6.5+, matching the CMake
+  requirement instead of Ubuntu's older `qt6-base-dev`.
+
 ## [1.0.3] - 2026-12-04
 
 ### Added

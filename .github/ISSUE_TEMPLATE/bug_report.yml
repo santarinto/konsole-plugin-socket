@@ -1,0 +1,97 @@
+# SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+name: Bug report
+description: Report a problem with the plugin, the sockets or the MCP server
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Do not paste secrets or unrelated terminal content.
+        For a security problem use SECURITY.md instead of a public issue.
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      description: Product version from the release, the README or `git describe --tags`.
+      placeholder: "1.0.3"
+    validations:
+      required: true
+  - type: input
+    id: konsole-version
+    attributes:
+      label: Konsole version
+      description: Output of `konsole --version`.
+      placeholder: "Konsole 26.08.3"
+    validations:
+      required: true
+  - type: input
+    id: distribution
+    attributes:
+      label: Distribution and desktop
+      placeholder: "Arch Linux, KDE Plasma 6.5"
+    validations:
+      required: true
+  - type: dropdown
+    id: display-server
+    attributes:
+      label: Display server
+      options:
+        - Wayland
+        - X11
+        - Xvfb
+        - Other / not sure
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact actions, commands or client code.
+      placeholder: |
+        1. Enable Agent sockets in a tab
+        2. Run ...
+        3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the error text, exit code or a screenshot description.
+    validations:
+      required: true
+  - type: textarea
+    id: meta
+    attributes:
+      label: meta.json
+      description: |
+        Paste `$XDG_RUNTIME_DIR/konsole-agent/<konsolePid>-<sessionId>/meta.json`
+        after removing anything private.
+      render: json
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and environment
+      description: Konsole output, `QT_LOGGING_RULES`, MCP server stderr, `qmake6 -query QT_VERSION`, KF6 version.
+      render: shell
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I rebuilt the plugin against the installed Konsole version.
+          required: false

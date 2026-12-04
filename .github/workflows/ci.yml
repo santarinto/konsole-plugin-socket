@@ -12,12 +12,13 @@ jobs:
   unit-tests:
     name: Unit tests (Qt6, no Konsole)
     runs-on: ubuntu-24.04
+    container: archlinux:latest
     steps:
-      - uses: actions/checkout@v4
       - name: Install dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ qt6-base-dev
+          pacman -Syu --noconfirm
+          pacman -S --noconfirm --needed base-devel cmake ninja git qt6-base
+      - uses: actions/checkout@v4
       - name: Configure
         run: cmake -S . -B build-tests -G Ninja -DBUILD_PLUGIN=OFF -DBUILD_TESTING=ON
       - name: Build
