@@ -1,6 +1,10 @@
 # Konsole Agent Sockets
 
+<p align="center"><img src="docs/logo.png" width="128" alt="Konsole Agent Sockets logo"></p>
+
 **Version 1.0.2.** This is the English version; the Russian one is [readme_ru.md](readme_ru.md).
+
+Get it on the [KDE Store](https://www.opendesktop.org/p/2383462/).
 
 An external `IKonsolePlugin` for Konsole written in C++20 and Qt 6. The "Agent sockets" menu item enables a discovery directory, the `in` and `out` sockets and `meta.json` for a session; the "Copy socket path" item puts that directory on the clipboard and is only visible while sockets are enabled. The `in` channel accepts `text`, `key`, `snapshot` and the control frame `lines`; the `out` channel publishes an initial `snapshot` to every new reader. When sockets are disabled, clients receive `bye`.
 
@@ -165,7 +169,13 @@ The sockets rely on filesystem permissions, not authentication. The runtime root
 
 ## Screenshots
 
-Screenshots will live in `docs/screenshots/` (TODO: the menu item, an enabled session with both sockets, and a client reading a snapshot). The directory currently only has a placeholder.
+<p align="center"><img src="docs/screenshots/agent-sockets-menu.png" alt="Session context menu with the Agent sockets path and Copy socket path"></p>
+
+With sockets enabled, the session context menu shows the discovery directory under "Agent sockets" and the "Copy socket path" item.
+
+<p align="center"><img src="docs/screenshots/context-menu-default.png" alt="Session context menu without the Agent sockets items"></p>
+
+Without sockets the same menu has no "Agent sockets" item. The sources are in `docs/screenshots/`; `docs/logo-256.png` is a 256 px variant of the logo for places that need a small icon.
 
 ## Snapshot
 

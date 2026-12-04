@@ -2,9 +2,12 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
 # Screenshots
 
-Placeholder for screenshots referenced from the README. To be filled in by the
-maintainer:
+Screenshots referenced from the README.
 
-- [ ] TODO: the "Agent sockets" and "Copy socket path" context menu items;
-- [ ] TODO: an enabled session with `in`/`out` sockets and `meta.json`;
-- [ ] TODO: a client reading a snapshot.
+- `agent-sockets-menu.png` - the session context menu with sockets enabled:
+  the "Agent sockets" item shows the discovery directory and "Copy socket path"
+  is present.
+- `context-menu-default.png` - the same menu without the "Agent sockets" items.
+
+The logo lives one directory up: `docs/logo.png` (full size) and
+`docs/logo-256.png` (256 px wide variant).

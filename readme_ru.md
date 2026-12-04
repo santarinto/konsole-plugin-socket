@@ -1,6 +1,10 @@
 # Konsole Agent Sockets
 
+<p align="center"><img src="docs/logo.png" width="128" alt="Логотип Konsole Agent Sockets"></p>
+
 **Версия 1.0.2.** Это русская версия документа; английская — [README.md](README.md).
+
+Проект есть в [KDE Store](https://www.opendesktop.org/p/2383462/).
 
 Внешний плагин `IKonsolePlugin` на C++20 и Qt 6. Пункт «Agent sockets» включает для сессии каталог обнаружения, сокеты `in` и `out` и `meta.json`; пункт «Copy socket path» кладёт этот каталог в буфер обмена и виден только при включённых сокетах. Канал `in` принимает кадры `text`, `key`, `snapshot` и управляющий `lines`; канал `out` публикует начальный `snapshot` каждому новому читателю. При выключении клиенты получают `bye`.
 
@@ -162,7 +166,13 @@ ZCode (`~/.zcode/cli/config.json`, или `.zcode/config.json` для одног
 
 ## Скриншоты
 
-Скриншоты будут в `docs/screenshots/` (TODO: пункт меню, включённая сессия с обоими сокетами и клиент, читающий snapshot). Пока там только заглушка.
+<p align="center"><img src="docs/screenshots/agent-sockets-menu.png" alt="Контекстное меню сессии с путём Agent sockets и Copy socket path"></p>
+
+При включённых сокетах в контекстном меню сессии виден каталог обнаружения в пункте «Agent sockets» и пункт «Copy socket path».
+
+<p align="center"><img src="docs/screenshots/context-menu-default.png" alt="Контекстное меню сессии без пунктов Agent sockets"></p>
+
+Без сокетов тех же пунктов в меню нет. Исходники лежат в `docs/screenshots/`; `docs/logo-256.png` — уменьшенный вариант логотипа на 256 px для мест, где нужна маленькая иконка.
 
 ## Snapshot
 
