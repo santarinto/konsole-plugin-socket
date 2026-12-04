@@ -20,15 +20,29 @@ QString normalizedNewlines(QString text)
     return text;
 }
 
-QString stripPasteTerminators(QString text)
+} // namespace
+
+QString pasteSafeText(const QString &text)
 {
-    // Removing one terminator can join its neighbours into a new one, so repeat
-    // until the text is stable. A client must never be able to close the paste.
-    while (text.contains(pasteEnd)) {
-        text.remove(pasteEnd);
+    // Removing a terminator can join its neighbours into a new one, so a plain
+    // replace is not enough. Appending character by character and chopping a
+    // matching suffix is linear in the worst case (an 8 MiB frame of
+    // "ESC[201" + "~" pairs) and reaches the same fixed point: no complete
+    // terminator is left, so a client can never close the paste early.
+    static const QString terminator = QStringLiteral("\x1b[201~");
+    QString result;
+    result.reserve(text.size());
+    for (const QChar character : text) {
+        result.append(character);
+        if (result.size() >= terminator.size() && result.endsWith(terminator)) {
+            result.chop(terminator.size());
+        }
     }
-    return text;
+    return result;
 }
+
+namespace
+{
 
 bool validText(const QString &text)
 {
@@ -124,10 +138,11 @@ InputResult parseInput(const QByteArray &frame)
         if (!textValue.isString()) {
             return {.message = {}, .error = InputError::BadRequest};
         }
-        const QString text = textValue.toString();
-        // A paste terminator is stripped before delivery, so it must not make
-        // the payload invalid; every other control character still does.
-        if (!validText(stripPasteTerminators(normalizedNewlines(text)))) {
+        // Strip once here: the message carries the paste-safe text that
+        // prepareText delivers, and validation ignores the stripped terminators
+        // while every other control character still makes the payload invalid.
+        const QString text = pasteSafeText(textValue.toString());
+        if (!validText(text)) {
             return {.message = {}, .error = InputError::BadRequest};
         }
         return {.message = {.type = InputType::Text, .value = text, .id = {}}, .error = InputError::None};
@@ -154,7 +169,7 @@ InputResult parseInput(const QByteArray &frame)
 
 PreparedText prepareText(const QString &text, bool bracketedPasteEnabled)
 {
-    QString value = stripPasteTerminators(normalizedNewlines(text));
+    const QString value = normalizedNewlines(text);
     if (!value.contains(QLatin1Char('\n'))) {
         return {.delivery = TextDelivery::Direct, .value = value};
     }

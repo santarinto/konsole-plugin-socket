@@ -90,11 +90,28 @@ def _is_control(character: str) -> bool:
     return 0x202A <= code <= 0x202E or 0x2066 <= code <= 0x2069
 
 
+_PASTE_END = "\x1b[201~"
+
+
+def strip_paste_terminators(text: str) -> str:
+    """Remove every ESC[201~, including terminators formed by a removal.
+
+    Mirrors the plugin (``AgentProtocol::pasteSafeText``): the same fixed point,
+    linear in the input.
+    """
+    result: list[str] = []
+    for character in text:
+        result.append(character)
+        if len(result) >= len(_PASTE_END) and "".join(result[-len(_PASTE_END) :]) == _PASTE_END:
+            del result[-len(_PASTE_END) :]
+    return "".join(result)
+
+
 def _validate_text(text: str) -> None:
     # Paste terminators are stripped by the plugin before delivery, so they do
     # not make the payload invalid. Newlines are allowed; every other control
-    # character still needs an explicit key event.
-    probe = text.replace("\x1b[200~", "").replace("\x1b[201~", "")
+    # character still needs an explicit key event. The text itself is unchanged.
+    probe = strip_paste_terminators(text)
     for character in probe:
         if character in "\n\r":
             continue
@@ -511,11 +528,31 @@ class AgentSockets:
             if frame.get("type") == "bye":
                 raise AgentSocketError("closed", "sockets were disabled in the session")
 
+    @staticmethod
+    def _await_text_accepted(connection: FrameConnection) -> None:
+        """Wait until the in socket processed everything sent before the call.
+
+        The snapshot reply is ordered after the earlier frames, so an error
+        written while processing the text (for example paste-unavailable)
+        arrives first and raises from read_frame. Only then may Enter be sent.
+        """
+        request_id = f"ack-{time.time_ns()}"
+        connection.send({"type": "snapshot", "id": request_id})
+        while True:
+            frame = connection.read_frame(READ_TIMEOUT)
+            if frame is None:
+                continue
+            if frame.get("type") == "snapshot" and frame.get("id") == request_id:
+                return
+            if frame.get("type") == "bye":
+                raise AgentSocketError("closed", "sockets were disabled in the session")
+
     def send_text(self, session: str, text: str, enter: bool = False) -> dict[str, Any]:
         """Send text as one frame; multiline text becomes a bracketed paste.
 
         A trailing newline is content, not an implicit Enter. Pass ``enter`` to
-        submit the text as a separate key event.
+        submit the text as a separate key event, sent only after the text was
+        accepted by the plugin.
         """
         text = text.replace("\r\n", "\n").replace("\r", "\n")
         _validate_text(text)
@@ -524,6 +561,8 @@ class AgentSockets:
             if text:
                 connection.send({"type": "text", "text": text})
             if enter:
+                if text:
+                    self._await_text_accepted(connection)
                 connection.send({"type": "key", "key": "enter"})
             if not text and not enter:
                 connection.send({"type": "text", "text": ""})
@@ -577,7 +616,10 @@ class AgentSockets:
     ) -> dict[str, Any]:
         if not command:
             raise AgentSocketError("bad-request", "command must not be empty")
-        _validate_text(command)
+        # Normalize first, then drop the trailing newline: "echo ok\r\n" is one
+        # line, not a multiline paste.
+        normalized = command.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+        _validate_text(normalized)
         try:
             timeout = max(0.1, min(float(timeout_s), MAX_COMMAND_TIMEOUT))
         except (TypeError, ValueError) as error:
@@ -617,7 +659,11 @@ class AgentSockets:
                 try:
                     # One text frame: a multiline command stays a single paste
                     # instead of being submitted line by line.
-                    input_connection.send({"type": "text", "text": command.rstrip("\n")})
+                    input_connection.send({"type": "text", "text": normalized})
+                    # Do not press Enter before the text was accepted: an error
+                    # (paste-unavailable) would otherwise submit whatever was
+                    # already typed in the terminal.
+                    self._await_text_accepted(input_connection)
                     input_connection.send({"type": "key", "key": "enter"})
                     self._raise_input_error(input_connection, 0.05)
                     sent_at = time.monotonic()

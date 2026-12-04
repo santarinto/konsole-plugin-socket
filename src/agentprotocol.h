@@ -115,6 +115,9 @@ struct LineData {
 };
 
 InputResult parseInput(const QByteArray &frame);
+/// Removes every ESC[201~ from the text, including ones formed by removals.
+QString pasteSafeText(const QString &text);
+/// Wraps text for delivery; the text must already be paste-safe.
 PreparedText prepareText(const QString &text, bool bracketedPasteEnabled);
 QJsonObject snapshotObject(const SnapshotData &snapshot);
 QJsonObject snapshotObject(const SnapshotData &snapshot, quint64 seq, quint64 epoch);

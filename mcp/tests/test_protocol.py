@@ -96,11 +96,28 @@ def test_send_text_trailing_newline_is_content(client: AgentSockets, fake: FakeS
 def test_send_text_enter_is_separate_event(client: AgentSockets, fake: FakeSession) -> None:
     result = client.send_text("1", "a\nb", enter=True)
     assert result["enter"] is True
-    assert fake.wait_in(lambda frames: len(frames) >= 2)
-    assert fake.in_frames == [
-        {"type": "text", "text": "a\nb"},
-        {"type": "key", "key": "enter"},
-    ]
+    assert fake.wait_in(lambda frames: len(frames) >= 3)
+    assert fake.in_frames[0] == {"type": "text", "text": "a\nb"}
+    # The snapshot round-trip comes between the text and Enter.
+    assert fake.in_frames[1]["type"] == "snapshot"
+    assert fake.in_frames[1]["id"].startswith("ack-")
+    assert fake.in_frames[2] == {"type": "key", "key": "enter"}
+
+
+def test_send_text_enter_only_keeps_old_behavior(client: AgentSockets, fake: FakeSession) -> None:
+    client.send_text("1", "", enter=True)
+    assert fake.wait_in(lambda frames: len(frames) >= 1)
+    assert fake.in_frames == [{"type": "key", "key": "enter"}]
+
+
+def test_send_text_does_not_press_enter_after_refusal(client: AgentSockets, fake: FakeSession) -> None:
+    fake.error_frames.append("paste-unavailable")
+    with pytest.raises(AgentSocketError) as error:
+        client.send_text("1", "line one\nline two", enter=True)
+    assert error.value.code == "paste-unavailable"
+    # The snapshot round-trip was sent, but the error came first and Enter never did.
+    assert [frame.get("type") for frame in fake.in_frames] == ["text", "snapshot"]
+    assert not any(frame.get("key") == "enter" for frame in fake.in_frames)
 
 
 def test_send_text_allows_paste_terminator(client: AgentSockets, fake: FakeSession) -> None:
@@ -109,6 +126,22 @@ def test_send_text_allows_paste_terminator(client: AgentSockets, fake: FakeSessi
     client.send_text("1", "safe\x1b[201~evil")
     assert fake.wait_in(lambda frames: len(frames) >= 1)
     assert fake.in_frames == [{"type": "text", "text": "safe\x1b[201~evil"}]
+
+
+def test_send_text_validation_strips_nested_terminator(client: AgentSockets, fake: FakeSession) -> None:
+    # Removing the inner terminator joins its neighbours into a new one; the
+    # plugin accepts this text as "ab", so the MCP check must accept it too.
+    client.send_text("1", "a\x1b[20\x1b[201~1~b")
+    assert fake.wait_in(lambda frames: len(frames) >= 1)
+    # The transmitted text is unchanged.
+    assert fake.in_frames == [{"type": "text", "text": "a\x1b[20\x1b[201~1~b"}]
+
+
+def test_send_text_validation_still_rejects_other_controls(client: AgentSockets, fake: FakeSession) -> None:
+    with pytest.raises(AgentSocketError) as error:
+        client.send_text("1", "a\x1b[20\x1b[201~1~\tb")
+    assert error.value.code == "bad-request"
+    assert fake.in_frames == []
 
 
 def test_send_text_rejects_control_characters(client: AgentSockets, fake: FakeSession) -> None:
@@ -224,6 +257,35 @@ def test_run_command_ignores_stale_silence(client: AgentSockets, fake: FakeSessi
     _join_feed(thread, errors)
     assert result["completion"] == "event"
     assert result["commandId"] == 8
+
+
+def test_run_command_normalizes_crlf(client: AgentSockets, fake: FakeSession) -> None:
+    def feed() -> None:
+        assert fake.wait_in(lambda frames: any(frame.get("type") == "text" for frame in frames))
+        fake.push_out(
+            {
+                "type": "command",
+                "source": "osc133",
+                "event": "finished",
+                "commandId": 9,
+                "status": "unknown",
+                "exitCode": None,
+            }
+        )
+
+    thread, errors = _start_feed(feed)
+    client.run_command("1", "echo ok\r\n", timeout_s=5)
+    _join_feed(thread, errors)
+    texts = [frame for frame in fake.in_frames if frame.get("type") == "text"]
+    assert texts == [{"type": "text", "text": "echo ok"}]
+
+
+def test_run_command_does_not_press_enter_after_refusal(client: AgentSockets, fake: FakeSession) -> None:
+    fake.error_frames.append("paste-unavailable")
+    with pytest.raises(AgentSocketError) as error:
+        client.run_command("1", "line one\nline two", timeout_s=5)
+    assert error.value.code == "paste-unavailable"
+    assert not any(frame.get("key") == "enter" for frame in fake.in_frames)
 
 
 def test_run_command_silence(client: AgentSockets, fake: FakeSession) -> None:

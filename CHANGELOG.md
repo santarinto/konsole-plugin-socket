@@ -14,8 +14,10 @@ built against; see README.
 - Multi-line text input: `text` frames accept newlines and are delivered as one
   bracketed paste (`ESC[200~ ... ESC[201~`) when the application enabled it
   (DECSET 2004), with a `paste-unavailable` wire error otherwise. Embedded
-  `ESC[201~` terminators are stripped. `MCP send_text` sends the whole text as
-  one frame, and `run_command` sends a multi-line command as one paste.
+  `ESC[201~` terminators are stripped in linear time. `MCP send_text` sends the
+  whole text as one frame and presses Enter only after the plugin accepted it;
+  `run_command` normalizes CRLF before trimming the trailing newline and sends a
+  multi-line command as one paste.
 
 - Open-source project files: `CONTRIBUTING.md`, `SECURITY.md`,
   `CODE_OF_CONDUCT.md`, issue and pull-request templates, and Dependabot

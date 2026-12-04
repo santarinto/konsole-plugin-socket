@@ -33,6 +33,7 @@ private Q_SLOTS:
     void invalidInput();
     void validInput();
     void multilineText();
+    void pasteSafeText();
     void prepareText_data();
     void prepareText();
     void unknownInput();
@@ -195,6 +196,29 @@ void AgentProtocolTest::multilineText()
     QVERIFY(parseInput(QByteArrayLiteral("{\"type\":\"text\",\"text\":\"a\\u001b[201~\\tb\"}")).error == InputError::BadRequest);
 }
 
+void AgentProtocolTest::pasteSafeText()
+{
+    using AgentProtocol::pasteSafeText;
+
+    QCOMPARE(pasteSafeText(QStringLiteral("plain text")), QStringLiteral("plain text"));
+    QCOMPARE(pasteSafeText(QStringLiteral("a\x1b[201~b")), QStringLiteral("ab"));
+    // Removing the inner terminator joins its neighbours into a new one.
+    QCOMPARE(pasteSafeText(QStringLiteral("a\x1b[20\x1b[201~1~b")), QStringLiteral("ab"));
+    QCOMPARE(pasteSafeText(QStringLiteral("a\x1b[201~\nb")), QStringLiteral("a\nb"));
+    QCOMPARE(pasteSafeText(QStringLiteral("\x1b[201~\x1b[201~")), QString());
+
+    // Worst case: N terminators split into their halves. Repeated single
+    // removals would rescan the whole string N times; this must stay linear.
+    const int count = 200000;
+    const QString large = QStringLiteral("\x1b[201").repeated(count) + QStringLiteral("~").repeated(count);
+    QElapsedTimer timer;
+    timer.start();
+    const QString cleaned = pasteSafeText(large);
+    const qint64 elapsed = timer.elapsed();
+    QVERIFY(cleaned.isEmpty());
+    QVERIFY2(elapsed < 5000, qPrintable(QStringLiteral("took %1 ms").arg(elapsed)));
+}
+
 void AgentProtocolTest::prepareText_data()
 {
     QTest::addColumn<QString>("text");
@@ -227,7 +251,8 @@ void AgentProtocolTest::prepareText()
     QFETCH(TextDelivery, delivery);
     QFETCH(QString, value);
 
-    const auto prepared = AgentProtocol::prepareText(text, pasteEnabled);
+    // prepareText receives what parseInput produced: already paste-safe text.
+    const auto prepared = AgentProtocol::prepareText(AgentProtocol::pasteSafeText(text), pasteEnabled);
     QVERIFY(prepared.delivery == delivery);
     QCOMPARE(prepared.value, value);
     if (prepared.delivery == TextDelivery::BracketedPaste) {
