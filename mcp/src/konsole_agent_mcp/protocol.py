@@ -146,6 +146,12 @@ class Session:
         return str(value) if value else None
 
     @property
+    def session_name(self) -> str | None:
+        """Human-readable session name from the plugin (``name`` in meta.json)."""
+        value = self.meta.get("name")
+        return str(value) if value else None
+
+    @property
     def identity(self) -> str:
         """Identity of this enabled-socket lifetime.
 
@@ -430,6 +436,7 @@ class AgentSockets:
                     str(meta.get("id", "")),
                     str(meta.get("sessionId", "")),
                     str(meta.get("instanceId", "")),
+                    str(meta.get("name", "")),
                 ):
                     matches.append(entry)
             if len(matches) > 1:
@@ -473,6 +480,7 @@ class AgentSockets:
                         "sessionId": meta.get("sessionId", meta.get("id")),
                         "instanceId": meta.get("instanceId"),
                         "startedAt": meta.get("startedAt"),
+                        "name": meta.get("name"),
                         "identity": Session(name=entry.name, directory=entry, meta=meta).identity,
                         "title": meta.get("title"),
                         "cwd": meta.get("cwd"),

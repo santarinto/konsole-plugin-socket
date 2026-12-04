@@ -40,13 +40,17 @@ public:
     void stop();
     void updateController(Konsole::SessionController *controller);
     void updateMetadata();
+    /// Sets a user-chosen name (slugified, made unique among live sessions).
+    bool renameSession(const QString &name);
 
     QString directoryPath() const;
+    QString sessionName() const;
     bool isStarted() const;
 
 private:
     bool failStart(const QString &message, QString *error);
     bool writeMetadata(QString *error);
+    QString chooseSessionName(Konsole::Session *session) const;
     void acceptPending();
     void acceptInput();
     void updateSource(bool forceEpoch);
@@ -76,6 +80,7 @@ private:
     QString _directoryPath;
     QString _instanceId;
     QString _startedAt;
+    QString _sessionName;
     QLocalServer _inServer;
     QLocalServer _outServer;
     QList<AgentSocketWriter *> _outClients;

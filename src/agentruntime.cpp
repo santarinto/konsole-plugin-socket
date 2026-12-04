@@ -25,6 +25,15 @@ bool removeEntry(const QFileInfo &entry)
     return QDir(entry.absoluteFilePath()).removeRecursively();
 }
 
+bool processAlive(qint64 pid)
+{
+    if (pid <= 0) {
+        return false;
+    }
+    errno = 0;
+    return ::kill(static_cast<pid_t>(pid), 0) != -1 || errno != ESRCH;
+}
+
 void cleanupEntry(const QFileInfo &entry)
 {
     QFile metaFile(entry.absoluteFilePath() + QStringLiteral("/meta.json"));
@@ -46,8 +55,7 @@ void cleanupEntry(const QFileInfo &entry)
         return;
     }
 
-    errno = 0;
-    if (::kill(static_cast<pid_t>(konsolePid), 0) == -1 && errno == ESRCH) {
+    if (!processAlive(konsolePid)) {
         removeEntry(entry);
     }
 }
@@ -78,6 +86,80 @@ QString instanceIdentity(const QJsonObject &metadata)
     // they have: a reused directory after a restart belongs to another process.
     const qint64 konsolePid = metadata.value(QStringLiteral("konsolePid")).toInteger(-1);
     return QStringLiteral("legacy-pid:%1").arg(konsolePid);
+}
+
+QString slugify(const QString &text, int maxLength)
+{
+    QString result;
+    result.reserve(text.size());
+    bool pendingDash = false;
+    for (const QChar character : text) {
+        const ushort code = character.unicode();
+        const bool alpha = (code >= 'a' && code <= 'z') || (code >= 'A' && code <= 'Z');
+        const bool digit = code >= '0' && code <= '9';
+        if (alpha || digit || code == '.' || code == '_') {
+            if (pendingDash && !result.isEmpty()) {
+                result.append(QLatin1Char('-'));
+            }
+            pendingDash = false;
+            result.append(character.toLower());
+        } else {
+            pendingDash = true;
+        }
+    }
+    if (result.size() > maxLength) {
+        result.truncate(maxLength);
+        while (result.endsWith(QLatin1Char('-'))) {
+            result.chop(1);
+        }
+    }
+    return result;
+}
+
+QString preferredSessionName(const QString &cwd, const QString &title)
+{
+    QString base = cwd.isEmpty() ? QString() : slugify(QFileInfo(cwd).fileName());
+    if (base.isEmpty()) {
+        base = slugify(title);
+    }
+    if (base.isEmpty()) {
+        base = QStringLiteral("session");
+    }
+    return base;
+}
+
+QString uniqueSessionName(const QString &rootPath, const QString &base, const QString &ownDirectoryName)
+{
+    QStringList taken;
+    const auto entries = QDir(rootPath).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+    for (const auto &entry : entries) {
+        if (entry.fileName() == ownDirectoryName) {
+            continue;
+        }
+        QFile metaFile(entry.absoluteFilePath() + QStringLiteral("/meta.json"));
+        if (!metaFile.open(QIODevice::ReadOnly)) {
+            continue;
+        }
+        const auto document = QJsonDocument::fromJson(metaFile.readAll());
+        if (!document.isObject()) {
+            continue;
+        }
+        const auto metadata = document.object();
+        if (!processAlive(metadata.value(QStringLiteral("konsolePid")).toInteger(-1))) {
+            continue;
+        }
+        const QString name = metadata.value(QStringLiteral("name")).toString();
+        if (!name.isEmpty()) {
+            taken.append(name);
+        }
+    }
+
+    QString candidate = base;
+    int suffix = 2;
+    while (taken.contains(candidate)) {
+        candidate = QStringLiteral("%1-%2").arg(base).arg(suffix++);
+    }
+    return candidate;
 }
 
 bool ensureRoot(QString *path, QString *error)

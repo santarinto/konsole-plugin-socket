@@ -11,6 +11,12 @@ built against; see README.
 
 ### Added
 
+- Human-readable, unique session names: `meta.json` carries `name`, derived
+  from the working directory (or the title), with a numeric suffix on
+  collision, an override through `KONSOLE_AGENT_SESSION_NAME` and a
+  "Rename Agent session…" context menu item. The MCP server returns the name in
+  `list_sessions` and accepts it wherever a session is addressed.
+
 - Multi-line text input: `text` frames accept newlines and are delivered as one
   bracketed paste (`ESC[200~ ... ESC[201~`) when the application enabled it
   (DECSET 2004), with a `paste-unavailable` wire error otherwise. Embedded

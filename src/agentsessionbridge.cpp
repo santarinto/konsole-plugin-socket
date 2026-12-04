@@ -15,6 +15,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -105,6 +106,7 @@ bool AgentSessionBridge::start(QString *error)
     const auto initialState = currentState();
     _instanceId = AgentRuntime::createInstanceId();
     _startedAt = AgentRuntime::currentStartedAt();
+    _sessionName = chooseSessionName(_controller->session());
     _started = true;
     _coalescer.prime(initialState);
     if (!writeMetadata(error)) {
@@ -621,6 +623,7 @@ bool AgentSessionBridge::writeMetadata(QString *error)
     metadata.insert(QStringLiteral("sessionId"), session->sessionId());
     metadata.insert(QStringLiteral("instanceId"), _instanceId);
     metadata.insert(QStringLiteral("startedAt"), _startedAt);
+    metadata.insert(QStringLiteral("name"), _sessionName);
     metadata.insert(QStringLiteral("title"), session->title(Konsole::Session::DisplayedTitleRole));
     const QString cwd = session->currentWorkingDirectory();
     if (!cwd.isEmpty()) {
@@ -654,9 +657,38 @@ bool AgentSessionBridge::writeMetadata(QString *error)
     return true;
 }
 
+QString AgentSessionBridge::chooseSessionName(Konsole::Session *session) const
+{
+    QString base = AgentRuntime::slugify(qEnvironmentVariable("KONSOLE_AGENT_SESSION_NAME"));
+    if (base.isEmpty() && session) {
+        base = AgentRuntime::preferredSessionName(session->currentWorkingDirectory(),
+                                                   session->title(Konsole::Session::DisplayedTitleRole));
+    }
+    if (base.isEmpty()) {
+        base = QStringLiteral("session");
+    }
+    return AgentRuntime::uniqueSessionName(_runtimeRoot, base, QFileInfo(_directoryPath).fileName());
+}
+
+bool AgentSessionBridge::renameSession(const QString &name)
+{
+    const QString base = AgentRuntime::slugify(name);
+    if (!_started || base.isEmpty()) {
+        return false;
+    }
+    _sessionName = AgentRuntime::uniqueSessionName(_runtimeRoot, base, QFileInfo(_directoryPath).fileName());
+    updateMetadata();
+    return true;
+}
+
 QString AgentSessionBridge::directoryPath() const
 {
     return _directoryPath;
+}
+
+QString AgentSessionBridge::sessionName() const
+{
+    return _sessionName;
 }
 
 bool AgentSessionBridge::isStarted() const

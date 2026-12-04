@@ -519,3 +519,48 @@ def test_resolve_path_after_removal_reports_session_changed(runtime_dir: Path) -
         client.resolve(path)
     assert error.value.code == "session-changed"
     assert "1234-1" in error.value.message
+
+
+def test_list_sessions_reports_name(client: AgentSockets, fake: FakeSession) -> None:
+    fake.update_meta(name="my-project")
+    entry = {item["session"]: item for item in client.list_sessions()}["1"]
+    assert entry["name"] == "my-project"
+
+
+def test_resolve_by_name(client: AgentSockets, fake: FakeSession) -> None:
+    fake.update_meta(name="my-project")
+    assert client.resolve("my-project").name == "1"
+
+
+def test_resolve_ambiguous_name(runtime_dir: Path) -> None:
+    first = FakeSession(runtime_dir, "111-1", meta={"name": "project"})
+    second = FakeSession(runtime_dir, "222-1", meta={"name": "project"})
+    client = AgentSockets(root=runtime_dir / "konsole-agent")
+    try:
+        with pytest.raises(AgentSocketError) as error:
+            client.resolve("project")
+        assert error.value.code == "ambiguous-session"
+        assert "111-1" in error.value.message
+        assert "222-1" in error.value.message
+    finally:
+        first.close()
+        second.close()
+
+
+def test_resolve_name_prefers_exact_directory(client: AgentSockets, fake: FakeSession) -> None:
+    fake.update_meta(name="1")
+    # The directory name is checked before meta fields, as before.
+    assert client.resolve("1").name == "1"
+
+
+def test_resolve_detects_renamed_instance(runtime_dir: Path) -> None:
+    session = FakeSession(runtime_dir, "1234-1", meta={"name": "before"})
+    client = AgentSockets(root=runtime_dir / "konsole-agent")
+    try:
+        assert client.resolve("before").name == "1234-1"
+        session.update_meta(name="after")
+        with pytest.raises(AgentSocketError) as error:
+            client.resolve("before")
+        assert error.value.code == "session-changed"
+    finally:
+        session.close()

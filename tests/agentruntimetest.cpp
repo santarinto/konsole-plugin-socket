@@ -19,6 +19,9 @@ class AgentRuntimeTest final : public QObject
 private Q_SLOTS:
     void sessionDirectoryName();
     void instanceIdentity();
+    void slugify();
+    void preferredSessionName();
+    void uniqueSessionName();
     void ensureRoot();
     void cleanupStaleEntries();
 
@@ -55,6 +58,58 @@ void AgentRuntimeTest::instanceIdentity()
     QVERIFY(!AgentRuntime::createInstanceId().isEmpty());
     QVERIFY(AgentRuntime::createInstanceId() != AgentRuntime::createInstanceId());
     QVERIFY(!AgentRuntime::currentStartedAt().isEmpty());
+}
+
+void AgentRuntimeTest::slugify()
+{
+    QCOMPARE(AgentRuntime::slugify(QStringLiteral("My Project")), QStringLiteral("my-project"));
+    QCOMPARE(AgentRuntime::slugify(QStringLiteral("  a//b  ")), QStringLiteral("a-b"));
+    QCOMPARE(AgentRuntime::slugify(QStringLiteral("keep.me_ok")), QStringLiteral("keep.me_ok"));
+    QCOMPARE(AgentRuntime::slugify(QStringLiteral("проект")), QString());
+    QCOMPARE(AgentRuntime::slugify(QStringLiteral("---")), QString());
+    QCOMPARE(AgentRuntime::slugify(QStringLiteral("abcdef"), 4), QStringLiteral("abcd"));
+    QCOMPARE(AgentRuntime::slugify(QStringLiteral("abc---def"), 5), QStringLiteral("abc-d"));
+    QCOMPARE(AgentRuntime::slugify(QStringLiteral("abcd---ef"), 5), QStringLiteral("abcd"));
+}
+
+void AgentRuntimeTest::preferredSessionName()
+{
+    QCOMPARE(AgentRuntime::preferredSessionName(QStringLiteral("/home/u/projects/my-app"), QStringLiteral("t")),
+             QStringLiteral("my-app"));
+    QCOMPARE(AgentRuntime::preferredSessionName(QString(), QStringLiteral("Konsole Window")),
+             QStringLiteral("konsole-window"));
+    QCOMPARE(AgentRuntime::preferredSessionName(QStringLiteral("/home/u/проект"), QStringLiteral("проект")),
+             QStringLiteral("session"));
+}
+
+void AgentRuntimeTest::uniqueSessionName()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString root = temporary.path();
+
+    QJsonObject live;
+    live.insert(QStringLiteral("konsolePid"), ::getppid());
+    live.insert(QStringLiteral("name"), QStringLiteral("project"));
+    writeMeta(root + QStringLiteral("/100-1"), live);
+
+    QJsonObject second;
+    second.insert(QStringLiteral("konsolePid"), ::getppid());
+    second.insert(QStringLiteral("name"), QStringLiteral("project-2"));
+    writeMeta(root + QStringLiteral("/100-2"), second);
+
+    QJsonObject dead;
+    dead.insert(QStringLiteral("konsolePid"), 2147483647);
+    dead.insert(QStringLiteral("name"), QStringLiteral("project-3"));
+    writeMeta(root + QStringLiteral("/999-1"), dead);
+
+    QCOMPARE(AgentRuntime::uniqueSessionName(root, QStringLiteral("project"), QStringLiteral("100-3")),
+             QStringLiteral("project-3"));
+    // The own directory does not count against itself.
+    QCOMPARE(AgentRuntime::uniqueSessionName(root, QStringLiteral("project"), QStringLiteral("100-1")),
+             QStringLiteral("project"));
+    QCOMPARE(AgentRuntime::uniqueSessionName(root, QStringLiteral("other"), QStringLiteral("100-3")),
+             QStringLiteral("other"));
 }
 
 void AgentRuntimeTest::ensureRoot()
