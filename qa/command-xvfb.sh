@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# QA command-кадров жизненного цикла оболочки (KPLS-15): OSC 777, OSC 133,
+# QA command-кадров жизненного цикла оболочки: OSC 777, OSC 133,
 # silence, новый читатель. Пользовательские monitor-настройки не меняются.
 
 set -euo pipefail

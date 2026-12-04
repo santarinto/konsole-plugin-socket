@@ -19,7 +19,9 @@ include(CTest)
 if(BUILD_PLUGIN)
     find_package(ECM 6.0 REQUIRED NO_MODULE)
     set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
-    set(KDE_INSTALL_USE_QT_SYS_PATHS ON)
+    if(NOT DEFINED KDE_INSTALL_USE_QT_SYS_PATHS)
+        set(KDE_INSTALL_USE_QT_SYS_PATHS ON)
+    endif()
     include(KDEInstallDirs)
     include(KDECMakeSettings)
     include(KDECompilerSettings NO_POLICY_SCOPE)
@@ -190,9 +192,8 @@ set_target_properties(konsole_agentsocketsplugin PROPERTIES
 # KDEInstallDirs вычисляет пути из Qt, поэтому включаем его повторно после
 # find_package(Qt6): первый include в начале файла проходит до Qt.
 include(KDEInstallDirs)
-install(TARGETS konsole_agentsocketsplugin DESTINATION "${KDE_INSTALL_PLUGINDIR}/konsoleplugins")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/konsole_agentsockets.json" DESTINATION "${KDE_INSTALL_PLUGINDIR}/konsoleplugins")
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/README.md" "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" DESTINATION "${KDE_INSTALL_DATADIR}/doc/konsole-plugin-socket")
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/README.md" "${CMAKE_CURRENT_SOURCE_DIR}/readme_ru.md" "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" DESTINATION "${KDE_INSTALL_DATADIR}/doc/konsole-plugin-socket")
 
 message(STATUS "Agent Sockets product version: ${AGENT_SOCKETS_PRODUCT_VERSION}")
 

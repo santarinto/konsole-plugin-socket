@@ -48,3 +48,6 @@ jobs:
             https://invent.kde.org/utilities/konsole.git /tmp/konsole-src
           cmake -S . -B build -G Ninja -DKONSOLE_SOURCE_DIR=/tmp/konsole-src
           cmake --build build
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix /tmp/prefix
+          find /tmp/prefix -name 'konsole_agentsocketsplugin.so'

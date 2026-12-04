@@ -20,7 +20,6 @@ built against; see README.
 - The product version is now the single CMake variable
   `AGENT_SOCKETS_PRODUCT_VERSION`; the `Version` field in the plugin metadata
   stays the Konsole version on purpose.
-- Documentation split into English (`README.md`) and Russian (`readme_ru.md`).
 - User-facing menu entries and messages are in English.
 
 ### Added
@@ -71,4 +70,5 @@ First public release, tag `1.0`.
 - Xvfb QA harness with isolated display, D-Bus session and HOME/XDG directories;
   scenarios for stock behaviour, drag/close, readiness, command events, copy
   path and lines.
-- GPL-2.0-or-later licensing.
+- Documentation split into English (`README.md`) and Russian (`readme_ru.md`).
+- GPL-3.0-or-later licensing (relicensed to GPL-2.0-or-later in 1.0.1).

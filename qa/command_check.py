@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Проверки command-кадров жизненного цикла оболочки (KPLS-15)."""
+"""Проверки command-кадров жизненного цикла оболочки."""
 import json
 import os
 import select

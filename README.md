@@ -1,6 +1,6 @@
 # Konsole Agent Sockets
 
-**Version 1.0.** This is the English version; the Russian one is [readme_ru.md](readme_ru.md).
+**Version 1.0.1.** This is the English version; the Russian one is [readme_ru.md](readme_ru.md).
 
 An external `IKonsolePlugin` for Konsole written in C++20 and Qt 6. The "Agent sockets" menu item enables a discovery directory, the `in` and `out` sockets and `meta.json` for a session; the "Copy socket path" item puts that directory on the clipboard and is only visible while sockets are enabled. The `in` channel accepts `text`, `key`, `snapshot` and the control frame `lines`; the `out` channel publishes an initial `snapshot` to every new reader. When sockets are disabled, clients receive `bye`.
 
@@ -59,13 +59,13 @@ cmake --build build
 cmake --install build
 ```
 
-The install step prints the exact destinations. With the options above the plugin and its metadata go to `$HOME/.local/lib/qt6/plugins/konsoleplugins/` (check the printed path - it depends on the Qt/ECM layout). Konsole only finds them when that plugin directory is on `QT_PLUGIN_PATH`:
+The install step prints the exact destinations. With the options above the plugin and its metadata go to `$HOME/.local/lib/plugins/konsoleplugins/` (check the printed path - it depends on the Qt/ECM layout). Konsole only finds them when that plugin directory is on `QT_PLUGIN_PATH`:
 
-- for one shell: `QT_PLUGIN_PATH="$HOME/.local/lib/qt6/plugins" konsole`;
+- for one shell: `QT_PLUGIN_PATH="$HOME/.local/lib/plugins" konsole`;
 - for every new session through the systemd user environment:
-  `systemctl --user set-environment QT_PLUGIN_PATH="$HOME/.local/lib/qt6/plugins"`,
+  `systemctl --user set-environment QT_PLUGIN_PATH="$HOME/.local/lib/plugins"`,
   or a file `~/.config/environment.d/10-konsole-agents.conf` containing
-  `QT_PLUGIN_PATH=$HOME/.local/lib/qt6/plugins`, then log in again;
+  `QT_PLUGIN_PATH=$HOME/.local/lib/plugins`, then log in again;
 - per launcher/desktop file: `Exec=env QT_PLUGIN_PATH="..." konsole`.
 
 System-wide installation uses the Konsole plugin directory and needs root:

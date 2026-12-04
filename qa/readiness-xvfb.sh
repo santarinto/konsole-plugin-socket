@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# Readiness-QA существующего поведения плагина в изолированном Xvfb (KPLS-10).
+# Readiness-QA существующего поведения плагина в изолированном Xvfb.
 # Покрывает отсутствие runtime/err до и во всех состояниях, xdotool-ввод, update
 # при прокрутке с изоляцией сессий, wire-ошибки, busy, конкурентное чтение
 # meta.json, подметание мёртвых PID после kill -9 и отказ загрузчика при

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# QA opt-in потока lines (KPLS-14): упорядоченные строки без дублей, новый
+# QA opt-in потока lines: упорядоченные строки без дублей, новый
 # читатель без старой history, gap+update на resize/clear/alternate screen,
 # медленный клиент без молчаливой потери и без блокировки GUI.
 

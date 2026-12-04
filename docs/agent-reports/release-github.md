@@ -1,6 +1,6 @@
 # Подготовка к публичному релизу (GitHub)
 
-Задача трекера: KPLS-21. Дата: 2026-12-04. База: `main` после `0bdbbaa`
+ Дата: 2026-12-04. База: `main` после `0bdbbaa`
 (лицензия GPL-3.0-or-later, версия 1.0, README на двух языках).
 
 Итоговый коммит этой работы: `84e44e5 Prepare the repository for a public GitHub release`.
@@ -21,7 +21,7 @@
   `SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>` и
   `SPDX-License-Identifier`.
 - История не переписывалась. Все 72 коммита сделаны от старого адреса
-  (`santarinto@yandex.ru`). Варианты:
+  (старый yandex-адрес). Варианты:
   - **оставить как есть** — просто, но публичная история содержит старый адрес;
   - **`git filter-repo --mailmap`** (или `--email-callback`) — переписать автора и
     committer во всех коммитах. Меняются все SHA, значит тег `1.0` (сейчас на
@@ -51,7 +51,7 @@ URL в метаданных: `https://github.com/santarinto/konsole-plugin-socke
   находит плагин (`QT_PLUGIN_PATH`, systemd user environment,
   `environment.d`/desktop-файл), плюс системная установка.
   Проверено установкой в `/tmp`-prefix: плагин и JSON попадают в
-  `lib/qt6/plugins/konsoleplugins/`, документация в `share/doc/konsole-plugin-socket/`.
+  `lib/plugins/konsoleplugins/`, документация в `share/doc/konsole-plugin-socket/`.
 - Обязательная пересборка после обновления Konsole: раздел объясняет приватные
   заголовки, версионированные библиотеки, ABI и проверку версии загрузчиком.
 - Примеры клиента: `examples/python_client.py` (читает snapshot из `out`,
@@ -83,7 +83,7 @@ README, CI).
 ### 6. AGENTS.md и внутренние данные
 
 - Внутренние правила трекера перенесены из отслеживаемого `AGENTS.md` в
-  `.kimi-code/AGENTS.internal.md` (каталог уже в `.gitignore`).
+  игнорируемый локальный файл (каталог уже в `.gitignore`).
 - Публичный `AGENTS.md` теперь содержит только общие правила: сборка, тесты,
   Xvfb-QA, поведение протокола, гигиена репозитория.
 - Скан отслеживаемых файлов (`git grep`) не нашёл внутренних хостов
@@ -133,7 +133,7 @@ README, CI).
 3. Создать публичный репозиторий на GitHub.
 4. Решить судьбу истории (оставить yandex.ru или `git filter-repo --mailmap`) и,
    если переписывать, пересоздать тег `1.0`.
-5. Запушить `main` и тег (правило сессии: push делает Илья).
+5. Запушить `main` и тег (push выполняет владелец).
 6. Прогнать `plugin-build` в CI вручную и, если нужно, поправить пакеты.
 
 ## Вопросы
@@ -141,3 +141,21 @@ README, CI).
 - Имя репозитория и URL подтверждаем?
 - Переписывать историю или оставить?
 - Релиз 1.0.1 уже сейчас или после выкладки?
+
+## Правки после ревью субагента
+
+- `KDE_INSTALL_USE_QT_SYS_PATHS` больше не затирается безусловно: `-D...=OFF`
+  уважается. User-prefix установка перепроверена (`cmake --install` в
+  `/tmp/opencode/prefix`): `lib/plugins/konsoleplugins/` и `share/doc/...`.
+- CHANGELOG: запись 1.0 исправлена на `GPL-3.0-or-later` (релиз был под GPLv3),
+  разделение README перенесено в 1.0.
+- README: версия `1.0.1` в обеих языковых версиях.
+- SPDX-заголовки добавлены в `Makefile`, `.gitignore`, `docs/screenshots/README.md`
+  (JSON не поддерживает комментарии; лицензия там в поле `License`, автор в `Authors`).
+- Из комментариев QA-скриптов убраны внутренние коды задач.
+- `.gitignore` дополнен локальными артефактами расследования.
+- Id плагина сменён на `org.santarinto.konsole.agentsockets`.
+- Убрано дублирующее `install(TARGETS ...)`; `readme_ru.md` теперь устанавливается.
+- CI: ручной plugin-job запускает `ctest` и проверяет установку.
+- `examples/socat.sh` кодирует текст через `python3 json.dumps` (корректные
+  переводы строк и управляющие символы).

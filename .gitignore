@@ -1,5 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
 /build/
 /build-*/
 /.kimi-code/
 /.mcp.json
 __pycache__/
+
+# local investigation artifacts (not for publication)
+/konsole-bt.txt
+/konsole-511581-comment.md
+/qa/kpls-18/

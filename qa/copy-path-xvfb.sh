@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# QA пункта меню «Copy socket path» (KPLS-16): пункт доступен при
+# QA пункта меню «Copy socket path»: пункт доступен при
 # включённых сокетах, копирует точный путь (проверяется настоящей вставкой
 # ctrl+shift+v) и исчезает после выключения.
 

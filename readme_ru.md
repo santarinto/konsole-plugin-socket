@@ -59,10 +59,10 @@ cmake --build build
 cmake --install build
 ```
 
-`cmake --install` печатает точные пути. С этими опциями плагин и его метаданные попадают в `$HOME/.local/lib/qt6/plugins/konsoleplugins/` (сверяйтесь с выводом: путь зависит от раскладки Qt/ECM). Konsole найдёт их, только если этот каталог плагинов есть в `QT_PLUGIN_PATH`:
+`cmake --install` печатает точные пути. С этими опциями плагин и его метаданные попадают в `$HOME/.local/lib/plugins/konsoleplugins/` (сверяйтесь с выводом: путь зависит от раскладки Qt/ECM). Konsole найдёт их, только если этот каталог плагинов есть в `QT_PLUGIN_PATH`:
 
-- на один запуск: `QT_PLUGIN_PATH="$HOME/.local/lib/qt6/plugins" konsole`;
-- для всех новых сессий через окружение systemd: `systemctl --user set-environment QT_PLUGIN_PATH="$HOME/.local/lib/qt6/plugins"` или файл `~/.config/environment.d/10-konsole-agents.conf` со строкой `QT_PLUGIN_PATH=$HOME/.local/lib/qt6/plugins`, затем повторный вход;
+- на один запуск: `QT_PLUGIN_PATH="$HOME/.local/lib/plugins" konsole`;
+- для всех новых сессий через окружение systemd: `systemctl --user set-environment QT_PLUGIN_PATH="$HOME/.local/lib/plugins"` или файл `~/.config/environment.d/10-konsole-agents.conf` со строкой `QT_PLUGIN_PATH=$HOME/.local/lib/plugins`, затем повторный вход;
 - точечно в desktop-файле: `Exec=env QT_PLUGIN_PATH="..." konsole`.
 
 Системная установка идёт в штатный каталог плагинов Konsole и требует root:

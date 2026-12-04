@@ -11,8 +11,8 @@ TIMEOUT=${TIMEOUT:-2}
 timeout "$TIMEOUT" socat -u UNIX-CONNECT:"$ROOT/out" - 2>/dev/null | head -n 1 || true
 
 if [ "$#" -gt 0 ]; then
-    text=$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')
-    printf '{"type":"text","text":"%s"}\n{"type":"key","key":"enter"}\n' "$text" \
+    text=$(printf '%s' "$1" | python3 -c 'import json, sys; print(json.dumps(sys.stdin.read()))')
+    printf '{"type":"text","text":%s}\n{"type":"key","key":"enter"}\n' "$text" \
         | socat - UNIX-CONNECT:"$ROOT/in"
     echo "sent: $1"
 fi
