@@ -12,6 +12,8 @@
 
 #include <KPluginFactory>
 #include <QAction>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QLoggingCategory>
 #include <QMessageBox>
 #include <QSignalBlocker>
@@ -129,13 +131,19 @@ void AgentSocketsPlugin::updateViewManager(Konsole::ViewManager *manager)
 
     for (auto *controller : controllers) {
         ensureControllerAction(controller);
+        ensureCopyAction(controller);
         auto *action = controller->findChild<QAction *>(QStringLiteral("agent-sockets"), Qt::FindDirectChildrenOnly);
+        auto *copyAction = controller->findChild<QAction *>(QStringLiteral("agent-sockets-copy"), Qt::FindDirectChildrenOnly);
         if (!action) {
             continue;
         }
         auto actions = _externalActions.value(manager);
         actions.removeAll(action);
         actions.append(action);
+        if (copyAction) {
+            actions.removeAll(copyAction);
+            actions.append(copyAction);
+        }
         controller->setContextMenuAdditionalActions(actions);
     }
 }
@@ -189,6 +197,35 @@ void AgentSocketsPlugin::ensureControllerAction(Konsole::SessionController *cont
     updateActions(session);
 }
 
+void AgentSocketsPlugin::ensureCopyAction(Konsole::SessionController *controller)
+{
+    if (!controller || !controller->session()) {
+        return;
+    }
+    if (controller->findChild<QAction *>(QStringLiteral("agent-sockets-copy"), Qt::FindDirectChildrenOnly)) {
+        return;
+    }
+
+    auto *session = controller->session().data();
+    auto *action = new QAction(QStringLiteral("Скопировать путь сокета"), controller);
+    action->setObjectName(QStringLiteral("agent-sockets-copy"));
+    _copyActions[session].append(action);
+    connect(action, &QAction::triggered, this, [this, session]() {
+        const auto *bridge = _bridges.value(session);
+        if (!bridge || !bridge->isStarted() || bridge->directoryPath().isEmpty()) {
+            return;
+        }
+        if (auto *clipboard = QGuiApplication::clipboard()) {
+            clipboard->setText(bridge->directoryPath());
+        }
+    });
+    connect(action, &QObject::destroyed, this, [this, session, action]() {
+        if (_copyActions.contains(session)) {
+            _copyActions[session].removeAll(action);
+        }
+    });
+}
+
 void AgentSocketsPlugin::setBridgeEnabled(Konsole::SessionController *controller, bool enabled)
 {
     if (!controller || !controller->session()) {
@@ -228,20 +265,30 @@ void AgentSocketsPlugin::removeBridge(Konsole::Session *session)
         bridge->deleteLater();
     }
     _actions.remove(session);
+    _copyActions.remove(session);
 }
 
 void AgentSocketsPlugin::updateActions(Konsole::Session *session)
 {
     auto *bridge = _bridges.value(session);
+    const bool started = bridge && bridge->isStarted();
     const auto actions = _actions.value(session);
     for (const auto &action : actions) {
         if (!action) {
             continue;
         }
         const QSignalBlocker blocker(action);
-        const bool started = bridge && bridge->isStarted();
         action->setChecked(started);
         action->setText(started ? QStringLiteral("Сокеты агента\n%1").arg(bridge->directoryPath()) : QStringLiteral("Сокеты агента"));
+        action->setToolTip(started ? bridge->directoryPath() : QString());
+    }
+    const auto copyActions = _copyActions.value(session);
+    for (const auto &action : copyActions) {
+        if (!action) {
+            continue;
+        }
+        action->setVisible(started);
+        action->setEnabled(started);
         action->setToolTip(started ? bridge->directoryPath() : QString());
     }
 }

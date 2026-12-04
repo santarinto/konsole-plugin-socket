@@ -321,6 +321,11 @@ QA_MENU_CLICK_SEQ=0
 # Ищет пункт открытого контекстного меню по тексту: скриншот окна меню,
 # увеличение, OCR, пересчёт координат строки в экранные. Результат — в
 # MENU_ITEM_X/Y/CONF/TEXT. Ровно одно вхождение, иначе qa_fail.
+qa_menu_has_item() {
+    local needle=$1
+    ( qa_menu_item_coordinates "$needle" ) >/dev/null 2>&1
+}
+
 qa_menu_item_coordinates() {
     local needle=$1 base shot scaled tsv geometry win_x win_y result
     QA_MENU_CLICK_SEQ=$((QA_MENU_CLICK_SEQ + 1))

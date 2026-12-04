@@ -32,6 +32,7 @@ private:
     void updateViewManager(Konsole::ViewManager *manager);
     void watchSplitter(Konsole::ViewSplitter *container, Konsole::ViewManager *manager);
     void ensureControllerAction(Konsole::SessionController *controller);
+    void ensureCopyAction(Konsole::SessionController *controller);
     void setBridgeEnabled(Konsole::SessionController *controller, bool enabled);
     void removeBridge(Konsole::Session *session);
     void updateActions(Konsole::Session *session);
@@ -41,4 +42,5 @@ private:
     QHash<Konsole::ViewManager *, QList<QAction *>> _externalActions;
     QHash<Konsole::Session *, AgentSessionBridge *> _bridges;
     QHash<Konsole::Session *, QList<QPointer<QAction>>> _actions;
+    QHash<Konsole::Session *, QList<QPointer<QAction>>> _copyActions;
 };

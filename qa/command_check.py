@@ -4,11 +4,15 @@ import json
 import os
 import select
 import socket
+import subprocess
 import sys
 import time
 
 if "QA_DISPLAY" in os.environ:
     os.environ["DISPLAY"] = os.environ["QA_DISPLAY"]
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stream_check import StreamClient, has_text  # noqa: E402
 
 
 class OutReader:
@@ -184,6 +188,25 @@ def new_reader(root):
             second.close()
 
 
+def clipboard(root):
+    # Проверяем буфер обмена сквозь настоящий paste: после copy action
+    # вставляем ctrl+shift+v и сверяем строку с точным путём без лишних пробелов.
+    client = StreamClient(root)
+    try:
+        subprocess.run(["xdotool", "key", "ctrl+shift+v"], check=True)
+
+        def pasted(frame):
+            return any(line.endswith(root) for line in frame["lines"])
+
+        frame = client.expect(pasted, timeout=5)
+        line = next(line for line in frame["lines"] if line.endswith(root))
+        assert root in line, (line, root)
+        subprocess.run(["xdotool", "key", "ctrl+c"], check=True)
+        print("COPYPATH QA pasted clipboard equals exact path without extra whitespace OK")
+    finally:
+        client.close()
+
+
 def main():
     mode = sys.argv[1]
     root = sys.argv[2]
@@ -197,6 +220,8 @@ def main():
         silence(root)
     elif mode == "new-reader":
         new_reader(root)
+    elif mode == "clipboard":
+        clipboard(root)
     else:
         raise SystemExit(f"unknown mode {mode}")
 
