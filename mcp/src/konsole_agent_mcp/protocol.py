@@ -27,6 +27,8 @@ MAX_LINES = 2_000
 MAX_COMMAND_TIMEOUT = 600.0
 CONNECT_TIMEOUT = 2.0
 READ_TIMEOUT = 2.0
+# How long send_text waits for the plugin to accept the text before Enter.
+ACK_TIMEOUT = 2.0
 
 KNOWN_KEYS = (
     "enter",
@@ -529,17 +531,25 @@ class AgentSockets:
                 raise AgentSocketError("closed", "sockets were disabled in the session")
 
     @staticmethod
-    def _await_text_accepted(connection: FrameConnection) -> None:
+    def _await_text_accepted(connection: FrameConnection, deadline: float) -> None:
         """Wait until the in socket processed everything sent before the call.
 
         The snapshot reply is ordered after the earlier frames, so an error
         written while processing the text (for example paste-unavailable)
         arrives first and raises from read_frame. Only then may Enter be sent.
+        A peer that stays connected but never answers is bounded by
+        ``deadline`` (monotonic time); nothing is sent after it expires.
         """
         request_id = f"ack-{time.time_ns()}"
         connection.send({"type": "snapshot", "id": request_id})
         while True:
-            frame = connection.read_frame(READ_TIMEOUT)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise AgentSocketError(
+                    "timeout",
+                    "the in socket did not confirm the text before the deadline; Enter was not sent",
+                )
+            frame = connection.read_frame(min(remaining, READ_TIMEOUT))
             if frame is None:
                 continue
             if frame.get("type") == "snapshot" and frame.get("id") == request_id:
@@ -562,7 +572,7 @@ class AgentSockets:
                 connection.send({"type": "text", "text": text})
             if enter:
                 if text:
-                    self._await_text_accepted(connection)
+                    self._await_text_accepted(connection, time.monotonic() + ACK_TIMEOUT)
                 connection.send({"type": "key", "key": "enter"})
             if not text and not enter:
                 connection.send({"type": "text", "text": ""})
@@ -662,8 +672,9 @@ class AgentSockets:
                     input_connection.send({"type": "text", "text": normalized})
                     # Do not press Enter before the text was accepted: an error
                     # (paste-unavailable) would otherwise submit whatever was
-                    # already typed in the terminal.
-                    self._await_text_accepted(input_connection)
+                    # already typed in the terminal. The wait stays inside the
+                    # caller's timeout.
+                    self._await_text_accepted(input_connection, deadline)
                     input_connection.send({"type": "key", "key": "enter"})
                     self._raise_input_error(input_connection, 0.05)
                     sent_at = time.monotonic()

@@ -54,7 +54,12 @@ class FakeSession:
         self.busy = busy
         self.out_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self.in_frames: list[dict[str, Any]] = []
+        # error_frames: one error for the next received frame, whatever it is.
         self.error_frames: list[str] = []
+        # frame_errors: one error for the next frame of a given type.
+        self.frame_errors: dict[str, str] = {}
+        # silent: frame types that are received but never answered.
+        self.silent: set[str] = set()
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._listeners: list[socket.socket] = []
@@ -149,9 +154,15 @@ class FakeSession:
                     frame = json.loads(line)
                     with self._lock:
                         self.in_frames.append(frame)
+                        kind = frame.get("type")
                         error = self.error_frames.pop(0) if self.error_frames else None
+                        if error is None:
+                            error = self.frame_errors.pop(kind, None)
+                        silent = kind in self.silent
                     if error:
                         connection.sendall(encode({"type": "error", "code": error}))
+                    elif silent:
+                        continue
                     elif frame.get("type") == "lines":
                         connection.sendall(
                             encode(

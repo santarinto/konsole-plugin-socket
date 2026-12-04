@@ -281,10 +281,41 @@ def test_run_command_normalizes_crlf(client: AgentSockets, fake: FakeSession) ->
 
 
 def test_run_command_does_not_press_enter_after_refusal(client: AgentSockets, fake: FakeSession) -> None:
-    fake.error_frames.append("paste-unavailable")
+    # The lines request must succeed; the refusal comes on the text frame.
+    fake.frame_errors["text"] = "paste-unavailable"
     with pytest.raises(AgentSocketError) as error:
         client.run_command("1", "line one\nline two", timeout_s=5)
     assert error.value.code == "paste-unavailable"
+    kinds = [frame.get("type") for frame in fake.in_frames]
+    assert kinds[:3] == ["lines", "text", "snapshot"], kinds
+    assert not any(frame.get("key") == "enter" for frame in fake.in_frames)
+
+
+def test_run_command_respects_timeout_with_silent_peer(client: AgentSockets, fake: FakeSession) -> None:
+    fake.silent.add("snapshot")
+    started = time.monotonic()
+    with pytest.raises(AgentSocketError) as error:
+        client.run_command("1", "echo one", timeout_s=1)
+    elapsed = time.monotonic() - started
+    assert error.value.code == "timeout"
+    assert "Enter was not sent" in error.value.message
+    assert elapsed < 2.5, elapsed
+    assert not any(frame.get("key") == "enter" for frame in fake.in_frames)
+
+
+def test_send_text_respects_ack_timeout_with_silent_peer(
+    client: AgentSockets, fake: FakeSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import konsole_agent_mcp.protocol as protocol_module
+
+    monkeypatch.setattr(protocol_module, "ACK_TIMEOUT", 0.2)
+    fake.silent.add("snapshot")
+    started = time.monotonic()
+    with pytest.raises(AgentSocketError) as error:
+        client.send_text("1", "hello", enter=True)
+    elapsed = time.monotonic() - started
+    assert error.value.code == "timeout"
+    assert elapsed < 1.5, elapsed
     assert not any(frame.get("key") == "enter" for frame in fake.in_frames)
 
 
