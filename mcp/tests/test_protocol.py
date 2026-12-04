@@ -126,6 +126,26 @@ def test_bad_request_from_plugin(client: AgentSockets, fake: FakeSession) -> Non
     assert error.value.code == "bad-request"
 
 
+def _start_feed(function):
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            function()
+        except BaseException as error:  # noqa: BLE001 - re-raised in the test thread
+            errors.append(error)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread, errors
+
+
+def _join_feed(thread: threading.Thread, errors: list[BaseException]) -> None:
+    thread.join(timeout=5)
+    if errors:
+        raise errors[0]
+
+
 def test_run_command_event(client: AgentSockets, fake: FakeSession) -> None:
     def feed() -> None:
         assert fake.wait_in(lambda frames: any(frame.get("type") == "text" for frame in frames))
@@ -147,21 +167,45 @@ def test_run_command_event(client: AgentSockets, fake: FakeSession) -> None:
             }
         )
 
-    thread = threading.Thread(target=feed)
-    thread.start()
+    thread, errors = _start_feed(feed)
     result = client.run_command("1", "echo hello", timeout_s=5)
-    thread.join()
+    _join_feed(thread, errors)
     assert result["completion"] == "event"
     assert result["output"] == "hello"
     assert result["commandId"] == 7
     assert any(frame.get("type") == "lines" for frame in fake.in_frames)
 
 
+def test_run_command_ignores_stale_silence(client: AgentSockets, fake: FakeSession) -> None:
+    def feed() -> None:
+        assert fake.wait_in(lambda frames: any(frame.get("type") == "text" for frame in frames))
+        fake.push_out(
+            {"type": "command", "source": "silence", "event": "silence", "commandId": 0, "status": "unknown", "exitCode": None}
+        )
+        fake.push_out(
+            {
+                "type": "command",
+                "source": "osc133",
+                "event": "finished",
+                "commandId": 8,
+                "status": "unknown",
+                "exitCode": None,
+            }
+        )
+
+    thread, errors = _start_feed(feed)
+    result = client.run_command("1", "true", timeout_s=5)
+    _join_feed(thread, errors)
+    assert result["completion"] == "event"
+    assert result["commandId"] == 8
+
+
 def test_run_command_silence(client: AgentSockets, fake: FakeSession) -> None:
     started = time.monotonic()
-    result = client.run_command("1", "true", timeout_s=2)
+    result = client.run_command("1", "true", timeout_s=5)
     assert result["completion"] == "silence"
-    assert time.monotonic() - started < 2
+    assert result["silence_source"] == "local"
+    assert time.monotonic() - started < 5
 
 
 def test_wait_for_pattern(client: AgentSockets, fake: FakeSession) -> None:
@@ -169,10 +213,9 @@ def test_wait_for_pattern(client: AgentSockets, fake: FakeSession) -> None:
         time.sleep(0.1)
         fake.push_out({"type": "update", "columns": 80, "rows": 2, "lines": ["ready> "], "cursor": None})
 
-    thread = threading.Thread(target=feed)
-    thread.start()
+    thread, errors = _start_feed(feed)
     result = client.wait_for("1", pattern=r"ready>", timeout_s=3)
-    thread.join()
+    _join_feed(thread, errors)
     assert result["matched"] is True
     assert result["line"] == "ready> "
 
@@ -201,16 +244,16 @@ def test_tail_lines(client: AgentSockets, fake: FakeSession) -> None:
                 "epoch": 1,
                 "lines": [
                     {"index": 100, "text": "fresh one", "wrapped": False},
-                    {"index": 101, "text": "fresh two", "wrapped": False},
+                    {"index": 101, "text": "fresh one", "wrapped": False},
+                    {"index": 102, "text": "fresh two", "wrapped": False},
                 ],
             }
         )
 
-    thread = threading.Thread(target=feed)
-    thread.start()
+    thread, errors = _start_feed(feed)
     result = client.tail_lines("1", n=3, grace_s=1)
-    thread.join()
-    assert result["lines"][-2:] == ["fresh one", "fresh two"]
+    _join_feed(thread, errors)
+    assert result["lines"] == ["fresh one", "fresh one", "fresh two"]
     assert result["source"] == "lines"
 
 

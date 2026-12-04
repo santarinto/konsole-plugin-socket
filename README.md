@@ -8,6 +8,8 @@ The plugin uses the stock `SessionController::setContextMenuAdditionalActions` a
 
 **Versioning.** There are two versions. The product version (`1.0.1`, the `AGENT_SOCKETS_PRODUCT_VERSION` CMake variable and the release tag) describes this project. The `Version` field in the plugin metadata is intentionally the Konsole version (`@KONSOLE_PLUGIN_VERSION@`): Konsole's plugin loader compares the first five characters of the plugin version with its own release version and silently ignores a plugin that does not match. A plugin built for another Konsole release therefore has to be rebuilt (see below), and the product version is never put into that field.
 
+**Plugin id.** The id is derived from the metadata file name: `konsole_agentsockets`. Earlier builds used `org.santarinto.konsole.agentsockets`; configuration that references the old id has to be updated.
+
 ## Source cache
 
 You need CMake, extra-cmake-modules, Qt 6, KF6 CoreAddons, I18n and XmlGui, a Konsole source tree of the same version as the installed Konsole, and its versioned libraries.

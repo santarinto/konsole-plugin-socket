@@ -25,14 +25,17 @@ stage initial-enable
 qa_enable_session 1 1 450 200
 
 stage metadata-warning
-if grep -Eiq 'KPlugin[^:]*:.*[Ii]d|Id.*(does not match|mismatch)' "$TMP_DIR/konsole.log"; then
-    qa_fail "Konsole предупреждает о несовпадении Id плагина: $(grep -Ei 'KPlugin[^:]*:.*[Ii]d|Id.*(does not match|mismatch)' "$TMP_DIR/konsole.log" | head -n 3)"
+if grep -Eiq 'kf[.]coreaddons.*[Ii]d|KPlugin.*[Ii]d.*(match|mismatch)' "$TMP_DIR/konsole.log"; then
+    qa_fail "Konsole предупреждает о несовпадении Id плагина: $(grep -Ei 'kf[.]coreaddons.*[Ii]d|KPlugin.*[Ii]d.*(match|mismatch)' "$TMP_DIR/konsole.log" | head -n 3)"
 fi
 
 stage mcp-integration
-XDG_RUNTIME_DIR="$RUNTIME_DIR" uv run --project "$REPO_ROOT/mcp" \
+if ! XDG_RUNTIME_DIR="$RUNTIME_DIR" uv run --project "$REPO_ROOT/mcp" \
     python "$REPO_ROOT/mcp/tests/integration_xvfb.py" "$RUNTIME_ROOT" \
-    > "$TMP_DIR/mcp-integration.log" 2>&1
+    > "$TMP_DIR/mcp-integration.log" 2>&1; then
+    cat "$TMP_DIR/mcp-integration.log" >&2
+    qa_fail "MCP-интеграция завершилась с ошибкой (лог: $TMP_DIR/mcp-integration.log)"
+fi
 cat "$TMP_DIR/mcp-integration.log"
 
 stage close

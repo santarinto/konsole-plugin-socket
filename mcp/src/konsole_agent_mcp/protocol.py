@@ -75,6 +75,14 @@ def _truncate(text: str, limit: int = MAX_RESPONSE_CHARS) -> tuple[str, bool]:
     return text[:limit] + f"\n… [truncated {removed} characters]", True
 
 
+def _truncate_tail(text: str, limit: int = MAX_RESPONSE_CHARS) -> tuple[str, bool]:
+    """Keep the end of long command output: the newest lines matter most."""
+    if len(text) <= limit:
+        return text, False
+    removed = len(text) - limit
+    return f"… [truncated {removed} characters]\n" + text[-limit:], True
+
+
 def _is_control(character: str) -> bool:
     if unicodedata.category(character) == "Cc":
         return True
@@ -193,6 +201,8 @@ class FrameConnection:
         self._buffer = bytearray(rest)
         if line.endswith(b"\r"):
             line = line[:-1]
+        if len(line) > MAX_FRAME_SIZE:
+            raise AgentSocketError("protocol", f"frame from {self.path} exceeds {MAX_FRAME_SIZE} bytes")
         try:
             frame = json.loads(line)
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -336,6 +346,9 @@ class AgentSockets:
                 raise
             for entry in self._entries():
                 try:
+                    _check_owner(entry)
+                    if not entry.is_dir():
+                        continue
                     meta = _read_meta(entry)
                 except AgentSocketError:
                     continue
@@ -344,6 +357,8 @@ class AgentSockets:
             raise original
 
     def list_sessions(self) -> list[dict[str, Any]]:
+        if self.root.exists():
+            _check_owner(self.root)
         sessions: list[dict[str, Any]] = []
         for entry in self._entries():
             record: dict[str, Any] = {"session": entry.name, "stale": False}
@@ -412,11 +427,12 @@ class AgentSockets:
                 raise AgentSocketError("closed", "sockets were disabled in the session")
 
     def send_text(self, session: str, text: str, enter: bool = False) -> dict[str, Any]:
-        target = self.resolve(session)
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
         wants_enter = enter or text.endswith("\n")
         lines = text.rstrip("\n").split("\n") if text else []
         for line in lines:
             _validate_text(line)
+        target = self.resolve(session)
         sent: list[str] = []
         with self._in(target) as connection:
             if not lines:
@@ -475,17 +491,25 @@ class AgentSockets:
         if not command:
             raise AgentSocketError("bad-request", "command must not be empty")
         _validate_text(command)
-        timeout = max(0.1, min(float(timeout_s), MAX_COMMAND_TIMEOUT))
+        try:
+            timeout = max(0.1, min(float(timeout_s), MAX_COMMAND_TIMEOUT))
+        except (TypeError, ValueError) as error:
+            raise AgentSocketError("bad-request", f"invalid timeout_s: {error}") from error
         target = self.resolve(session)
         started = time.monotonic()
         deadline = started + timeout
         lines: dict[int, str] = {}
         gap_reason: str | None = None
         completion = "timeout"
+        silence_source: str | None = None
+        may_still_run = False
         command_status: str | None = None
         exit_code: int | None = None
         command_id: int | None = None
-        seen_command_id = 0
+        active_id: int | None = None
+        finished = False
+        drained_max = 0
+        local_quiet = 2.5
 
         with FrameConnection(target.socket("out")) as out:
             first = out.read_frame(READ_TIMEOUT)
@@ -497,7 +521,7 @@ class AgentSockets:
                 if frame is None:
                     break
                 if frame.get("type") == "command":
-                    seen_command_id = max(seen_command_id, int(frame.get("commandId", 0) or 0))
+                    drained_max = max(drained_max, int(frame.get("commandId", 0) or 0))
 
             with self._in(target) as input_connection:
                 input_connection.send({"type": "lines", "enabled": True})
@@ -507,14 +531,17 @@ class AgentSockets:
                     for line in command.rstrip("\n").split("\n"):
                         input_connection.send({"type": "text", "text": line})
                         input_connection.send({"type": "key", "key": "enter"})
+                    self._raise_input_error(input_connection, 0.05)
                     sent_at = time.monotonic()
                     quiet_since = sent_at
                     while time.monotonic() < deadline:
                         remaining = deadline - time.monotonic()
                         frame = out.read_frame(min(remaining, 0.5))
                         if frame is None:
-                            if time.monotonic() - quiet_since >= 0.5 and time.monotonic() - sent_at >= 0.3:
+                            if time.monotonic() - quiet_since >= local_quiet:
                                 completion = "silence"
+                                silence_source = "local"
+                                may_still_run = active_id is not None and not finished
                                 break
                             continue
                         quiet_since = time.monotonic()
@@ -529,18 +556,32 @@ class AgentSockets:
                         elif kind == "command":
                             current_id = int(frame.get("commandId", 0) or 0)
                             event = frame.get("event")
-                            is_new = current_id >= seen_command_id
-                            if is_new:
-                                seen_command_id = current_id
+                            if event == "started" and current_id > drained_max:
+                                active_id = current_id
                                 command_id = current_id
                                 command_status = frame.get("status")
                                 exit_code = frame.get("exitCode")
-                            if event == "finished" and is_new:
-                                completion = "event"
-                                break
-                            if event == "silence" and is_new and time.monotonic() - sent_at >= 0.5:
-                                completion = "silence"
-                                break
+                            elif event == "finished":
+                                ours = (
+                                    (active_id is not None and current_id == active_id)
+                                    or (active_id is None and current_id > drained_max)
+                                )
+                                if ours:
+                                    completion = "event"
+                                    finished = True
+                                    command_id = current_id
+                                    command_status = frame.get("status")
+                                    exit_code = frame.get("exitCode")
+                                    break
+                            elif event == "silence":
+                                ours = current_id > 0 and (
+                                    (active_id is not None and current_id == active_id)
+                                    or (active_id is None and current_id > drained_max)
+                                )
+                                if ours:
+                                    completion = "silence"
+                                    silence_source = "plugin"
+                                    break
                         elif kind == "bye":
                             raise AgentSocketError("closed", "sockets were disabled in the session")
                     # Give the line stream a moment to flush the final output.
@@ -566,7 +607,7 @@ class AgentSockets:
         truncated = len(ordered) > MAX_LINES
         if truncated:
             ordered = ordered[-MAX_LINES:]
-        output, text_truncated = _truncate("\n".join(ordered))
+        output, text_truncated = _truncate_tail("\n".join(ordered))
         result: dict[str, Any] = {
             "session": target.name,
             "output": output,
@@ -578,6 +619,9 @@ class AgentSockets:
             "duration_s": round(time.monotonic() - started, 3),
             "truncated": truncated or text_truncated,
         }
+        if silence_source:
+            result["silence_source"] = silence_source
+            result["may_still_run"] = may_still_run
         if gap_reason:
             result["gap"] = gap_reason
             result["truncated"] = True
@@ -593,16 +637,24 @@ class AgentSockets:
     ) -> dict[str, Any]:
         if bool(pattern) == bool(silence):
             raise AgentSocketError("bad-request", "pass exactly one of pattern or silence")
-        timeout = max(0.1, min(float(timeout_s), MAX_COMMAND_TIMEOUT))
+        if silence and quiet_s <= 0:
+            raise AgentSocketError("bad-request", "quiet_s must be positive")
+        try:
+            timeout = max(0.1, min(float(timeout_s), MAX_COMMAND_TIMEOUT))
+        except (TypeError, ValueError) as error:
+            raise AgentSocketError("bad-request", f"invalid timeout_s: {error}") from error
         target = self.resolve(session)
-        regex = re.compile(pattern) if pattern else None
+        try:
+            regex = re.compile(pattern) if pattern else None
+        except re.error as error:
+            raise AgentSocketError("bad-request", f"invalid regular expression: {error}") from error
         started = time.monotonic()
         deadline = started + timeout
-        last_activity = started
         with FrameConnection(target.socket("out")) as connection:
             frame = connection.read_frame(READ_TIMEOUT)
             if frame is None:
                 raise AgentSocketError("timeout", "the out socket sent no snapshot")
+            last_activity = time.monotonic()
             if regex is not None:
                 matched = _match_frame(regex, frame)
                 if matched is not None:
@@ -623,7 +675,11 @@ class AgentSockets:
         return _wait_result(target, False, "timeout", None, started)
 
     def tail_lines(self, session: str, n: int = 20, grace_s: float = 0.5) -> dict[str, Any]:
-        count = max(1, min(int(n), 500))
+        try:
+            count = max(1, min(int(n), 500))
+            grace = max(0.0, min(float(grace_s), 5.0))
+        except (TypeError, ValueError) as error:
+            raise AgentSocketError("bad-request", f"invalid n or grace_s: {error}") from error
         target = self.resolve(session)
         snapshot_lines: list[str] = []
         streamed: dict[int, str] = {}
@@ -637,7 +693,7 @@ class AgentSockets:
                 reply = self._in_reply(input_connection, "lines")
                 head = int(reply.get("head", 0) or 0)
                 try:
-                    deadline = time.monotonic() + max(0.0, min(float(grace_s), 5.0))
+                    deadline = time.monotonic() + grace
                     while time.monotonic() < deadline and len(streamed) < count:
                         frame = connection.read_frame(deadline - time.monotonic())
                         if frame is None:
@@ -654,13 +710,15 @@ class AgentSockets:
                         input_connection.send({"type": "lines", "enabled": False})
                     except AgentSocketError:
                         pass
-        combined = [line for line in snapshot_lines if line.strip()]
-        combined.extend(streamed[index] for index in sorted(streamed))
-        deduped: list[str] = []
-        for line in combined:
-            if not deduped or deduped[-1] != line:
-                deduped.append(line)
-        selected = deduped[-count:]
+        snapshot = [line for line in snapshot_lines if line.strip()]
+        fresh = [streamed[index] for index in sorted(streamed)]
+        overlap = 0
+        for size in range(min(len(snapshot), len(fresh)), 0, -1):
+            if snapshot[-size:] == fresh[:size]:
+                overlap = size
+                break
+        combined = snapshot + fresh[overlap:]
+        selected = combined[-count:]
         text, truncated = _truncate("\n".join(selected))
         return {
             "session": target.name,

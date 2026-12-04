@@ -12,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 
-from konsole_agent_mcp.protocol import AgentSocketError, AgentSockets
+from konsole_agent_mcp.protocol import AgentSocketError, AgentSockets, FrameConnection
 
 
 def check(condition: bool, message: str) -> None:
@@ -36,8 +36,10 @@ def direct_checks(root: Path) -> None:
     check(marker in result["output"], f"run_command output misses {marker}: {result}")
     check(result["completion"] in ("event", "silence"), f"unexpected completion: {result}")
 
-    waited = client.wait_for("1", pattern=marker, timeout_s=3)
-    check(waited["matched"] is True, f"wait_for did not find {marker}: {waited}")
+    waited_marker = f"MCP-WAIT-{time.time_ns()}"
+    client.send_text("1", f"echo {waited_marker}", enter=True)
+    waited = client.wait_for("1", pattern=waited_marker, timeout_s=5)
+    check(waited["matched"] is True, f"wait_for did not find {waited_marker}: {waited}")
 
     tail = client.tail_lines("1", n=5)
     check(bool(tail["lines"]), f"tail_lines returned nothing: {tail}")
@@ -49,8 +51,21 @@ def direct_checks(root: Path) -> None:
     else:
         raise SystemExit("MCP integration failed: send_key accepted f13")
 
+    raw = FrameConnection(root / "1" / "in").connect()
+    try:
+        raw.send({"type": "key", "key": "f13"})
+        try:
+            raw.read_frame(2)
+        except AgentSocketError as error:
+            check(error.code == "unknown-key", f"plugin did not reject f13: {error}")
+        else:
+            raise SystemExit("MCP integration failed: plugin accepted f13 on the wire")
+    finally:
+        raw.close()
+
     client.send_text("1", "sleep 30", enter=True)
-    time.sleep(0.3)
+    client.wait_for("1", pattern=r"sleep 30", timeout_s=3)
+    time.sleep(0.2)
     client.send_key("1", "ctrl-c")
     after = client.run_command("1", "echo AFTER-CTRL-C", timeout_s=10)
     check("AFTER-CTRL-C" in after["output"], f"ctrl-c did not return the shell: {after}")

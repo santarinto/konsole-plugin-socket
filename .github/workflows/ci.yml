@@ -25,6 +25,21 @@ jobs:
       - name: Test
         run: ctest --test-dir build-tests --output-on-failure
 
+  mcp-tests:
+    name: MCP server tests (Python)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        run: pip install uv
+      - name: Sync
+        run: uv sync --project mcp --locked
+      - name: Test
+        run: uv run --project mcp pytest -q
+
   # Плагин линкуется с приватными версионированными библиотеками Konsole, поэтому
   # CI должен собрать source cache ровно той версии, что установлена в контейнере.
   # Arch rolling делает это тяжёлым и нестабильным, поэтому job ручной.

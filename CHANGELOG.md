@@ -21,7 +21,9 @@ built against; see README.
 ### Changed
 
 - Removed the explicit `Id` from `KPlugin` metadata: the plugin id now follows
-  the metadata file name, so kf.coreaddons no longer warns about a mismatch.
+  the metadata file name (`konsole_agentsockets`), so kf.coreaddons no longer
+  warns about a mismatch. Configurations that referenced
+  `org.santarinto.konsole.agentsockets` must use the new id.
 
 ## [1.0.1] - 2026-12-04
 
