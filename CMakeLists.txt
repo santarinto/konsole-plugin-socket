@@ -1,6 +1,12 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
 cmake_minimum_required(VERSION 3.16)
 project(konsole-plugin-socket LANGUAGES CXX)
+
+# Версия продукта (плагина как самостоятельного проекта), независимая от версии
+# Konsole. Метаданные KPlugin.Version по-прежнему берут версию Konsole: плагин
+# должен совпадать с установленным Konsole (см. README).
+set(AGENT_SOCKETS_PRODUCT_VERSION "1.0.1" CACHE STRING "Agent Sockets product version")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -180,6 +186,15 @@ target_link_libraries(konsole_agentsocketsplugin PRIVATE
 set_target_properties(konsole_agentsocketsplugin PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/konsoleplugins"
 )
+
+# KDEInstallDirs вычисляет пути из Qt, поэтому включаем его повторно после
+# find_package(Qt6): первый include в начале файла проходит до Qt.
+include(KDEInstallDirs)
+install(TARGETS konsole_agentsocketsplugin DESTINATION "${KDE_INSTALL_PLUGINDIR}/konsoleplugins")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/konsole_agentsockets.json" DESTINATION "${KDE_INSTALL_PLUGINDIR}/konsoleplugins")
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/README.md" "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" DESTINATION "${KDE_INSTALL_DATADIR}/doc/konsole-plugin-socket")
+
+message(STATUS "Agent Sockets product version: ${AGENT_SOCKETS_PRODUCT_VERSION}")
 
 message(STATUS "Konsole source version: ${KONSOLE_VERSION}")
 message(STATUS "Plugin metadata version: ${KONSOLE_PLUGIN_VERSION}")

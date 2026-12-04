@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
 
 # Регрессионный сценарий: cross-window drag и последовательное закрытие сессий.
 # QA_BUILD_DIR обязателен в plugin-режиме; QA_MODE=stock запускает контроль без плагина.

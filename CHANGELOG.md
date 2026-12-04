@@ -1,0 +1,74 @@
+# Changelog
+
+All notable changes to this project are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses
+[Semantic Versioning](https://semver.org/).
+
+The product version is independent from the Konsole version that the plugin is
+built against; see README.
+
+## [Unreleased]
+
+## [1.0.1] - 2026-12-04
+
+### Changed
+
+- Relicensed from `GPL-3.0-or-later` to `GPL-2.0-or-later` (the author is the sole
+  copyright holder).
+- Added `SPDX-FileCopyrightText` and `SPDX-License-Identifier` headers to every
+  source file, test, QA script and CMake file.
+- The product version is now the single CMake variable
+  `AGENT_SOCKETS_PRODUCT_VERSION`; the `Version` field in the plugin metadata
+  stays the Konsole version on purpose.
+- Documentation split into English (`README.md`) and Russian (`readme_ru.md`).
+- User-facing menu entries and messages are in English.
+
+### Added
+
+- `KPlugin` metadata: `Description`, `Authors`, `Website`, `BugReportUrl`,
+  `License`.
+- Installation rules (`cmake --install`) and installation documentation for a
+  user prefix and a system prefix.
+- `examples/` with a Python client and a socat helper, exercised by
+  `qa/examples-xvfb.sh`.
+- Security section and screenshot placeholders.
+- GitHub Actions CI workflow for unit tests.
+- This changelog.
+
+### Removed
+
+- Internal tracker instructions from the public `AGENTS.md`; they now live in an
+  ignored local file.
+
+## [1.0] - 2026-12-04
+
+First public release, tag `1.0`.
+
+### Added
+
+- External Konsole plugin (`IKonsolePlugin`, C++20/Qt 6) that works with stock
+  Konsole without patching.
+- "Agent sockets" context menu item per session, creating a discovery directory
+  with `in`/`out` Unix sockets and `meta.json` (`0700`/`0600`).
+- `out` stream: initial `snapshot` per reader, then full `update` frames with
+  `seq`, `epoch`, `buffer` (`primary`/`alternate`), screen lines, cursor; 50 ms
+  coalescing, deduplication, one active and one pending frame per client,
+  64 KiB write chunks, slow clients isolated from the GUI.
+- `in` channel: `text`, `key`, `snapshot` requests; `bad-request`, `unknown-key`
+  and `busy` wire errors; single writer per session.
+- Snapshot source tracking through the last focused view, surviving splits,
+  detach, background tabs and minimized/inactive windows.
+- Command lifecycle events from shell integration (OSC 777/OSC 133) with
+  `started`/`finished`/`silence`, a stable `commandId`, honest `unknown` status
+  and nullable exit code.
+- Optional `lines` stream with absolute line indices, explicit `gap` frames and
+  full resynchronization on history drop, reset, resize, source change and slow
+  clients.
+- "Copy socket path" context menu item.
+- Stale runtime directory cleanup by `konsolePid`.
+- Unit tests for the protocol, frame queue, update coalescer, socket writer,
+  command state and line tracker.
+- Xvfb QA harness with isolated display, D-Bus session and HOME/XDG directories;
+  scenarios for stock behaviour, drag/close, readiness, command events, copy
+  path and lines.
+- GPL-2.0-or-later licensing.

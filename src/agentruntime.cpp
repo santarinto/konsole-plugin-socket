@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "agentruntime.h"
 
 #include <QCoreApplication>
@@ -57,26 +58,26 @@ bool ensureRoot(QString *path, QString *error)
         runtimePath = QStringLiteral("/run/user/%1").arg(QString::number(getuid()));
         const QFileInfo runtimeInfo(runtimePath);
         if (!runtimeInfo.exists() || !runtimeInfo.isDir() || runtimeInfo.ownerId() != getuid()) {
-            *error = QStringLiteral("Каталог %1 отсутствует или принадлежит другому пользователю").arg(runtimePath);
+            *error = QStringLiteral("Directory %1 is missing or owned by another user").arg(runtimePath);
             return false;
         }
     } else if (!QDir().mkpath(runtimePath)) {
-        *error = QStringLiteral("Не удалось создать каталог %1").arg(runtimePath);
+        *error = QStringLiteral("Failed to create directory %1").arg(runtimePath);
         return false;
     }
 
     const QString rootPath = runtimePath + QStringLiteral("/konsole-agent");
     if (!QDir(runtimePath).mkpath(rootPath)) {
-        *error = QStringLiteral("Не удалось создать каталог %1").arg(rootPath);
+        *error = QStringLiteral("Failed to create directory %1").arg(rootPath);
         return false;
     }
     const QFileInfo rootInfo(rootPath);
     if (!rootInfo.isDir()) {
-        *error = QStringLiteral("%1 не является каталогом").arg(rootPath);
+        *error = QStringLiteral("%1 is not a directory").arg(rootPath);
         return false;
     }
     if (!QFile::setPermissions(rootPath, QFileDevice::ReadUser | QFileDevice::WriteUser | QFileDevice::ExeUser)) {
-        *error = QStringLiteral("Не удалось установить права 0700 на %1").arg(rootPath);
+        *error = QStringLiteral("Failed to set permissions 0700 on %1").arg(rootPath);
         return false;
     }
 

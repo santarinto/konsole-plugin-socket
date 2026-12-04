@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
 
 set -uo pipefail
 trap 'exit 130' INT
@@ -8,7 +9,7 @@ trap 'exit 143' TERM
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 SCENARIO=$1
 case $SCENARIO in
-    stock-konsole-xvfb|repro-drag-close|readiness-xvfb|command-xvfb|copy-path-xvfb|lines-xvfb) ;;
+    stock-konsole-xvfb|repro-drag-close|readiness-xvfb|command-xvfb|copy-path-xvfb|lines-xvfb|examples-xvfb) ;;
     *) printf 'Неизвестный QA-сценарий: %s\n' "$SCENARIO" >&2; exit 2 ;;
 esac
 

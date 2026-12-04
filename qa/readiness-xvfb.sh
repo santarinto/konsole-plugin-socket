@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
 
 # Readiness-QA существующего поведения плагина в изолированном Xvfb (KPLS-10).
 # Покрывает отсутствие runtime/err до и во всех состояниях, xdotool-ввод, update

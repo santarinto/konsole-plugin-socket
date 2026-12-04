@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unit-tests:
+    name: Unit tests (Qt6, no Konsole)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ qt6-base-dev
+      - name: Configure
+        run: cmake -S . -B build-tests -G Ninja -DBUILD_PLUGIN=OFF -DBUILD_TESTING=ON
+      - name: Build
+        run: cmake --build build-tests
+      - name: Test
+        run: ctest --test-dir build-tests --output-on-failure
+
+  # Плагин линкуется с приватными версионированными библиотеками Konsole, поэтому
+  # CI должен собрать source cache ровно той версии, что установлена в контейнере.
+  # Arch rolling делает это тяжёлым и нестабильным, поэтому job ручной.
+  plugin-build:
+    name: Plugin build (Arch, matching Konsole)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm
+          pacman -S --noconfirm --needed base-devel cmake ninja git \
+            qt6-base extra-cmake-modules kf6-coreaddons kf6-i18n kf6-xmlgui konsole
+      - uses: actions/checkout@v4
+      - name: Build plugin against the installed Konsole
+        run: |
+          KONSOLE_VERSION=$(konsole --version | awk '{print $2}')
+          echo "Konsole $KONSOLE_VERSION"
+          git clone --depth 1 --branch "v$KONSOLE_VERSION" \
+            https://invent.kde.org/utilities/konsole.git /tmp/konsole-src
+          cmake -S . -B build -G Ninja -DKONSOLE_SOURCE_DIR=/tmp/konsole-src
+          cmake --build build

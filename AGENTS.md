@@ -1,29 +1,38 @@
-# Трекер
+# Agent notes
 
-Цикл задачи: `est` из 1, 2, 3, 5, 8, 13 ставится до `in_progress` и до кода. По ходу `log()` — только замер или причина. При `est` ≥ 2 вход в `review` с `executed` и ревью субагентом, затем `qa` с чек-листом. `done` ставишь сам, если задача протестирована: review чистый, все пункты QA-чек-листа проверены и отмечены, ctest и xvfb-QA зелёные. Если чек-лист требует ручной проверки Ильёй, `done` только после его подтверждения. `cancelled` только с `reasonCode`. Оценку 13 и больше дробить.
+Konsole Agent Sockets is an external Konsole plugin written in C++20 and Qt 6. It
+uses only the stock `IKonsolePlugin` API and must keep working with an unpatched
+Konsole installation.
 
-`risk` ставь на своих задачах. Каждый возврат — `rework`. Ретро пиши до `qa`, если `reworks` > 0, `est` ≥ 5 или были лишние ходы. Форма: что пошло не так, что сработало, что поменять.
+## Build and test
 
-Квитанция записи и есть состояние, задачу после неё не перечитывай. Неизвестное имя спрашивай через `help`. Код новой задачи бери из строки квитанции `file`, не из текста `!C advise`.
+- Unit tests (no Konsole needed):
 
-Промт: `My/MyProjects/Support.app/promts/external/t-mcp-onboarding`. Модель в вызовах `t` для этой сессии: `"kimi-k3.1-pro"`.
+  ```sh
+  cmake -S . -B build-tests -G Ninja -DBUILD_PLUGIN=OFF -DBUILD_TESTING=ON
+  cmake --build build-tests
+  ctest --test-dir build-tests --output-on-failure
+  ```
 
-# Контекст и handoff
+- The plugin needs a Konsole source tree of the same version as the installed
+  Konsole and its versioned libraries; see README for the source cache setup.
+- Xvfb QA scenarios live in `qa/`. `QA_BUILD_DIR` is mandatory in plugin mode and
+  must point at a build newer than the last `src/` commit. Each run uses its own
+  Xvfb display, D-Bus session and temporary HOME/XDG directories; never start a
+  test service on the user bus.
 
-Трекер `t` — единственный источник правды по задачам: статусы, `est`, результаты, выводы и вопросы пользователю пиши только в комментарии карточек.
+## Behaviour to preserve
 
-`.kimi-code/HANDOFF.md` — короткая закладка не более 30 строк. При каждом обновлении переписывай файл целиком, не дописывай. В нём только:
-1. Активная карточка и текущий шаг одной строкой со ссылкой на номер карточки.
-2. Следующее действие.
-3. Локальное состояние, не видное из трекера и git: каталоги сборок и их содержимое, неотслеживаемые файлы, временные артефакты.
-4. Ограничения текущего шага, например «production-код не менять».
+- `out` starts with a `snapshot` carrying `seq`/`epoch` and then sends full
+  `update` frames with `buffer`.
+- Updates are coalesced at 50 ms, deduplicated by full state, one active and one
+  pending frame per client, socket writes in 64 KiB chunks.
+- A slow client must never block the GUI, input or other clients.
+- GUI-close split, persistent detach, background tab, inactive/minimized window,
+  A/B isolation and the 500 ms quiet check are mandatory regression scenarios.
 
-В HANDOFF запрещены списки статусов других карточек, описания закрытых задач и пересказ комментариев трекера. Файл локальный и не коммитится.
+## Repository hygiene
 
-В начале новой сессии и после сжатия контекста прочитай HANDOFF, сверь с `t` и git и доложи расхождения. После merge, разделения задач или изменения архитектурных правил обновляй HANDOFF.
-
-Production-плагин работает со stock Konsole 26.08.3 без установки и патча. Source cache: `~/.cache/konsole-plugin-socket/konsole-26.08.3`, закреплённый commit `5665f691b34991adf3edb1ef503b8cf36bac834e`. Для новой версии Konsole нужен соответствующий отдельный cache.
-
-Xvfb-QA запускается через `qa/run-xvfb.sh`, обычно обёртками `qa/stock-konsole-xvfb.sh` и `qa/repro-drag-close.sh`. `QA_BUILD_DIR` обязателен для plugin-режима, `QA_RUNS` по умолчанию 3. После коммитов `src/` используй чистую сборку: freshness-проверка отклоняет `.so` старше последнего коммита `src/`. Каждый прогон имеет собственные D-Bus session, Xvfb, HOME/XDG-каталоги; тестовый сервис на пользовательской шине запрещён.
-
-`out` начинается со snapshot с `seq/epoch`, затем получает полные update с `buffer`. Coalescing — 50 мс, dedup полного состояния, на клиента один active и один pending-кадр, socket write ограничен chunk 64 КиБ. GUI-close split, persistent detach, фоновая вкладка, inactive/minimized, A/B isolation и 500 мс quiet являются обязательными регрессионными проверками.
+- Do not commit build directories, crash dumps, core files, logs or generated
+  artifacts; `build-*/` is ignored.
+- Keep user-facing messages in English.

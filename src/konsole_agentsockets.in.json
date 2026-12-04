@@ -2,8 +2,17 @@
     "KPlugin": {
         "Id": "org.kde.konsole.agentsockets",
         "Name": "Agent Sockets",
+        "Description": "Exposes per-session Unix sockets and a discovery directory so agent tools can read the terminal screen and send input.",
         "Version": "@KONSOLE_PLUGIN_VERSION@",
-        "License": "GPL-3.0-or-later",
+        "Authors": [
+            {
+                "Name": "Ilya Glazkov",
+                "Email": "santarinto@gmail.com"
+            }
+        ],
+        "Website": "https://github.com/santarinto/konsole-plugin-socket",
+        "BugReportUrl": "https://github.com/santarinto/konsole-plugin-socket/issues",
+        "License": "GPL-2.0-or-later",
         "EnabledByDefault": true
     }
 }

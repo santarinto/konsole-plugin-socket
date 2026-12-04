@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "agentlinetracker.h"
 
 #include <QtTest>

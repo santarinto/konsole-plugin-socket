@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
 
 QA_LABEL=${QA_LABEL:-QA}
 MODE=${MODE:-plugin}
@@ -503,7 +504,7 @@ qa_enable_session() {
     local window=$1 session=$2 x=$3 y=$4
     qa_dbus "/Windows/$window" org.kde.konsole.Window.setCurrentSession "$session"
     qa_open_context_menu "$x" "$y"
-    qa_click_menu_item "Сокеты агента"
+    qa_click_menu_item "Agent sockets"
     qa_wait_for_path "$RUNTIME_ROOT/$session/in"
     qa_wait_until "меню не закрылось после включения" qa_menu_closed
 }
@@ -512,7 +513,7 @@ qa_disable_session() {
     local window=$1 session=$2 x=$3 y=$4
     qa_dbus "/Windows/$window" org.kde.konsole.Window.setCurrentSession "$session"
     qa_open_context_menu "$x" "$y"
-    qa_click_menu_item "Сокеты агента"
+    qa_click_menu_item "Agent sockets"
     qa_wait_for_missing "$RUNTIME_ROOT/$session"
     qa_wait_until "меню не закрылось после выключения" qa_menu_closed
 }

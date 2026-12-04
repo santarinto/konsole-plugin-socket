@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "agentsocketsplugin.h"
 
 #include "agentruntime.h"
@@ -175,7 +176,7 @@ void AgentSocketsPlugin::ensureControllerAction(Konsole::SessionController *cont
 
     auto *session = controller->session().data();
     const bool firstAction = !_actions.contains(session);
-    auto *action = new QAction(QStringLiteral("Сокеты агента"), controller);
+    auto *action = new QAction(QStringLiteral("Agent sockets"), controller);
     action->setObjectName(QStringLiteral("agent-sockets"));
     action->setCheckable(true);
     _actions[session].append(action);
@@ -209,7 +210,7 @@ void AgentSocketsPlugin::ensureCopyAction(Konsole::SessionController *controller
 
     auto *session = controller->session().data();
     const QPointer<Konsole::Session> guardedSession(session);
-    auto *action = new QAction(QStringLiteral("Скопировать путь сокета"), controller);
+    auto *action = new QAction(QStringLiteral("Copy socket path"), controller);
     action->setObjectName(QStringLiteral("agent-sockets-copy"));
     action->setVisible(false);
     action->setEnabled(false);
@@ -250,7 +251,7 @@ void AgentSocketsPlugin::setBridgeEnabled(Konsole::SessionController *controller
     auto *session = controller->session().data();
     if (enabled && !_bridges.contains(session)) {
         if (_runtimeRoot.isEmpty() && !AgentRuntime::ensureRoot(&_runtimeRoot, &_runtimeError)) {
-            QMessageBox::warning(controller->view(), QStringLiteral("Сокеты агента"), _runtimeError);
+            QMessageBox::warning(controller->view(), QStringLiteral("Agent sockets"), _runtimeError);
             updateActions(session);
             return;
         }
@@ -259,7 +260,7 @@ void AgentSocketsPlugin::setBridgeEnabled(Konsole::SessionController *controller
         QString error;
         if (!bridge->start(&error)) {
             bridge->deleteLater();
-            QMessageBox::warning(controller->view(), QStringLiteral("Сокеты агента"), error);
+            QMessageBox::warning(controller->view(), QStringLiteral("Agent sockets"), error);
             updateActions(session);
             return;
         }
@@ -294,7 +295,7 @@ void AgentSocketsPlugin::updateActions(Konsole::Session *session)
         }
         const QSignalBlocker blocker(action);
         action->setChecked(started);
-        action->setText(started ? QStringLiteral("Сокеты агента\n%1").arg(bridge->directoryPath()) : QStringLiteral("Сокеты агента"));
+        action->setText(started ? QStringLiteral("Agent sockets\n%1").arg(bridge->directoryPath()) : QStringLiteral("Agent sockets"));
         action->setToolTip(started ? bridge->directoryPath() : QString());
     }
     const auto copyActions = _copyActions.value(session);

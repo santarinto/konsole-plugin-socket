@@ -6,6 +6,8 @@ An external `IKonsolePlugin` for Konsole written in C++20 and Qt 6. The "Agent s
 
 The plugin uses the stock `SessionController::setContextMenuAdditionalActions` and works with the installed Konsole without patching. Neither configuration nor the build modifies the Konsole source tree.
 
+**Versioning.** There are two versions. The product version (`1.0.1`, the `AGENT_SOCKETS_PRODUCT_VERSION` CMake variable and the release tag) describes this project. The `Version` field in the plugin metadata is intentionally the Konsole version (`@KONSOLE_PLUGIN_VERSION@`): Konsole's plugin loader compares the first five characters of the plugin version with its own release version and silently ignores a plugin that does not match. A plugin built for another Konsole release therefore has to be rebuilt (see below), and the product version is never put into that field.
+
 ## Source cache
 
 You need CMake, extra-cmake-modules, Qt 6, KF6 CoreAddons, I18n and XmlGui, a Konsole source tree of the same version as the installed Konsole, and its versioned libraries.
@@ -44,6 +46,55 @@ QT_PLUGIN_PATH="$PWD/build" konsole
 
 No installation into `/usr`, no `sudo` and no patched Konsole build are needed. Runtime directories are created under `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<id>`.
 
+## Installation
+
+User-prefix installation (recommended, no root):
+
+```sh
+cmake -S . -B build -G Ninja \
+    -DCMAKE_INSTALL_PREFIX="$HOME/.local" \
+    -DKDE_INSTALL_USE_QT_SYS_PATHS=OFF \
+    -DKONSOLE_SOURCE_DIR="$HOME/.cache/konsole-plugin-socket/konsole-26.08.3"
+cmake --build build
+cmake --install build
+```
+
+The install step prints the exact destinations. With the options above the plugin and its metadata go to `$HOME/.local/lib/qt6/plugins/konsoleplugins/` (check the printed path - it depends on the Qt/ECM layout). Konsole only finds them when that plugin directory is on `QT_PLUGIN_PATH`:
+
+- for one shell: `QT_PLUGIN_PATH="$HOME/.local/lib/qt6/plugins" konsole`;
+- for every new session through the systemd user environment:
+  `systemctl --user set-environment QT_PLUGIN_PATH="$HOME/.local/lib/qt6/plugins"`,
+  or a file `~/.config/environment.d/10-konsole-agents.conf` containing
+  `QT_PLUGIN_PATH=$HOME/.local/lib/qt6/plugins`, then log in again;
+- per launcher/desktop file: `Exec=env QT_PLUGIN_PATH="..." konsole`.
+
+System-wide installation uses the Konsole plugin directory and needs root:
+
+```sh
+cmake -S . -B build -G Ninja -DKONSOLE_SOURCE_DIR="$HOME/.cache/konsole-plugin-socket/konsole-26.08.3"
+cmake --build build
+sudo cmake --install build
+```
+
+## Client examples
+
+`examples/` contains a minimal Python client and a socat helper. Both talk to the discovery directory of an enabled session (for example `$XDG_RUNTIME_DIR/konsole-agent/1`).
+
+```sh
+python3 examples/python_client.py "$XDG_RUNTIME_DIR/konsole-agent/1" --run "echo hello"
+ROOT="$XDG_RUNTIME_DIR/konsole-agent/1" examples/socat.sh "echo hello"
+```
+
+The Python client reads the initial `snapshot` from `out` and can send a shell command to `in` as `text` + `key:enter`. The socat helper does the same with `socat`. Both are exercised by `qa/examples-xvfb.sh`.
+
+## Security
+
+The sockets rely on filesystem permissions, not authentication. The runtime root and each session directory are `0700`, `in`, `out` and `meta.json` are `0600`, all owned by the user running Konsole. Any process of the same user (including any agent the user starts) can connect, read the screen and type into the session; there is no capability to distinguish them, and no privilege boundary is intended. Do not rely on these sockets to contain untrusted code: run untrusted programs as another user or in a sandbox. Frames from the terminal (`OSC 777`/`OSC 133` command events in particular) are untrusted hints produced by whatever program runs in the session.
+
+## Screenshots
+
+Screenshots will live in `docs/screenshots/` (TODO: the menu item, an enabled session with both sockets, and a client reading a snapshot). The directory currently only has a placeholder.
+
 ## Snapshot
 
 Every new `out` reader immediately receives a `snapshot` frame; when the screen changes, full `update` frames follow with the same screen fields and `buffer` (`primary` or `alternate`). While the screen does not change, no further frames are sent. `seq` grows with every sent `update`, and `epoch` changes when the source changes and on primary/alternate switches. `snapshot` frames of the `out` channel and of `in:snapshot` also carry `seq` and `epoch` of the current bridge state. A `{"type":"snapshot","id":"..."}` request on `in` copies the optional request `id` into the reply.
@@ -80,7 +131,7 @@ ctest --test-dir build-tests --output-on-failure
 
 ## QA
 
-`qa/stock-konsole-xvfb.sh` starts stock Konsole on a separate Xvfb and checks a new tab, split-session isolation, detach, `in:text/key/snapshot`, the initial `out:snapshot` (two readers, trailing spaces, Unicode, combining characters, scrollback, alternate-screen vim and the last focused view), `bye` and runtime directory cleanup. `qa/repro-drag-close.sh` checks closing a split through the GUI button, cross-window tab drag with split view, and sequential session closing. `qa/readiness-xvfb.sh` checks that the runtime directory and the `err` socket are absent before and after enable, `xdotool` input, an update on scroll with a second session staying isolated, wire errors `bad-request`/`unknown-key`, a `busy` second writer, concurrent reads of a whole `meta.json` during title/cwd/resize, stale-PID sweeping after `kill -9`, and a loader refusal on a plugin version mismatch. `qa/command-xvfb.sh` checks command frames: the OSC 777 lifecycle, the OSC 133 fallback without an invented exit code, `silence` instead of `finished`, no invented state for a new reader, and unchanged monitor settings. `qa/copy-path-xvfb.sh` checks the "Copy socket path" menu item: it is available while sockets are enabled, pasting with `ctrl+shift+v` yields the exact path without extra whitespace, the item disappears after disabling, and `in`/`out` keep working. `qa/lines-xvfb.sh` checks the lines stream: ordered lines without duplicates, a new reader without old history, `gap`+`update` on resize/clear/alternate screen, and slow-client resync without blocking the GUI.
+`qa/stock-konsole-xvfb.sh` starts stock Konsole on a separate Xvfb and checks a new tab, split-session isolation, detach, `in:text/key/snapshot`, the initial `out:snapshot` (two readers, trailing spaces, Unicode, combining characters, scrollback, alternate-screen vim and the last focused view), `bye` and runtime directory cleanup. `qa/repro-drag-close.sh` checks closing a split through the GUI button, cross-window tab drag with split view, and sequential session closing. `qa/readiness-xvfb.sh` checks that the runtime directory and the `err` socket are absent before and after enable, `xdotool` input, an update on scroll with a second session staying isolated, wire errors `bad-request`/`unknown-key`, a `busy` second writer, concurrent reads of a whole `meta.json` during title/cwd/resize, stale-PID sweeping after `kill -9`, and a loader refusal on a plugin version mismatch. `qa/command-xvfb.sh` checks command frames: the OSC 777 lifecycle, the OSC 133 fallback without an invented exit code, `silence` instead of `finished`, no invented state for a new reader, and unchanged monitor settings. `qa/copy-path-xvfb.sh` checks the "Copy socket path" menu item: it is available while sockets are enabled, pasting with `ctrl+shift+v` yields the exact path without extra whitespace, the item disappears after disabling, and `in`/`out` keep working. `qa/lines-xvfb.sh` checks the lines stream: ordered lines without duplicates, a new reader without old history, `gap`+`update` on resize/clear/alternate screen, and slow-client resync without blocking the GUI. `qa/examples-xvfb.sh` runs the clients from `examples/` against a live session.
 
 You need Xvfb, xdotool, xwininfo, socat, qdbus6, dbus-run-session, python3, vim, ImageMagick and tesseract with the `rus` and `eng` languages. The "Agent sockets" item is selected by text in the context menu: the harness screenshots the menu, scales it up and finds the item with OCR, so the menu composition does not affect the choice. `QA_BUILD_DIR` is mandatory in plugin mode; the harness prints the path, mtime and SHA-256 of the loaded plugin and rejects a `.so` built before the latest commit under `src/`.
 
@@ -91,6 +142,7 @@ QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/readiness-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/command-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/copy-path-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/lines-xvfb.sh
+QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/examples-xvfb.sh
 ```
 
 `QA_RUNS` defaults to 3. Every run gets its own Xvfb display, `dbus-run-session` and temporary `HOME`/`XDG_*_HOME`; the security-sensitive D-Bus API is enabled only in a temporary `konsolerc`. Finding the test service on the user bus makes a run fail.
@@ -110,6 +162,8 @@ The "Copy socket path" item copies the session directory (the same path shown ne
 Earlier, on Konsole 26.08.2 with Qt 6.12, a SIGSEGV was observed in the `QLayout::activate` → `QToolBarAreaLayoutInfo` chain if, after a cross-window drag, the context menu of the moved session was opened and the sessions were then closed. The original split-view transfer scenario crashed 5 out of 5 runs without the plugin. This is an upstream Konsole/Qt limitation, not the plugin's; on Konsole 26.08.3 `qa/repro-drag-close.sh` passes.
 
 ## Rebuilding after a Konsole update
+
+A Konsole update requires a rebuild. The plugin compiles against Konsole's private headers and links the versioned `libkonsoleprivate.so.<version>`/`libkonsoleapp.so.<version>`; ABI, symbols and the loader's version check all follow the installed Konsole. An old plugin is either refused by the loader (the version check described above) or, worse, loads against an incompatible library and crashes. There is no stable external ABI to rely on.
 
 After updating Konsole, create a source cache for the new tag and record its SHA in the README:
 
@@ -131,4 +185,4 @@ cmake --build build
 
 ## License
 
-This project is distributed under the GNU General Public License v3.0 or later (`GPL-3.0-or-later`). The full text is in [LICENSE](LICENSE).
+This project is distributed under the GNU General Public License v2.0 or later (`GPL-2.0-or-later`). The full text is in [LICENSE](LICENSE). See [CHANGELOG.md](CHANGELOG.md) for release history.

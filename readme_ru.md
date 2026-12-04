@@ -1,10 +1,12 @@
 # Konsole Agent Sockets
 
-**Версия 1.0.** Это русская версия документа; английская — [README.md](README.md).
+**Версия 1.0.1.** Это русская версия документа; английская — [README.md](README.md).
 
-Внешний плагин `IKonsolePlugin` на C++20 и Qt 6. Пункт «Сокеты агента» включает для сессии каталог обнаружения, сокеты `in` и `out` и `meta.json`; пункт «Скопировать путь сокета» кладёт этот каталог в буфер обмена и виден только при включённых сокетах. Канал `in` принимает кадры `text`, `key`, `snapshot` и управляющий `lines`; канал `out` публикует начальный `snapshot` каждому новому читателю. При выключении клиенты получают `bye`.
+Внешний плагин `IKonsolePlugin` на C++20 и Qt 6. Пункт «Agent sockets» включает для сессии каталог обнаружения, сокеты `in` и `out` и `meta.json`; пункт «Copy socket path» кладёт этот каталог в буфер обмена и виден только при включённых сокетах. Канал `in` принимает кадры `text`, `key`, `snapshot` и управляющий `lines`; канал `out` публикует начальный `snapshot` каждому новому читателю. При выключении клиенты получают `bye`.
 
 Плагин использует штатный `SessionController::setContextMenuAdditionalActions` и работает с установленным Konsole без патча. Настройка и сборка не изменяют дерево исходников Konsole.
+
+**Версии.** Их две. Версия продукта (`1.0.1`, переменная CMake `AGENT_SOCKETS_PRODUCT_VERSION` и тег релиза) описывает этот проект. Поле `Version` в метаданных плагина намеренно равно версии Konsole (`@KONSOLE_PLUGIN_VERSION@`): загрузчик плагинов Konsole сравнивает первые пять символов версии плагина со своей release-версией и молча игнорирует несовпавший плагин. Поэтому плагин под другой релиз Konsole надо пересобрать (см. ниже), а версия продукта в это поле не попадает никогда.
 
 ## Source cache
 
@@ -44,6 +46,52 @@ QT_PLUGIN_PATH="$PWD/build" konsole
 
 Установка в `/usr`, `sudo` и сборка модифицированного Konsole не нужны. Runtime-каталоги создаются в `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<id>`.
 
+## Установка
+
+Установка в user prefix (рекомендуется, без root):
+
+```sh
+cmake -S . -B build -G Ninja \
+    -DCMAKE_INSTALL_PREFIX="$HOME/.local" \
+    -DKDE_INSTALL_USE_QT_SYS_PATHS=OFF \
+    -DKONSOLE_SOURCE_DIR="$HOME/.cache/konsole-plugin-socket/konsole-26.08.3"
+cmake --build build
+cmake --install build
+```
+
+`cmake --install` печатает точные пути. С этими опциями плагин и его метаданные попадают в `$HOME/.local/lib/qt6/plugins/konsoleplugins/` (сверяйтесь с выводом: путь зависит от раскладки Qt/ECM). Konsole найдёт их, только если этот каталог плагинов есть в `QT_PLUGIN_PATH`:
+
+- на один запуск: `QT_PLUGIN_PATH="$HOME/.local/lib/qt6/plugins" konsole`;
+- для всех новых сессий через окружение systemd: `systemctl --user set-environment QT_PLUGIN_PATH="$HOME/.local/lib/qt6/plugins"` или файл `~/.config/environment.d/10-konsole-agents.conf` со строкой `QT_PLUGIN_PATH=$HOME/.local/lib/qt6/plugins`, затем повторный вход;
+- точечно в desktop-файле: `Exec=env QT_PLUGIN_PATH="..." konsole`.
+
+Системная установка идёт в штатный каталог плагинов Konsole и требует root:
+
+```sh
+cmake -S . -B build -G Ninja -DKONSOLE_SOURCE_DIR="$HOME/.cache/konsole-plugin-socket/konsole-26.08.3"
+cmake --build build
+sudo cmake --install build
+```
+
+## Примеры клиента
+
+В `examples/` лежат минимальный Python-клиент и socat-хелпер. Оба работают с каталогом обнаружения включённой сессии (например `$XDG_RUNTIME_DIR/konsole-agent/1`).
+
+```sh
+python3 examples/python_client.py "$XDG_RUNTIME_DIR/konsole-agent/1" --run "echo hello"
+ROOT="$XDG_RUNTIME_DIR/konsole-agent/1" examples/socat.sh "echo hello"
+```
+
+Python-клиент читает начальный `snapshot` из `out` и умеет отправить shell-команду в `in` как `text` + `key:enter`. socat-хелпер делает то же через `socat`. Оба проверяются в `qa/examples-xvfb.sh`.
+
+## Безопасность
+
+Сокеты опираются на файловые права, а не на аутентификацию. Корень runtime и каталог каждой сессии имеют права `0700`, `in`, `out` и `meta.json` — `0600`, владелец — пользователь, запустивший Konsole. Любой процесс того же пользователя (включая любого запущенного им агента) может подключиться, читать экран и вводить текст в сессию; различить их невозможно, и это не граница привилегий. Не полагайтесь на сокеты как на изоляцию недоверенного кода: запускайте его от другого пользователя или в песочнице. Кадры из терминала (особенно command-события `OSC 777`/`OSC 133`) — недоверенные подсказки программы, работающей в сессии.
+
+## Скриншоты
+
+Скриншоты будут в `docs/screenshots/` (TODO: пункт меню, включённая сессия с обоими сокетами и клиент, читающий snapshot). Пока там только заглушка.
+
 ## Snapshot
 
 Каждый новый читатель `out` сразу получает кадр `snapshot`; при изменении экрана за ним следуют полные кадры `update` с теми же полями экрана и `buffer` (`primary` или `alternate`). Пока экран не меняется, следующих кадров нет. `seq` возрастает на каждом отправленном `update`, `epoch` меняется при смене источника и primary/alternate. Кадры `snapshot` каналов `out` и `in:snapshot` также содержат `seq` и `epoch` текущего состояния bridge. Запрос `{"type":"snapshot","id":"..."}` в `in` копирует необязательный `id` запроса в ответ.
@@ -80,9 +128,9 @@ ctest --test-dir build-tests --output-on-failure
 
 ## QA
 
-`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, combining-символы, scrollback, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. `qa/repro-drag-close.sh` проверяет закрытие split через GUI-кнопку, cross-window drag вкладки со split-view и последовательное закрытие сессий. `qa/readiness-xvfb.sh` проверяет отсутствие runtime-каталога и сокета `err` до и после enable, ввод через `xdotool`, update при прокрутке с изоляцией второй сессии, wire-ошибки `bad-request`/`unknown-key`, `busy` второго писателя, конкурентное чтение целого `meta.json` при title/cwd/resize, подметание мёртвого PID после `kill -9` и отказ загрузчика при несовпадении версии плагина. `qa/command-xvfb.sh` проверяет command-кадры: lifecycle OSC 777, fallback OSC 133 без выдуманного exit code, `silence` вместо `finished`, отсутствие выдуманного состояния у нового читателя и неизменность monitor-настроек. `qa/copy-path-xvfb.sh` проверяет пункт меню «Скопировать путь сокета»: он доступен при включённых сокетах, вставка `ctrl+shift+v` даёт точный путь без лишних пробелов, после выключения пункт исчезает, а `in`/`out` продолжают работать. `qa/lines-xvfb.sh` проверяет поток lines: упорядоченные строки без дублей, новый читатель без старой history, `gap`+`update` при resize/clear/alternate screen и пересинхронизацию медленного клиента без блокировки GUI.
+`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, combining-символы, scrollback, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. `qa/repro-drag-close.sh` проверяет закрытие split через GUI-кнопку, cross-window drag вкладки со split-view и последовательное закрытие сессий. `qa/readiness-xvfb.sh` проверяет отсутствие runtime-каталога и сокета `err` до и после enable, ввод через `xdotool`, update при прокрутке с изоляцией второй сессии, wire-ошибки `bad-request`/`unknown-key`, `busy` второго писателя, конкурентное чтение целого `meta.json` при title/cwd/resize, подметание мёртвого PID после `kill -9` и отказ загрузчика при несовпадении версии плагина. `qa/command-xvfb.sh` проверяет command-кадры: lifecycle OSC 777, fallback OSC 133 без выдуманного exit code, `silence` вместо `finished`, отсутствие выдуманного состояния у нового читателя и неизменность monitor-настроек. `qa/copy-path-xvfb.sh` проверяет пункт меню «Copy socket path»: он доступен при включённых сокетах, вставка `ctrl+shift+v` даёт точный путь без лишних пробелов, после выключения пункт исчезает, а `in`/`out` продолжают работать. `qa/lines-xvfb.sh` проверяет поток lines: упорядоченные строки без дублей, новый читатель без старой history, `gap`+`update` при resize/clear/alternate screen и пересинхронизацию медленного клиента без блокировки GUI. `qa/examples-xvfb.sh` запускает клиентов из `examples/` на живой сессии.
 
-Нужны Xvfb, xdotool, xwininfo, socat, qdbus6, dbus-run-session, python3, vim, ImageMagick и tesseract с языками `rus` и `eng`. Пункт «Сокеты агента» выбирается в контекстном меню по тексту: harness снимает скриншот меню, увеличивает его и находит пункт через OCR, поэтому состав меню не влияет на выбор. `QA_BUILD_DIR` обязателен в plugin-режиме; harness печатает путь, mtime и SHA-256 загруженного плагина и отклоняет `.so`, собранный раньше последнего коммита в `src/`:
+Нужны Xvfb, xdotool, xwininfo, socat, qdbus6, dbus-run-session, python3, vim, ImageMagick и tesseract с языками `rus` и `eng`. Пункт «Agent sockets» выбирается в контекстном меню по тексту: harness снимает скриншот меню, увеличивает его и находит пункт через OCR, поэтому состав меню не влияет на выбор. `QA_BUILD_DIR` обязателен в plugin-режиме; harness печатает путь, mtime и SHA-256 загруженного плагина и отклоняет `.so`, собранный раньше последнего коммита в `src/`:
 
 ```sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/stock-konsole-xvfb.sh
@@ -91,13 +139,14 @@ QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/readiness-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/command-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/copy-path-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/lines-xvfb.sh
+QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/examples-xvfb.sh
 ```
 
 `QA_RUNS` по умолчанию равен 3. Каждый прогон получает отдельный Xvfb-дисплей, `dbus-run-session` и временные `HOME`/`XDG_*_HOME`; security-sensitive D-Bus API включается только во временном `konsolerc`. Обнаружение тестового сервиса на пользовательской шине делает прогон красным.
 
 Итоговая сводка содержит число успешных прогонов и пути к логам и скриншотам сбоев. Файлы сбоев сохраняются всегда, `QA_KEEP_TMP=1` сохраняет также файлы успешных прогонов. Каталог отчёта выбирается автоматически в `/tmp` либо задаётся через `QA_ARTIFACT_DIR`. Для контроля без плагина используется `QA_MODE=stock qa/repro-drag-close.sh`.
 
-Окно, созданное отсоединением вкладки, открывается со скрытой строкой меню: `--show-menubar` применяется только к первоначальному окну. В таком окне KHamburgerMenu добавляет в контекстное меню штатный пункт «Menu» после действий плагина, поэтому позиция пункта «Сокеты агента» в меню зависит от состояния окна. Сам пункт виден и работает в обоих окнах; QA находит его по тексту, а не по позиции.
+Окно, созданное отсоединением вкладки, открывается со скрытой строкой меню: `--show-menubar` применяется только к первоначальному окну. В таком окне KHamburgerMenu добавляет в контекстное меню штатный пункт «Menu» после действий плагина, поэтому позиция пункта «Agent sockets» в меню зависит от состояния окна. Сам пункт виден и работает в обоих окнах; QA находит его по тексту, а не по позиции.
 
 ## Известные ограничения
 
@@ -105,11 +154,13 @@ QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/lines-xvfb.sh
 
 Действия, выставленные в `ViewManager` до загрузки плагина, теряются при первом обновлении меню: штатный API не предоставляет getter для существующего списка, а сигнал изменения не повторяет прежнее значение. В stock Konsole источников такого списка нет; ограничение относится к внешним плагинам и KPart-host, которые установили действия раньше AgentSockets.
 
-Пункт «Скопировать путь сокета» копирует путь каталога сессии (тот же, что в подписи переключателя), а не отдельных файлов `in`/`out`.
+Пункт «Copy socket path» копирует путь каталога сессии (тот же, что в подписи переключателя), а не отдельных файлов `in`/`out`.
 
 Ранее, на Konsole 26.08.2 с Qt 6.12, наблюдалось падение с SIGSEGV в цепочке `QLayout::activate` → `QToolBarAreaLayoutInfo`, если после cross-window drag открыть контекстное меню перенесённой сессии, а затем закрыть сессии. Исходный сценарий переноса split-view дал 5 падений из 5 прогонов без плагина. Это ограничение upstream Konsole/Qt, а не плагина; на Konsole 26.08.3 `qa/repro-drag-close.sh` проходит.
 
 ## Пересборка после обновления Konsole
+
+Обновление Konsole требует пересборки. Плагин компилируется против приватных заголовков Konsole и линкуется с версионированными `libkonsoleprivate.so.<version>`/`libkonsoleapp.so.<version>`; ABI, символы и проверка версии загрузчиком следуют за установленным Konsole. Старый плагин либо отвергается загрузчиком (проверка выше), либо, что хуже, загружается с несовместимой библиотекой и падает. Стабильного внешнего ABI, на который можно опереться, нет.
 
 После обновления Konsole создайте source cache по новому тегу и зафиксируйте его SHA в README:
 
@@ -131,4 +182,4 @@ cmake --build build
 
 ## Лицензия
 
-Проект распространяется под GNU General Public License v3.0 или более поздней версии (`GPL-3.0-or-later`). Полный текст — в [LICENSE](LICENSE).
+Проект распространяется под GNU General Public License v2.0 или более поздней версии (`GPL-2.0-or-later`). Полный текст — в [LICENSE](LICENSE). История релизов — в [CHANGELOG.md](CHANGELOG.md).

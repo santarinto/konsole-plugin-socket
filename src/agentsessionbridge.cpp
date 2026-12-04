@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "agentsessionbridge.h"
 
 #include "agentprotocol.h"
@@ -68,18 +69,18 @@ bool AgentSessionBridge::start(QString *error)
         return true;
     }
     if (!_controller || !_controller->session() || !_controller->view()) {
-        *error = QStringLiteral("Сессия ещё не готова");
+        *error = QStringLiteral("The session is not ready yet");
         return false;
     }
 
     const QString directoryPath = _runtimeRoot + QStringLiteral("/%1").arg(_controller->session()->sessionId());
     if (!QDir(_runtimeRoot).mkdir(directoryPath)) {
-        *error = QStringLiteral("Не удалось создать каталог %1").arg(directoryPath);
+        *error = QStringLiteral("Failed to create directory %1").arg(directoryPath);
         return false;
     }
     _directoryPath = directoryPath;
     if (!QFile::setPermissions(_directoryPath, QFileDevice::ReadUser | QFileDevice::WriteUser | QFileDevice::ExeUser)) {
-        return failStart(QStringLiteral("Не удалось установить права 0700 на %1").arg(_directoryPath), error);
+        return failStart(QStringLiteral("Failed to set permissions 0700 on %1").arg(_directoryPath), error);
     }
 
     _inServer.setSocketOptions(QLocalServer::UserAccessOption);
@@ -90,13 +91,13 @@ bool AgentSessionBridge::start(QString *error)
         return failStart(_inServer.errorString(), error);
     }
     if (!QFile::setPermissions(inPath, QFileDevice::ReadUser | QFileDevice::WriteUser)) {
-        return failStart(QStringLiteral("Не удалось установить права 0600 на %1").arg(inPath), error);
+        return failStart(QStringLiteral("Failed to set permissions 0600 on %1").arg(inPath), error);
     }
     if (!_outServer.listen(outPath)) {
         return failStart(_outServer.errorString(), error);
     }
     if (!QFile::setPermissions(outPath, QFileDevice::ReadUser | QFileDevice::WriteUser)) {
-        return failStart(QStringLiteral("Не удалось установить права 0600 на %1").arg(outPath), error);
+        return failStart(QStringLiteral("Failed to set permissions 0600 on %1").arg(outPath), error);
     }
 
     const auto initialState = currentState();
