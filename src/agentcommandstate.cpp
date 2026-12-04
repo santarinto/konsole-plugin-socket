@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "agentcommandstate.h"
 
 AgentCommandState::Event AgentCommandState::start(const QString &source)

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "agentupdatecoalescer.h"
 
 void AgentUpdateCoalescer::prime(const AgentProtocol::UpdateState &state)

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 # QA command-кадров жизненного цикла оболочки (KPLS-15): OSC 777, OSC 133,
 # silence, новый читатель. Пользовательские monitor-настройки не меняются.

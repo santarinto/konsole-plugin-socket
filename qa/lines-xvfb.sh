@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 # QA opt-in потока lines (KPLS-14): упорядоченные строки без дублей, новый
 # читатель без старой history, gap+update на resize/clear/alternate screen,

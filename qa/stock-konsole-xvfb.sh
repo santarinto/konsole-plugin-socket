@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 # Регрессионный QA для stock Konsole без установки плагина.
 # QA_BUILD_DIR обязателен, QA_RUNS задаёт число изолированных прогонов (по умолчанию 3).

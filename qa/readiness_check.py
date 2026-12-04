@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Проверки готовности поведения плагина в изолированном Xvfb (KPLS-10)."""
 import json
 import os

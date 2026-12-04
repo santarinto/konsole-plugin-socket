@@ -1,14 +1,16 @@
 # Konsole Agent Sockets
 
-Внешний плагин `IKonsolePlugin` на C++20 и Qt 6. Пункт «Сокеты агента» включает для сессии каталог обнаружения, сокеты `in` и `out` и `meta.json`; пункт «Скопировать путь сокета» кладёт этот каталог в буфер обмена и виден только при включённых сокетах. Канал `in` принимает кадры `text`, `key` и `snapshot`; канал `out` публикует начальный `snapshot` каждому новому читателю. При выключении клиенты получают `bye`.
+**Version 1.0.** This is the English version; the Russian one is [readme_ru.md](readme_ru.md).
 
-Плагин использует штатный `SessionController::setContextMenuAdditionalActions` и работает с установленным Konsole без патча. Настройка и сборка не изменяют дерево исходников Konsole.
+An external `IKonsolePlugin` for Konsole written in C++20 and Qt 6. The "Agent sockets" menu item enables a discovery directory, the `in` and `out` sockets and `meta.json` for a session; the "Copy socket path" item puts that directory on the clipboard and is only visible while sockets are enabled. The `in` channel accepts `text`, `key`, `snapshot` and the control frame `lines`; the `out` channel publishes an initial `snapshot` to every new reader. When sockets are disabled, clients receive `bye`.
+
+The plugin uses the stock `SessionController::setContextMenuAdditionalActions` and works with the installed Konsole without patching. Neither configuration nor the build modifies the Konsole source tree.
 
 ## Source cache
 
-Нужны CMake, extra-cmake-modules, Qt 6, KF6 CoreAddons, I18n и XmlGui, дерево исходников Konsole той же версии, что установленный Konsole, и его версионные библиотеки.
+You need CMake, extra-cmake-modules, Qt 6, KF6 CoreAddons, I18n and XmlGui, a Konsole source tree of the same version as the installed Konsole, and its versioned libraries.
 
-Для Konsole 26.08.3 source cache создаётся командами:
+For Konsole 26.08.3 the source cache is created with:
 
 ```sh
 git clone --depth 1 --branch v26.08.3 \
@@ -17,9 +19,9 @@ git clone --depth 1 --branch v26.08.3 \
 git -C "$HOME/.cache/konsole-plugin-socket/konsole-26.08.3" rev-parse HEAD
 ```
 
-Зафиксированный commit для v26.08.3: `5665f691b34991adf3edb1ef503b8cf36bac834e`. Перед сборкой сверяйте `HEAD` с этим SHA; для другой установленной версии используйте соответствующий тег и отдельный каталог кеша.
+The pinned commit for v26.08.3 is `5665f691b34991adf3edb1ef503b8cf36bac834e` (the annotated tag object `32c8d5201a18` points at this commit). Check `HEAD` against this SHA before building; for another installed version use the matching tag and a separate cache directory.
 
-## Сборка
+## Build
 
 ```sh
 cmake -S . -B build -G Ninja \
@@ -28,47 +30,47 @@ cmake --build build
 git -C "$HOME/.cache/konsole-plugin-socket/konsole-26.08.3" status --short
 ```
 
-Последняя команда должна ничего не выводить. Если библиотеки находятся не в стандартном каталоге, задайте `KONSOLE_LIBRARY_DIR`.
+The last command must print nothing. If the libraries are not in a standard directory, set `KONSOLE_LIBRARY_DIR`.
 
-Версия плагина по умолчанию берётся из `RELEASE_SERVICE_VERSION` дерева Konsole. Для проверки отказа загрузчика можно переопределить только метаданные через `KONSOLE_PLUGIN_VERSION`.
+The plugin version defaults to `RELEASE_SERVICE_VERSION` from the Konsole tree. To test a loader refusal you can override only the metadata through `KONSOLE_PLUGIN_VERSION`.
 
-## Запуск без установки
+## Running without installation
 
-Результат сборки находится в `build/konsoleplugins/konsole_agentsocketsplugin.so`. Konsole ищет плагины в каталоге `konsoleplugins` по путям Qt, включая `QT_PLUGIN_PATH`:
+The build result is `build/konsoleplugins/konsole_agentsocketsplugin.so`. Konsole looks for plugins in the `konsoleplugins` directory along the Qt paths, including `QT_PLUGIN_PATH`:
 
 ```sh
 QT_PLUGIN_PATH="$PWD/build" konsole
 ```
 
-Установка в `/usr`, `sudo` и сборка модифицированного Konsole не нужны. Runtime-каталоги создаются в `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<id>`.
+No installation into `/usr`, no `sudo` and no patched Konsole build are needed. Runtime directories are created under `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<id>`.
 
 ## Snapshot
 
-Каждый новый читатель `out` сразу получает кадр `snapshot`; при изменении экрана за ним следуют полные кадры `update` с теми же полями экрана и `buffer` (`primary` или `alternate`). Пока экран не меняется, следующих кадров нет. `seq` возрастает на каждом отправленном `update`, `epoch` меняется при смене источника и primary/alternate. Кадры `snapshot` каналов `out` и `in:snapshot` также содержат `seq` и `epoch` текущего состояния bridge. Запрос `{"type":"snapshot","id":"..."}` в `in` копирует необязательный `id` запроса в ответ.
+Every new `out` reader immediately receives a `snapshot` frame; when the screen changes, full `update` frames follow with the same screen fields and `buffer` (`primary` or `alternate`). While the screen does not change, no further frames are sent. `seq` grows with every sent `update`, and `epoch` changes when the source changes and on primary/alternate switches. `snapshot` frames of the `out` channel and of `in:snapshot` also carry `seq` and `epoch` of the current bridge state. A `{"type":"snapshot","id":"..."}` request on `in` copies the optional request `id` into the reply.
 
-Обновления группируются не чаще 20 раз в секунду без голодания при непрерывном выводе; неизменное состояние не отправляется повторно. Для каждого читателя допускается один активный и один pending-кадр: не начатый pending заменяется новым, частично записанный кадр завершается целиком. Медленный читатель не блокирует UI, ввод и остальных читателей.
+Updates are coalesced to at most 20 per second without starvation under continuous output; an unchanged state is not sent again. Each reader may have one active and one pending frame: a pending frame that has not started writing is replaced by a newer one, while a partially written frame is completed in full. A slow reader does not block the UI, input or other readers.
 
-Снимок показывает видимую область текущего основного или альтернативного буфера. Источник — последний сфокусированный view сессии, отслеживаемый через `TerminalDisplay::compositeFocusChanged`; он сохраняется, когда фокус переходит другому окну или приложению. Если сфокусированного view ещё не было, используется первый существующий view сессии.
+The snapshot shows the visible area of the current primary or alternate buffer. The source is the last focused view of the session, tracked through `TerminalDisplay::compositeFocusChanged`; it is kept when focus moves to another window or application. If no view has been focused yet, the first existing view of the session is used.
 
-Поля `columns` и `rows` содержат размеры видимой области, `lines` — ровно `rows` строк, включая пустые. Хвостовые пробелы сохраняются, цвета не передаются; длина строки может отличаться от `columns`. `cursor` содержит нулевые координаты `{row,column}` в ячейках терминала, а не в символах строки, либо `null`, если курсор вне видимой области.
+The `columns` and `rows` fields are the size of the visible area, and `lines` holds exactly `rows` lines, including empty ones. Trailing spaces are preserved and colors are not sent; a line's length may differ from `columns`. `cursor` holds zero-based `{row,column}` coordinates in terminal cells, not in characters of the line, or `null` when the cursor is outside the visible area.
 
 ## Command events
 
-Канал `out` дополнительно публикует кадры `{"type":"command","source":...,"event":...,"commandId":...,"status":...,"exitCode":...}` по shell integration. `source` — `osc777`, `osc133` или `silence`; `event` — `started`, `finished` или `silence`; `commandId` — внутренний quint64, один на команду. `status` принимает `error` или `unknown` (а также `success`, если integration когда-нибудь передаст явный нулевой код), `exitCode` всегда `null`, пока Konsole отдаёт плагину только error-бит строки, а не точный код. Отсутствие error не превращается в `success`: OSC 777 и stock OSC 133 обычно дают `unknown`.
+The `out` channel additionally publishes `{"type":"command","source":...,"event":...,"commandId":...,"status":...,"exitCode":...}` frames from shell integration. `source` is `osc777`, `osc133` or `silence`; `event` is `started`, `finished` or `silence`; `commandId` is an internal quint64, one per command. `status` is `error` or `unknown` (and `success` if integration ever supplies an explicit zero code); `exitCode` is always `null` while Konsole gives the plugin only the line's error bit rather than the exact code. The absence of an error is not turned into `success`: OSC 777 and stock OSC 133 usually yield `unknown`.
 
-После тишины вывода приходит `silence` с текущим `commandId` (или 0); он не завершает команду. Command-кадры идут через отдельную надёжную FIFO-очередь на клиента и не теряются при coalescing обновлений (при переполнении очереди самые старые события отбрасываются). Плагин не включает пользовательские monitor prompt/silence и не создаёт desktop notifications. Новый читатель `out` получает только `snapshot` и не получает выдуманное текущее состояние команды, поэтому может увидеть `finished` без виденного им `started`. OSC 777/133 приходят от программы в терминале и являются недоверенными подсказками, а не точным состоянием процесса.
+After output goes quiet, a `silence` frame arrives with the current `commandId` (or 0); it does not finish the command. Command frames go through a separate reliable FIFO per client and are not lost to update coalescing (if that queue overflows, the oldest events are dropped). The plugin does not enable the user's monitor prompt/silence settings and creates no desktop notifications. A new `out` reader receives only `snapshot` and no invented current command state, so it may see `finished` without having seen `started`. OSC 777/133 come from the program running in the terminal and are untrusted hints, not an exact process state.
 
 ## Lines stream
 
-Опциональный поток завершённых строк включается кадром `in`: `{"type":"lines","enabled":true}` (или `false`). Ответ на `in`: `{"type":"lines","enabled":...,"head":N,"epoch":E}`. По умолчанию поток выключен, и поведение `out` не меняется.
+The optional stream of completed lines is enabled with an `in` frame: `{"type":"lines","enabled":true}` (or `false`). The reply on `in` is `{"type":"lines","enabled":...,"head":N,"epoch":E}`. The stream is disabled by default, and `out` behavior is unchanged until it is enabled.
 
-При включённом потоке `out` дополнительно публикует кадры `{"type":"lines","epoch":E,"lines":[{"index":N,"text":"...","wrapped":bool}]}`. `index` абсолютный относительно начала сессии: `index = dropped + смещение строки`, где `dropped` накапливается из `Emulation::updateDroppedLines`, поэтому индексы выживших строк не меняются при выбросе history. Текст читается через `Screen::text(..., PlainText)` в логическом порядке (визуальная перестановка bidi выполняется только при отрисовке) с сохранением хвостовых пробелов, `wrapped` берётся из `LineProperty`. Позиция головы — `dropped + getHistLines() + getCursorY()`: текущая незавершённая строка не публикуется.
+With the stream enabled, `out` additionally publishes `{"type":"lines","epoch":E,"lines":[{"index":N,"text":"...","wrapped":bool}]}` frames. `index` is absolute relative to the start of the session: `index = dropped + line offset`, where `dropped` accumulates from `Emulation::updateDroppedLines`, so the indices of surviving lines do not change when history is dropped. Text is read through `Screen::text(..., PlainText)` in logical order (visual bidi reordering happens only at paint time) with trailing spaces preserved, and `wrapped` comes from `LineProperty`. The head position is `dropped + getHistLines() + getCursorY()`: the current incomplete line is not published.
 
-Потеря или переупорядочивание строк никогда не происходит молча: вместо пропуска приходит `{"type":"gap","epoch":E,"reason":"...","next":N}` и сразу полный `update` с новым `seq`. Причины: `resize`, `screen-change`, `source-change`, `non-append`, `history-drop`, `reset`, `slow-client`. Флаг `lines` сессионный (включает поток для всех текущих и будущих читателей сессии), а `epoch` в `lines`/`gap` принадлежит потоку строк и не совпадает с `epoch` snapshot/update. Новый читатель получает текущий `snapshot` и начинает с текущей головы, без старой history. Alternate screen даёт только полные `update`; возврат на primary сопровождается `gap`. У каждого читателя независимый `next`/`epoch` и ограниченная очередь; медленный клиент получает `gap` и пересинхронизацию, GUI-поток не блокируется.
+Lost or reordered lines never happen silently: instead of a skip, a `{"type":"gap","epoch":E,"reason":"...","next":N}` frame arrives, immediately followed by a full `update` with a fresh `seq`. Reasons: `resize`, `screen-change`, `source-change`, `non-append`, `history-drop`, `reset`, `slow-client`. The `lines` flag is session-scoped (it enables the stream for all current and future readers of the session), and the `epoch` in `lines`/`gap` belongs to the line stream and is not the same as the `epoch` of snapshot/update. A new reader gets the current `snapshot` and starts at the current head, without old history. The alternate screen only produces full `update` frames; returning to primary is accompanied by a `gap`. Each reader has its own `next`/`epoch` and a bounded queue; a slow client gets a `gap` and a resync, and the GUI thread is not blocked.
 
 ## Unit tests
 
-Протокольные компоненты и тесты не используют Konsole, ECM или KF. Для них нужны только Qt 6 Core/Test:
+The protocol components and tests do not use Konsole, ECM or KF. They only need Qt 6 Core/Test:
 
 ```sh
 cmake -S . -B build-tests -G Ninja -DBUILD_PLUGIN=OFF -DBUILD_TESTING=ON
@@ -78,9 +80,9 @@ ctest --test-dir build-tests --output-on-failure
 
 ## QA
 
-`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, combining-символы, scrollback, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. `qa/repro-drag-close.sh` проверяет закрытие split через GUI-кнопку, cross-window drag вкладки со split-view и последовательное закрытие сессий. `qa/readiness-xvfb.sh` проверяет отсутствие runtime-каталога и сокета `err` до и после enable, ввод через `xdotool`, update при прокрутке с изоляцией второй сессии, wire-ошибки `bad-request`/`unknown-key`, `busy` второго писателя, конкурентное чтение целого `meta.json` при title/cwd/resize, подметание мёртвого PID после `kill -9` и отказ загрузчика при несовпадении версии плагина. `qa/command-xvfb.sh` проверяет command-кадры: lifecycle OSC 777, fallback OSC 133 без выдуманного exit code, `silence` вместо `finished`, отсутствие выдуманного состояния у нового читателя и неизменность monitor-настроек. `qa/copy-path-xvfb.sh` проверяет пункт меню «Скопировать путь сокета»: он доступен при включённых сокетах, вставка `ctrl+shift+v` даёт точный путь без лишних пробелов, после выключения пункт исчезает, а `in`/`out` продолжают работать. `qa/lines-xvfb.sh` проверяет поток lines: упорядоченные строки без дублей, новый читатель без старой history, `gap`+`update` при resize/clear/alternate screen и пересинхронизацию медленного клиента без блокировки GUI.
+`qa/stock-konsole-xvfb.sh` starts stock Konsole on a separate Xvfb and checks a new tab, split-session isolation, detach, `in:text/key/snapshot`, the initial `out:snapshot` (two readers, trailing spaces, Unicode, combining characters, scrollback, alternate-screen vim and the last focused view), `bye` and runtime directory cleanup. `qa/repro-drag-close.sh` checks closing a split through the GUI button, cross-window tab drag with split view, and sequential session closing. `qa/readiness-xvfb.sh` checks that the runtime directory and the `err` socket are absent before and after enable, `xdotool` input, an update on scroll with a second session staying isolated, wire errors `bad-request`/`unknown-key`, a `busy` second writer, concurrent reads of a whole `meta.json` during title/cwd/resize, stale-PID sweeping after `kill -9`, and a loader refusal on a plugin version mismatch. `qa/command-xvfb.sh` checks command frames: the OSC 777 lifecycle, the OSC 133 fallback without an invented exit code, `silence` instead of `finished`, no invented state for a new reader, and unchanged monitor settings. `qa/copy-path-xvfb.sh` checks the "Copy socket path" menu item: it is available while sockets are enabled, pasting with `ctrl+shift+v` yields the exact path without extra whitespace, the item disappears after disabling, and `in`/`out` keep working. `qa/lines-xvfb.sh` checks the lines stream: ordered lines without duplicates, a new reader without old history, `gap`+`update` on resize/clear/alternate screen, and slow-client resync without blocking the GUI.
 
-Нужны Xvfb, xdotool, xwininfo, socat, qdbus6, dbus-run-session, python3, vim, ImageMagick и tesseract с языками `rus` и `eng`. Пункт «Сокеты агента» выбирается в контекстном меню по тексту: harness снимает скриншот меню, увеличивает его и находит пункт через OCR, поэтому состав меню не влияет на выбор. `QA_BUILD_DIR` обязателен в plugin-режиме; harness печатает путь, mtime и SHA-256 загруженного плагина и отклоняет `.so`, собранный раньше последнего коммита в `src/`:
+You need Xvfb, xdotool, xwininfo, socat, qdbus6, dbus-run-session, python3, vim, ImageMagick and tesseract with the `rus` and `eng` languages. The "Agent sockets" item is selected by text in the context menu: the harness screenshots the menu, scales it up and finds the item with OCR, so the menu composition does not affect the choice. `QA_BUILD_DIR` is mandatory in plugin mode; the harness prints the path, mtime and SHA-256 of the loaded plugin and rejects a `.so` built before the latest commit under `src/`.
 
 ```sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/stock-konsole-xvfb.sh
@@ -91,25 +93,25 @@ QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/copy-path-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/lines-xvfb.sh
 ```
 
-`QA_RUNS` по умолчанию равен 3. Каждый прогон получает отдельный Xvfb-дисплей, `dbus-run-session` и временные `HOME`/`XDG_*_HOME`; security-sensitive D-Bus API включается только во временном `konsolerc`. Обнаружение тестового сервиса на пользовательской шине делает прогон красным.
+`QA_RUNS` defaults to 3. Every run gets its own Xvfb display, `dbus-run-session` and temporary `HOME`/`XDG_*_HOME`; the security-sensitive D-Bus API is enabled only in a temporary `konsolerc`. Finding the test service on the user bus makes a run fail.
 
-Итоговая сводка содержит число успешных прогонов и пути к логам и скриншотам сбоев. Файлы сбоев сохраняются всегда, `QA_KEEP_TMP=1` сохраняет также файлы успешных прогонов. Каталог отчёта выбирается автоматически в `/tmp` либо задаётся через `QA_ARTIFACT_DIR`. Для контроля без плагина используется `QA_MODE=stock qa/repro-drag-close.sh`.
+The final summary reports the number of successful runs and the paths to logs and failure screenshots. Failure files are always kept; `QA_KEEP_TMP=1` also keeps the files of successful runs. The report directory is chosen automatically under `/tmp` or set through `QA_ARTIFACT_DIR`. For a control run without the plugin use `QA_MODE=stock qa/repro-drag-close.sh`.
 
-Окно, созданное отсоединением вкладки, открывается со скрытой строкой меню: `--show-menubar` применяется только к первоначальному окну. В таком окне KHamburgerMenu добавляет в контекстное меню штатный пункт «Menu» после действий плагина, поэтому позиция пункта «Сокеты агента» в меню зависит от состояния окна. Сам пункт виден и работает в обоих окнах; QA находит его по тексту, а не по позиции.
+A window created by detaching a tab opens with a hidden menu bar: `--show-menubar` applies only to the initial window. In such a window KHamburgerMenu adds the stock "Menu" item to the context menu after the plugin actions, so the position of the "Agent sockets" item depends on the window state. The item itself is visible and works in both windows; QA finds it by text, not by position.
 
-## Известные ограничения
+## Known limitations
 
-Выбор между несколькими view одной `Session` автоматически не проверен: штатный split Konsole создаёт новую `Session`.
+The choice between several views of one `Session` is not covered automatically: the stock Konsole split creates a new `Session`.
 
-Действия, выставленные в `ViewManager` до загрузки плагина, теряются при первом обновлении меню: штатный API не предоставляет getter для существующего списка, а сигнал изменения не повторяет прежнее значение. В stock Konsole источников такого списка нет; ограничение относится к внешним плагинам и KPart-host, которые установили действия раньше AgentSockets.
+Actions set on a `ViewManager` before the plugin loads are lost on the first menu refresh: the stock API provides no getter for the existing list, and the change signal does not repeat the previous value. Stock Konsole has no source of such a list; the limitation applies to external plugins and KPart hosts that installed actions before AgentSockets.
 
-Пункт «Скопировать путь сокета» копирует путь каталога сессии (тот же, что в подписи переключателя), а не отдельных файлов `in`/`out`.
+The "Copy socket path" item copies the session directory (the same path shown next to the toggle), not the individual `in`/`out` files.
 
-Konsole 26.08.2 с Qt 6.12 падает с SIGSEGV в цепочке `QLayout::activate` → `QToolBarAreaLayoutInfo`, если после cross-window drag открыть контекстное меню перенесённой сессии, а затем закрыть сессии. Исходный сценарий переноса split-view дал 5 падений из 5 прогонов без плагина. Обновлённый `qa/repro-drag-close.sh` переносит целую вкладку со split-view и подтверждает падение без плагина в 2 из 3 прогонов; оставшийся прогон остановился на GUI-шаге до drag. Это ограничение upstream Konsole/Qt, а не плагина.
+Earlier, on Konsole 26.08.2 with Qt 6.12, a SIGSEGV was observed in the `QLayout::activate` → `QToolBarAreaLayoutInfo` chain if, after a cross-window drag, the context menu of the moved session was opened and the sessions were then closed. The original split-view transfer scenario crashed 5 out of 5 runs without the plugin. This is an upstream Konsole/Qt limitation, not the plugin's; on Konsole 26.08.3 `qa/repro-drag-close.sh` passes.
 
-## Пересборка после обновления Konsole
+## Rebuilding after a Konsole update
 
-После обновления Konsole создайте source cache по новому тегу и зафиксируйте его SHA в README:
+After updating Konsole, create a source cache for the new tag and record its SHA in the README:
 
 ```sh
 KONSOLE_VERSION=$(konsole --version | awk '{print $2}')
@@ -119,10 +121,14 @@ git clone --depth 1 --branch "v$KONSOLE_VERSION" \
 git -C "$KONSOLE_SOURCE_DIR" rev-parse HEAD
 ```
 
-Затем используйте чистый build-dir и новый путь к кешу:
+Then use a clean build directory and the new cache path:
 
 ```sh
 rm -rf build
 cmake -S . -B build -G Ninja -DKONSOLE_SOURCE_DIR="$KONSOLE_SOURCE_DIR"
 cmake --build build
 ```
+
+## License
+
+This project is distributed under the GNU General Public License v3.0 or later (`GPL-3.0-or-later`). The full text is in [LICENSE](LICENSE).

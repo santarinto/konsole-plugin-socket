@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 QA_LABEL=${QA_LABEL:-QA}
 MODE=${MODE:-plugin}

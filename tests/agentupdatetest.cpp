@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "agentframequeue.h"
 #include "agentprotocol.h"
 #include "agentupdatecoalescer.h"

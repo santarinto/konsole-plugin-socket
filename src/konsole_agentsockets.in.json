@@ -3,6 +3,7 @@
         "Id": "org.kde.konsole.agentsockets",
         "Name": "Agent Sockets",
         "Version": "@KONSOLE_PLUGIN_VERSION@",
+        "License": "GPL-3.0-or-later",
         "EnabledByDefault": true
     }
 }
