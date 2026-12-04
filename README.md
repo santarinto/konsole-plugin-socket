@@ -2,7 +2,7 @@
 
 <p align="center"><img src="docs/logo.png" width="128" alt="Konsole Agent Sockets logo"></p>
 
-**Version 1.0.2.** This is the English version; the Russian one is [readme_ru.md](readme_ru.md).
+**Version 1.0.3.** This is the English version; the Russian one is [readme_ru.md](readme_ru.md).
 
 Get it on the [KDE Store](https://www.opendesktop.org/p/2383462/).
 
@@ -10,7 +10,7 @@ An external `IKonsolePlugin` for Konsole written in C++20 and Qt 6. The "Agent s
 
 The plugin uses the stock `SessionController::setContextMenuAdditionalActions` and works with the installed Konsole without patching. Neither configuration nor the build modifies the Konsole source tree.
 
-**Versioning.** There are two versions. The product version (`1.0.2`, the `AGENT_SOCKETS_PRODUCT_VERSION` CMake variable and the release tag) describes this project. The `Version` field in the plugin metadata is intentionally the Konsole version (`@KONSOLE_PLUGIN_VERSION@`): Konsole's plugin loader compares the first five characters of the plugin version with its own release version and silently ignores a plugin that does not match. A plugin built for another Konsole release therefore has to be rebuilt (see below), and the product version is never put into that field.
+**Versioning.** There are two versions. The product version (`1.0.3`, the `AGENT_SOCKETS_PRODUCT_VERSION` CMake variable and the release tag) describes this project. The `Version` field in the plugin metadata is intentionally the Konsole version (`@KONSOLE_PLUGIN_VERSION@`): Konsole's plugin loader compares the first five characters of the plugin version with its own release version and silently ignores a plugin that does not match. A plugin built for another Konsole release therefore has to be rebuilt (see below), and the product version is never put into that field.
 
 **Plugin id.** The id is derived from the metadata file name: `konsole_agentsockets`. Earlier builds used `org.santarinto.konsole.agentsockets`; configuration that references the old id has to be updated.
 

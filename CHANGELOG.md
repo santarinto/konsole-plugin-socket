@@ -9,6 +9,8 @@ built against; see README.
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-04
+
 ### Added
 
 - README logo and context-menu screenshots (`docs/logo.png`,
