@@ -71,26 +71,44 @@ def test_read_screen_truncates(client: AgentSockets, fake: FakeSession) -> None:
     assert "truncated" in result["lines"][-1]
 
 
-def test_send_text_multiline(client: AgentSockets, fake: FakeSession) -> None:
+def test_send_text_multiline_is_one_frame(client: AgentSockets, fake: FakeSession) -> None:
     result = client.send_text("1", "echo one\necho two")
     assert result["enter"] is False
-    assert fake.wait_in(lambda frames: len(frames) >= 3)
+    assert result["multiline"] is True
+    assert result["lines"] == 2
+    assert fake.wait_in(lambda frames: len(frames) >= 1)
+    assert fake.in_frames == [{"type": "text", "text": "echo one\necho two"}]
+
+
+def test_send_text_crlf_normalized(client: AgentSockets, fake: FakeSession) -> None:
+    client.send_text("1", "a\r\nb\rc")
+    assert fake.wait_in(lambda frames: len(frames) >= 1)
+    assert fake.in_frames == [{"type": "text", "text": "a\nb\nc"}]
+
+
+def test_send_text_trailing_newline_is_content(client: AgentSockets, fake: FakeSession) -> None:
+    result = client.send_text("1", "a\nb\n", enter=False)
+    assert result["enter"] is False
+    assert fake.wait_in(lambda frames: len(frames) >= 1)
+    assert fake.in_frames == [{"type": "text", "text": "a\nb\n"}]
+
+
+def test_send_text_enter_is_separate_event(client: AgentSockets, fake: FakeSession) -> None:
+    result = client.send_text("1", "a\nb", enter=True)
+    assert result["enter"] is True
+    assert fake.wait_in(lambda frames: len(frames) >= 2)
     assert fake.in_frames == [
-        {"type": "text", "text": "echo one"},
+        {"type": "text", "text": "a\nb"},
         {"type": "key", "key": "enter"},
-        {"type": "text", "text": "echo two"},
     ]
 
 
-def test_send_text_multiline_with_enter(client: AgentSockets, fake: FakeSession) -> None:
-    client.send_text("1", "a\nb\n", enter=False)
-    assert fake.wait_in(lambda frames: len(frames) >= 4)
-    assert [frame.get("key", frame.get("text")) for frame in fake.in_frames] == [
-        "a",
-        "enter",
-        "b",
-        "enter",
-    ]
+def test_send_text_allows_paste_terminator(client: AgentSockets, fake: FakeSession) -> None:
+    # The client only validates: the terminator is not a control-character
+    # error, and the plugin strips it before delivery (covered by the C++ tests).
+    client.send_text("1", "safe\x1b[201~evil")
+    assert fake.wait_in(lambda frames: len(frames) >= 1)
+    assert fake.in_frames == [{"type": "text", "text": "safe\x1b[201~evil"}]
 
 
 def test_send_text_rejects_control_characters(client: AgentSockets, fake: FakeSession) -> None:
@@ -124,6 +142,14 @@ def test_bad_request_from_plugin(client: AgentSockets, fake: FakeSession) -> Non
     with pytest.raises(AgentSocketError) as error:
         client.send_text("1", "hello")
     assert error.value.code == "bad-request"
+
+
+def test_paste_unavailable_from_plugin(client: AgentSockets, fake: FakeSession) -> None:
+    fake.error_frames.append("paste-unavailable")
+    with pytest.raises(AgentSocketError) as error:
+        client.send_text("1", "line one\nline two")
+    assert error.value.code == "paste-unavailable"
+    assert "bracketed paste" in error.value.message
 
 
 def _start_feed(function):

@@ -63,6 +63,17 @@ struct InputResult {
     InputError error = InputError::None;
 };
 
+enum class TextDelivery {
+    Direct,
+    BracketedPaste,
+    Rejected,
+};
+
+struct PreparedText {
+    TextDelivery delivery = TextDelivery::Direct;
+    QString value;
+};
+
 struct Cursor {
     int row;
     int column;
@@ -104,6 +115,7 @@ struct LineData {
 };
 
 InputResult parseInput(const QByteArray &frame);
+PreparedText prepareText(const QString &text, bool bracketedPasteEnabled);
 QJsonObject snapshotObject(const SnapshotData &snapshot);
 QJsonObject snapshotObject(const SnapshotData &snapshot, quint64 seq, quint64 epoch);
 QJsonObject updateObject(const UpdateData &update);
