@@ -79,6 +79,11 @@ qsizetype AgentSocketWriter::pendingCount() const
     return _queue.pendingCount();
 }
 
+qsizetype AgentSocketWriter::reliableCount() const
+{
+    return _reliable.size() + (_reliableActive.isEmpty() ? 0 : 1);
+}
+
 qint64 AgentSocketWriter::bytesToWrite() const
 {
     return _socket ? _socket->bytesToWrite() : 0;

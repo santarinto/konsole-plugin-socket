@@ -29,6 +29,7 @@ public:
     bool hasActive() const;
     bool hasPending() const;
     qsizetype pendingCount() const;
+    qsizetype reliableCount() const;
     qint64 bytesToWrite() const;
 
 Q_SIGNALS:

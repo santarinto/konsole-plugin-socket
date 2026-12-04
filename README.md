@@ -58,6 +58,14 @@ QT_PLUGIN_PATH="$PWD/build" konsole
 
 После тишины вывода приходит `silence` с текущим `commandId` (или 0); он не завершает команду. Command-кадры идут через отдельную надёжную FIFO-очередь на клиента и не теряются при coalescing обновлений (при переполнении очереди самые старые события отбрасываются). Плагин не включает пользовательские monitor prompt/silence и не создаёт desktop notifications. Новый читатель `out` получает только `snapshot` и не получает выдуманное текущее состояние команды, поэтому может увидеть `finished` без виденного им `started`. OSC 777/133 приходят от программы в терминале и являются недоверенными подсказками, а не точным состоянием процесса.
 
+## Lines stream
+
+Опциональный поток завершённых строк включается кадром `in`: `{"type":"lines","enabled":true}` (или `false`). Ответ на `in`: `{"type":"lines","enabled":...,"head":N,"epoch":E}`. По умолчанию поток выключен, и поведение `out` не меняется.
+
+При включённом потоке `out` дополнительно публикует кадры `{"type":"lines","epoch":E,"lines":[{"index":N,"text":"...","wrapped":bool}]}`. `index` абсолютный: `absolute = dropped + index`, где `dropped` накапливается из `Emulation::updateDroppedLines`, поэтому индексы выживших строк не меняются при выбросе history. Текст читается через `Screen::text(..., PlainText)` с сохранением хвостовых пробелов, `wrapped` берётся из `LineProperty`. Позиция головы — `dropped + getHistLines() + getCursorY()`: текущая незавершённая строка не публикуется.
+
+Потеря или переупорядочивание строк никогда не происходит молча: вместо пропуска приходит `{"type":"gap","epoch":E,"reason":"...","next":N}` и сразу полный `update` с новым `epoch`. Причины: `resize`, `screen-change`, `source-change`, `non-append`, `history-drop`, `slow-client`. Новый читатель получает текущий `snapshot` и начинает с текущей головы, без старой history. Alternate screen даёт только полные `update`; возврат на primary сопровождается `gap`. У каждого читателя независимый `next`/`epoch` и ограниченная очередь; медленный клиент получает `gap` и пересинхронизацию, GUI-поток не блокируется.
+
 ## Unit tests
 
 Протокольные компоненты и тесты не используют Konsole, ECM или KF. Для них нужны только Qt 6 Core/Test:
@@ -70,7 +78,7 @@ ctest --test-dir build-tests --output-on-failure
 
 ## QA
 
-`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, combining-символы, scrollback, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. `qa/repro-drag-close.sh` проверяет закрытие split через GUI-кнопку, cross-window drag вкладки со split-view и последовательное закрытие сессий. `qa/readiness-xvfb.sh` проверяет отсутствие runtime-каталога и сокета `err` до и после enable, ввод через `xdotool`, update при прокрутке с изоляцией второй сессии, wire-ошибки `bad-request`/`unknown-key`, `busy` второго писателя, конкурентное чтение целого `meta.json` при title/cwd/resize, подметание мёртвого PID после `kill -9` и отказ загрузчика при несовпадении версии плагина. `qa/command-xvfb.sh` проверяет command-кадры: lifecycle OSC 777, fallback OSC 133 без выдуманного exit code, `silence` вместо `finished`, отсутствие выдуманного состояния у нового читателя и неизменность monitor-настроек. `qa/copy-path-xvfb.sh` проверяет пункт меню «Скопировать путь сокета»: он доступен при включённых сокетах, вставка `ctrl+shift+v` даёт точный путь без лишних пробелов, после выключения пункт исчезает, а `in`/`out` продолжают работать.
+`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, combining-символы, scrollback, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. `qa/repro-drag-close.sh` проверяет закрытие split через GUI-кнопку, cross-window drag вкладки со split-view и последовательное закрытие сессий. `qa/readiness-xvfb.sh` проверяет отсутствие runtime-каталога и сокета `err` до и после enable, ввод через `xdotool`, update при прокрутке с изоляцией второй сессии, wire-ошибки `bad-request`/`unknown-key`, `busy` второго писателя, конкурентное чтение целого `meta.json` при title/cwd/resize, подметание мёртвого PID после `kill -9` и отказ загрузчика при несовпадении версии плагина. `qa/command-xvfb.sh` проверяет command-кадры: lifecycle OSC 777, fallback OSC 133 без выдуманного exit code, `silence` вместо `finished`, отсутствие выдуманного состояния у нового читателя и неизменность monitor-настроек. `qa/copy-path-xvfb.sh` проверяет пункт меню «Скопировать путь сокета»: он доступен при включённых сокетах, вставка `ctrl+shift+v` даёт точный путь без лишних пробелов, после выключения пункт исчезает, а `in`/`out` продолжают работать. `qa/lines-xvfb.sh` проверяет поток lines: упорядоченные строки без дублей, новый читатель без старой history, `gap`+`update` при resize/clear/alternate screen и пересинхронизацию медленного клиента без блокировки GUI.
 
 Нужны Xvfb, xdotool, xwininfo, socat, qdbus6, dbus-run-session, python3, vim, ImageMagick и tesseract с языками `rus` и `eng`. Пункт «Сокеты агента» выбирается в контекстном меню по тексту: harness снимает скриншот меню, увеличивает его и находит пункт через OCR, поэтому состав меню не влияет на выбор. `QA_BUILD_DIR` обязателен в plugin-режиме; harness печатает путь, mtime и SHA-256 загруженного плагина и отклоняет `.so`, собранный раньше последнего коммита в `src/`:
 
@@ -80,6 +88,7 @@ QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/repro-drag-close.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/readiness-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/command-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/copy-path-xvfb.sh
+QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/lines-xvfb.sh
 ```
 
 `QA_RUNS` по умолчанию равен 3. Каждый прогон получает отдельный Xvfb-дисплей, `dbus-run-session` и временные `HOME`/`XDG_*_HOME`; security-sensitive D-Bus API включается только во временном `konsolerc`. Обнаружение тестового сервиса на пользовательской шине делает прогон красным.

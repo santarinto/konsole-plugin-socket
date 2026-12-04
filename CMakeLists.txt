@@ -25,6 +25,8 @@ add_library(agentprotocol STATIC
     src/agentprotocol.h
     src/agentcommandstate.cpp
     src/agentcommandstate.h
+    src/agentlinetracker.cpp
+    src/agentlinetracker.h
     src/agentframequeue.cpp
     src/agentframequeue.h
     src/agentupdatecoalescer.cpp
@@ -58,6 +60,9 @@ if(BUILD_TESTING)
     add_executable(agentcommandtest tests/agentcommandtest.cpp)
     target_link_libraries(agentcommandtest PRIVATE agentprotocol Qt6::Test)
     add_test(NAME agentcommand COMMAND agentcommandtest)
+    add_executable(agentlinetrackertest tests/agentlinetrackertest.cpp)
+    target_link_libraries(agentlinetrackertest PRIVATE agentprotocol Qt6::Test)
+    add_test(NAME agentlinetracker COMMAND agentlinetrackertest)
 endif()
 
 if(NOT BUILD_PLUGIN)

@@ -29,6 +29,11 @@ void AgentInputHandler::setStateProviders(std::function<quint64()> sequence, std
     _epoch = std::move(epoch);
 }
 
+void AgentInputHandler::setLinesHandler(std::function<QJsonObject(bool)> handler)
+{
+    _linesHandler = std::move(handler);
+}
+
 bool AgentInputHandler::hasWriter() const
 {
     return _writer != nullptr;
@@ -111,6 +116,12 @@ void AgentInputHandler::processFrame(const QByteArray &frame)
         return;
     case AgentProtocol::InputType::Snapshot:
         sendSnapshot(result.message.id);
+        return;
+    case AgentProtocol::InputType::Lines:
+        if (_linesHandler && _writer) {
+            _writer->write(AgentProtocol::encodeFrame(_linesHandler(result.message.enabled)));
+            _writer->flush();
+        }
         return;
     }
 }

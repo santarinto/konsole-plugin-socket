@@ -34,6 +34,8 @@ private Q_SLOTS:
     void snapshotIdTypes();
     void snapshotSerialization();
     void emptySnapshot();
+    void linesInput();
+    void linesSerialization();
     void byeAndErrorSerialization();
 };
 
@@ -233,6 +235,35 @@ void AgentProtocolTest::emptySnapshot()
     QCOMPARE(object.value(QStringLiteral("rows")).toInt(), 0);
     QVERIFY(object.value(QStringLiteral("lines")).toArray().isEmpty());
     QVERIFY(object.value(QStringLiteral("cursor")).isNull());
+}
+
+void AgentProtocolTest::linesInput()
+{
+    const auto enabled = parseInput(QByteArrayLiteral("{\"type\":\"lines\",\"enabled\":true}"));
+    QVERIFY(enabled.error == InputError::None);
+    QVERIFY(enabled.message.type == InputType::Lines);
+    QVERIFY(enabled.message.enabled);
+    const auto disabled = parseInput(QByteArrayLiteral("{\"type\":\"lines\",\"enabled\":false}"));
+    QVERIFY(!disabled.message.enabled);
+    QVERIFY(parseInput(QByteArrayLiteral("{\"type\":\"lines\"}")).error == InputError::BadRequest);
+    QVERIFY(parseInput(QByteArrayLiteral("{\"type\":\"lines\",\"enabled\":1}")).error == InputError::BadRequest);
+}
+
+void AgentProtocolTest::linesSerialization()
+{
+    const QList<LineData> rows{{7, QStringLiteral("abc  "), false}, {8, QStringLiteral("d"), true}};
+    const auto lines = linesObject(3, rows);
+    QCOMPARE(lines.value(QStringLiteral("type")).toString(), QStringLiteral("lines"));
+    QCOMPARE(lines.value(QStringLiteral("epoch")).toVariant().toULongLong(), quint64(3));
+    const auto array = lines.value(QStringLiteral("lines")).toArray();
+    QCOMPARE(array.size(), 2);
+    QCOMPARE(array[0].toObject().value(QStringLiteral("text")).toString(), QStringLiteral("abc  "));
+    QVERIFY(array[1].toObject().value(QStringLiteral("wrapped")).toBool());
+
+    const auto gap = gapObject(4, QStringLiteral("resize"), 42);
+    QCOMPARE(gap.value(QStringLiteral("type")).toString(), QStringLiteral("gap"));
+    QCOMPARE(gap.value(QStringLiteral("reason")).toString(), QStringLiteral("resize"));
+    QCOMPARE(gap.value(QStringLiteral("next")).toVariant().toULongLong(), quint64(42));
 }
 
 void AgentProtocolTest::byeAndErrorSerialization()

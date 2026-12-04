@@ -5,8 +5,10 @@
 #include "agentsnapshot.h"
 #include "agentupdatecoalescer.h"
 #include "agentcommandstate.h"
+#include "agentlinetracker.h"
 
 #include <QElapsedTimer>
+#include <QHash>
 #include <QLocalServer>
 #include <QPointer>
 #include <QString>
@@ -54,6 +56,12 @@ private:
     void handleOutputChanged();
     void handleOsc777(const QStringList &params);
     bool commandHadError();
+    QJsonObject setLinesEnabled(bool enabled);
+    void flushLines();
+    void invalidateLines(const QString &reason);
+    quint64 currentHead() const;
+    QString readLineText(quint64 absolute, bool *wrapped);
+    QByteArray currentUpdateFrame();
     AgentProtocol::UpdateState currentState();
     QJsonObject currentSnapshot();
 
@@ -75,6 +83,10 @@ private:
     AgentCommandState _commandState;
     QTimer _silenceTimer;
     int _commandOutputStart = 0;
+    QHash<AgentSocketWriter *, AgentLineTracker> _readers;
+    bool _linesEnabled = false;
+    quint64 _dropped = 0;
+    quint64 _linesEpochBase = 0;
     quint64 _epoch = 0;
     bool _started = false;
 };

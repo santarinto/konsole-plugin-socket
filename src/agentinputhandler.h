@@ -27,6 +27,7 @@ public:
 
     void setController(Konsole::SessionController *controller);
     void setStateProviders(std::function<quint64()> sequence, std::function<quint64()> epoch);
+    void setLinesHandler(std::function<QJsonObject(bool)> handler);
     void acceptClient(QLocalSocket *client);
     void stop();
 
@@ -42,6 +43,7 @@ private:
     AgentSnapshot &_snapshot;
     std::function<quint64()> _sequence;
     std::function<quint64()> _epoch;
+    std::function<QJsonObject(bool)> _linesHandler;
     QLocalSocket *_writer = nullptr;
     AgentProtocol::FrameDecoder _decoder;
 };

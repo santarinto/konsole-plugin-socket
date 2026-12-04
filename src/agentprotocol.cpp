@@ -111,6 +111,13 @@ InputResult parseInput(const QByteArray &frame)
     if (type == QLatin1String("snapshot")) {
         return {.message = {.type = InputType::Snapshot, .value = {}, .id = object.value(QStringLiteral("id"))}, .error = InputError::None};
     }
+    if (type == QLatin1String("lines")) {
+        const auto enabled = object.value(QStringLiteral("enabled"));
+        if (!enabled.isBool()) {
+            return {.message = {}, .error = InputError::BadRequest};
+        }
+        return {.message = {.type = InputType::Lines, .value = {}, .id = {}, .enabled = enabled.toBool()}, .error = InputError::None};
+    }
     return {.message = {}, .error = InputError::Ignored};
 }
 
@@ -160,6 +167,27 @@ QJsonObject commandObject(const QString &source, const QString &event, quint64 c
             {QStringLiteral("commandId"), QJsonValue::fromVariant(commandId)},
             {QStringLiteral("status"), status},
             {QStringLiteral("exitCode"), exitCode ? QJsonValue(*exitCode) : QJsonValue(QJsonValue::Null)}};
+}
+
+QJsonObject linesObject(quint64 epoch, const QList<LineData> &lines)
+{
+    QJsonArray array;
+    for (const auto &line : lines) {
+        array.append(QJsonObject{{QStringLiteral("index"), QJsonValue::fromVariant(line.index)},
+                                 {QStringLiteral("text"), line.text},
+                                 {QStringLiteral("wrapped"), line.wrapped}});
+    }
+    return {{QStringLiteral("type"), QStringLiteral("lines")},
+            {QStringLiteral("epoch"), QJsonValue::fromVariant(epoch)},
+            {QStringLiteral("lines"), array}};
+}
+
+QJsonObject gapObject(quint64 epoch, const QString &reason, quint64 next)
+{
+    return {{QStringLiteral("type"), QStringLiteral("gap")},
+            {QStringLiteral("epoch"), QJsonValue::fromVariant(epoch)},
+            {QStringLiteral("reason"), reason},
+            {QStringLiteral("next"), QJsonValue::fromVariant(next)}};
 }
 
 QByteArray encodeFrame(const QJsonObject &object)

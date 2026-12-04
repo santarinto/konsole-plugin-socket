@@ -46,6 +46,9 @@ AgentSessionBridge::AgentSessionBridge(Konsole::SessionController *controller, c
     }, [this]() {
         return _epoch;
     });
+    _input.setLinesHandler([this](bool enabled) {
+        return setLinesEnabled(enabled);
+    });
     updateController(controller);
 }
 
@@ -113,6 +116,8 @@ void AgentSessionBridge::stop()
     _started = false;
     _updateTimer.stop();
     _silenceTimer.stop();
+    _readers.clear();
+    _linesEnabled = false;
     if (!_directoryPath.isEmpty()) {
         QFile::remove(_directoryPath + QStringLiteral("/meta.json"));
     }
@@ -137,8 +142,14 @@ void AgentSessionBridge::acceptPending()
         const QByteArray initial = AgentProtocol::encodeFrame(currentSnapshot());
         auto *writer = new AgentSocketWriter(_outServer.nextPendingConnection(), this);
         _outClients.append(writer);
+        if (_linesEnabled) {
+            AgentLineTracker tracker;
+            tracker.reset(currentHead(), _dropped, _linesEpochBase);
+            _readers.insert(writer, tracker);
+        }
         connect(writer, &AgentSocketWriter::closed, this, [this, writer]() {
             _outClients.removeAll(writer);
+            _readers.remove(writer);
         });
         writer->offer(initial);
     }
@@ -186,6 +197,9 @@ void AgentSessionBridge::updateController(Konsole::SessionController *controller
     _emulation = _controller->session()->emulation();
     if (_emulation) {
         connect(_emulation, &Konsole::Emulation::osc777Received, this, &AgentSessionBridge::handleOsc777);
+        connect(_emulation, &Konsole::Emulation::updateDroppedLines, this, [this](int dropped) {
+            _dropped += quint64(qMax(0, dropped));
+        });
     }
     // Порядок Mode обязан совпадать с REPL_* из Screen.h.
     static_assert(AgentCommandState::None == REPL_None && AgentCommandState::Prompt == REPL_PROMPT
@@ -232,10 +246,11 @@ void AgentSessionBridge::updateSource(bool forceEpoch)
     auto *view = _snapshot.sourceView();
     if (forceEpoch || view != _sourceView) {
         ++_epoch;
+        invalidateLines(QStringLiteral("source-change"));
     }
 
     if (_sourceView) {
-        disconnect(_sourceView, &Konsole::TerminalDisplay::changedContentSizeSignal, this, &AgentSessionBridge::scheduleUpdate);
+        disconnect(_sourceView, &Konsole::TerminalDisplay::changedContentSizeSignal, this, nullptr);
     }
     if (_sourceScreenWindow) {
         disconnect(_sourceScreenWindow, nullptr, this, nullptr);
@@ -244,7 +259,11 @@ void AgentSessionBridge::updateSource(bool forceEpoch)
     _sourceScreenWindow = view ? view->screenWindow() : nullptr;
 
     if (_sourceView) {
-        connect(_sourceView, &Konsole::TerminalDisplay::changedContentSizeSignal, this, &AgentSessionBridge::scheduleUpdate);
+        connect(_sourceView, &Konsole::TerminalDisplay::changedContentSizeSignal, this, [this]() {
+            invalidateLines(QStringLiteral("resize"));
+            flushLines();
+            scheduleUpdate();
+        });
     }
     if (!_sourceScreenWindow) {
         return;
@@ -254,8 +273,12 @@ void AgentSessionBridge::updateSource(bool forceEpoch)
     connect(_sourceScreenWindow, &Konsole::ScreenWindow::scrolled, this, &AgentSessionBridge::scheduleUpdate);
     connect(_sourceScreenWindow, &Konsole::ScreenWindow::screenAboutToChange, this, [this]() {
         ++_epoch;
+        invalidateLines(QStringLiteral("screen-change"));
         QTimer::singleShot(0, this, &AgentSessionBridge::scheduleUpdate);
     });
+    if (_linesEnabled) {
+        flushLines();
+    }
 }
 
 AgentProtocol::UpdateState AgentSessionBridge::currentState()
@@ -361,6 +384,7 @@ void AgentSessionBridge::handleOutputChanged()
         _commandOutputStart = screen->getHistLines() + screen->replModeStart().first;
     }
     publishCommand(_commandState.replMode(mode, errorFlag));
+    flushLines();
 
     // Собственный silence-таймер: не трогает пользовательские monitor
     // prompt/silence и не создаёт desktop notifications. Тишина относится
@@ -388,6 +412,118 @@ bool AgentSessionBridge::commandHadError()
         }
     }
     return false;
+}
+
+quint64 AgentSessionBridge::currentHead() const
+{
+    auto *screen = _sourceScreenWindow ? _sourceScreenWindow->screen() : nullptr;
+    if (!screen) {
+        return _dropped;
+    }
+    return _dropped + quint64(screen->getHistLines() + screen->getCursorY());
+}
+
+QString AgentSessionBridge::readLineText(quint64 absolute, bool *wrapped)
+{
+    *wrapped = false;
+    auto *screen = _sourceScreenWindow ? _sourceScreenWindow->screen() : nullptr;
+    if (!screen || absolute < _dropped) {
+        return {};
+    }
+    const quint64 relative = absolute - _dropped;
+    if (relative >= quint64(screen->getHistLines() + screen->getLines())) {
+        return {};
+    }
+    const int columns = _sourceScreenWindow->windowColumns();
+    const int startIndex = int(relative) * columns;
+    QString line = screen->text(startIndex, startIndex + columns - 1, Konsole::Screen::PlainText);
+    if (line.endsWith(QLatin1Char('\n'))) {
+        line.chop(1);
+    }
+    const auto properties = screen->getLineProperties(int(relative), int(relative));
+    if (!properties.isEmpty()) {
+        *wrapped = properties.constFirst().flags.f.wrapped;
+    }
+    return line;
+}
+
+QByteArray AgentSessionBridge::currentUpdateFrame()
+{
+    AgentProtocol::UpdateData update;
+    update.seq = _coalescer.sequence();
+    update.state = currentState();
+    return AgentProtocol::encodeFrame(AgentProtocol::updateObject(update));
+}
+
+QJsonObject AgentSessionBridge::setLinesEnabled(bool enabled)
+{
+    _linesEnabled = enabled;
+    _readers.clear();
+    if (enabled) {
+        _linesEpochBase = _linesEpochBase + 1;
+        const quint64 head = currentHead();
+        for (auto *writer : _outClients) {
+            AgentLineTracker tracker;
+            tracker.reset(head, _dropped, _linesEpochBase);
+            _readers.insert(writer, tracker);
+        }
+    }
+    return {{QStringLiteral("type"), QStringLiteral("lines")},
+            {QStringLiteral("enabled"), enabled},
+            {QStringLiteral("head"), QJsonValue::fromVariant(currentHead())},
+            {QStringLiteral("epoch"), QJsonValue::fromVariant(_linesEpochBase)}};
+}
+
+void AgentSessionBridge::invalidateLines(const QString &reason)
+{
+    for (auto &tracker : _readers) {
+        tracker.invalidate(reason);
+    }
+}
+
+void AgentSessionBridge::flushLines()
+{
+    if (!_linesEnabled || !_started || !_sourceScreenWindow || !_controller || !_controller->session()) {
+        return;
+    }
+    if (!_controller->session()->isPrimaryScreen()) {
+        return;
+    }
+    const quint64 head = currentHead();
+    constexpr quint64 maxBatch = 256;
+    constexpr qsizetype slowBacklog = 64;
+    for (auto it = _readers.begin(); it != _readers.end(); ++it) {
+        auto *writer = it.key();
+        if (!writer) {
+            continue;
+        }
+        auto &tracker = it.value();
+        tracker.setDropped(_dropped);
+        const auto batch = tracker.advance(head, maxBatch);
+        if (batch.gap) {
+            writer->offerReliable(AgentProtocol::encodeFrame(AgentProtocol::gapObject(batch.epoch, batch.gapReason, tracker.next())));
+            writer->offerReliable(currentUpdateFrame());
+        } else if (batch.count > 0) {
+            QList<AgentProtocol::LineData> lines;
+            lines.reserve(qsizetype(batch.count));
+            for (quint64 index = batch.first; index < batch.first + batch.count; ++index) {
+                AgentProtocol::LineData line;
+                line.index = index;
+                line.text = readLineText(index, &line.wrapped);
+                lines.append(line);
+            }
+            writer->offerReliable(AgentProtocol::encodeFrame(AgentProtocol::linesObject(batch.epoch, lines)));
+        }
+        if (writer->reliableCount() > slowBacklog) {
+            // Медленный клиент: не копим строки молча, а явно теряем и
+            // пересинхронизируем его полным update.
+            tracker.invalidate(QStringLiteral("slow-client"));
+            const auto gap = tracker.advance(head, maxBatch);
+            writer->offerReliable(AgentProtocol::encodeFrame(AgentProtocol::gapObject(gap.epoch, gap.gapReason, tracker.next())));
+            writer->offerReliable(currentUpdateFrame());
+            tracker.reset(head, _dropped, gap.epoch);
+        }
+    }
 }
 
 void AgentSessionBridge::updateMetadata()
