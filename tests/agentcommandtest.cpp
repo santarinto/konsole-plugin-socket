@@ -14,8 +14,12 @@ private Q_SLOTS:
     void osc133Lifecycle();
     void osc133ErrorFlag();
     void sourcesDoNotCrossFinish();
+    void reverseSourcesDoNotCrossFinish();
     void collapsedTransitions();
     void silenceDoesNotFinish();
+    void silenceAfterFinishedHasNoCommand();
+    void repeatedFinishIgnored();
+    void resetClearsState();
     void commandSerialization();
 };
 
@@ -82,6 +86,47 @@ void AgentCommandTest::sourcesDoNotCrossFinish()
     QVERIFY(state.active());
     const auto finished = state.precmd();
     QCOMPARE(finished.commandId, started.commandId);
+}
+
+void AgentCommandTest::reverseSourcesDoNotCrossFinish()
+{
+    AgentCommandState state;
+    const auto started = state.replMode(AgentCommandState::Output, false);
+    QCOMPARE(started.source, QStringLiteral("osc133"));
+    QVERIFY(!state.preexec().valid());
+    QVERIFY(!state.precmd().valid());
+    QVERIFY(state.active());
+    const auto finished = state.replMode(AgentCommandState::None, false);
+    QCOMPARE(finished.commandId, started.commandId);
+}
+
+void AgentCommandTest::silenceAfterFinishedHasNoCommand()
+{
+    AgentCommandState state;
+    state.preexec();
+    state.precmd();
+    const auto silence = state.silence();
+    QCOMPARE(silence.commandId, quint64(0));
+    QVERIFY(!state.active());
+    QVERIFY(!state.precmd().valid());
+}
+
+void AgentCommandTest::repeatedFinishIgnored()
+{
+    AgentCommandState state;
+    state.replMode(AgentCommandState::Output, false);
+    QVERIFY(state.replMode(AgentCommandState::None, false).valid());
+    QVERIFY(!state.replMode(AgentCommandState::None, false).valid());
+}
+
+void AgentCommandTest::resetClearsState()
+{
+    AgentCommandState state;
+    state.preexec();
+    state.reset();
+    QVERIFY(!state.active());
+    QCOMPARE(state.mode(), int(AgentCommandState::None));
+    QCOMPARE(state.currentCommandId(), quint64(0));
 }
 
 void AgentCommandTest::collapsedTransitions()

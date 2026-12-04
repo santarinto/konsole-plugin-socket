@@ -34,6 +34,9 @@ python3 "$SCRIPT_DIR/command_check.py" osc777 "$RUNTIME_ROOT/1"
 stage osc133
 python3 "$SCRIPT_DIR/command_check.py" osc133 "$RUNTIME_ROOT/1"
 
+stage alternate
+python3 "$SCRIPT_DIR/command_check.py" alternate "$RUNTIME_ROOT/1"
+
 stage silence
 python3 "$SCRIPT_DIR/command_check.py" silence "$RUNTIME_ROOT/1"
 

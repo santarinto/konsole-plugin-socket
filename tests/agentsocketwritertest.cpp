@@ -1,6 +1,8 @@
 #include "agentprotocol.h"
 #include "agentsocketwriter.h"
 
+#include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QPointer>
@@ -50,6 +52,7 @@ private Q_SLOTS:
     void disconnectMidFrameClearsQueue();
     void byeStopsUpdates();
     void byeSurvivesParentDeletion();
+    void reliableFramesSurviveUpdatePressure();
 };
 
 void AgentSocketWriterTest::fastClientReceivesAllFrames()
@@ -109,7 +112,7 @@ void AgentSocketWriterTest::disconnectMidFrameClearsQueue()
     connect(pair.writer, &AgentSocketWriter::closed, this, [&cleared](AgentSocketWriter *writer) {
         cleared = !writer->hasActive() && !writer->hasPending();
     });
-    pair.writer->offer(updateFrame(1, 256 * 1024));
+    pair.writer->offer(updateFrame(1, 2 * 1024 * 1024));
     pair.writer->offer(updateFrame(2));
     QVERIFY(pair.writer->hasActive());
     pair.client.disconnectFromServer();
@@ -144,6 +147,39 @@ void AgentSocketWriterTest::byeSurvivesParentDeletion()
     owner->deleteLater();
     QTRY_VERIFY(pair.client.bytesAvailable() >= AgentProtocol::byeFrame().size());
     QCOMPARE(pair.client.readAll(), AgentProtocol::byeFrame());
+}
+
+void AgentSocketWriterTest::reliableFramesSurviveUpdatePressure()
+{
+    LocalPair pair;
+    QVERIFY(pair.open());
+    // Большой update занимает сокет, затем идут edge-события.
+    pair.writer->offer(updateFrame(1, 32 * 1024));
+    const QList<QByteArray> commands{
+        QByteArrayLiteral("{\"type\":\"command\",\"event\":\"started\",\"commandId\":1}\n"),
+        QByteArrayLiteral("{\"type\":\"command\",\"event\":\"finished\",\"commandId\":1}\n"),
+    };
+    for (const auto &frame : commands) {
+        pair.writer->offerReliable(frame);
+    }
+    for (quint64 seq = 2; seq <= 10; ++seq) {
+        pair.writer->offer(updateFrame(seq));
+    }
+
+    QByteArray received;
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 5000) {
+        QCoreApplication::processEvents();
+        received += pair.client.readAll();
+        if (received.contains(commands[0]) && received.contains(commands[1])) {
+            break;
+        }
+    }
+    const qsizetype first = received.indexOf(commands[0]);
+    const qsizetype second = received.indexOf(commands[1]);
+    QVERIFY(first >= 0);
+    QVERIFY(second > first);
 }
 
 QTEST_GUILESS_MAIN(AgentSocketWriterTest)

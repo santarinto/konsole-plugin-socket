@@ -36,18 +36,14 @@ AgentCommandState::Event AgentCommandState::precmd()
 
 AgentCommandState::Event AgentCommandState::replMode(int mode, bool errorFlag)
 {
-    Event event;
     const bool leavingOutput = _mode == Output && mode != Output;
     const bool enteringOutput = mode == Output && _mode != Output;
+    Event event;
     if (leavingOutput) {
         // Точный код через OSC 133 недоступен: есть только error-флаг строк.
         event = finish(QStringLiteral("osc133"), errorFlag ? QStringLiteral("error") : QStringLiteral("unknown"), std::nullopt);
-    }
-    if (enteringOutput) {
-        Event started = start(QStringLiteral("osc133"));
-        if (started.valid()) {
-            event = started;
-        }
+    } else if (enteringOutput) {
+        event = start(QStringLiteral("osc133"));
     }
     _mode = mode;
     return event;

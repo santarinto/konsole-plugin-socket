@@ -54,9 +54,9 @@ QT_PLUGIN_PATH="$PWD/build" konsole
 
 ## Command events
 
-Канал `out` дополнительно публикует кадры `{"type":"command","source":...,"event":...,"commandId":...,"status":...,"exitCode":...}` по shell integration. `source` — `osc777`, `osc133` или `silence`; `event` — `started`, `finished` или `silence`; `commandId` — внутренний quint64, один на команду. `status` принимает `success`, `error` или `unknown`, `exitCode` — число либо `null`, если integration не передала точный код. Отсутствие error не превращается в `success`: OSC 777 и stock OSC 133 обычно дают `unknown`.
+Канал `out` дополнительно публикует кадры `{"type":"command","source":...,"event":...,"commandId":...,"status":...,"exitCode":...}` по shell integration. `source` — `osc777`, `osc133` или `silence`; `event` — `started`, `finished` или `silence`; `commandId` — внутренний quint64, один на команду. `status` принимает `error` или `unknown` (а также `success`, если integration когда-нибудь передаст явный нулевой код), `exitCode` всегда `null`, пока Konsole отдаёт плагину только error-бит строки, а не точный код. Отсутствие error не превращается в `success`: OSC 777 и stock OSC 133 обычно дают `unknown`.
 
-После тишины вывода приходит `silence` с текущим `commandId` (или 0); он не завершает команду. Плагин не включает пользовательские monitor prompt/silence и не создаёт desktop notifications. Новый читатель `out` получает только `snapshot` и не получает выдуманное текущее состояние команды. OSC 777/133 приходят от программы в терминале и являются недоверенными подсказками, а не точным состоянием процесса.
+После тишины вывода приходит `silence` с текущим `commandId` (или 0); он не завершает команду. Command-кадры идут через отдельную надёжную FIFO-очередь на клиента и не теряются при coalescing обновлений (при переполнении очереди самые старые события отбрасываются). Плагин не включает пользовательские monitor prompt/silence и не создаёт desktop notifications. Новый читатель `out` получает только `snapshot` и не получает выдуманное текущее состояние команды, поэтому может увидеть `finished` без виденного им `started`. OSC 777/133 приходят от программы в терминале и являются недоверенными подсказками, а не точным состоянием процесса.
 
 ## Unit tests
 

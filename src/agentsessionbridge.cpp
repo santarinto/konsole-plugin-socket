@@ -172,18 +172,25 @@ void AgentSessionBridge::updateController(Konsole::SessionController *controller
     _controller = controller;
     _view = nextView;
     updateSource(true);
+    if (_emulation) {
+        disconnect(_emulation, nullptr, this, nullptr);
+        _emulation = nullptr;
+    }
     if (!_controller) {
+        _silenceTimer.stop();
+        _commandState.reset();
         return;
     }
     scheduleUpdate();
 
-    if (_emulation) {
-        disconnect(_emulation, nullptr, this, nullptr);
-    }
     _emulation = _controller->session()->emulation();
     if (_emulation) {
         connect(_emulation, &Konsole::Emulation::osc777Received, this, &AgentSessionBridge::handleOsc777);
     }
+    // Порядок Mode обязан совпадать с REPL_* из Screen.h.
+    static_assert(AgentCommandState::None == REPL_None && AgentCommandState::Prompt == REPL_PROMPT
+                      && AgentCommandState::Input == REPL_INPUT && AgentCommandState::Output == REPL_OUTPUT,
+                  "AgentCommandState::Mode must mirror Screen REPL modes");
 
     connect(_controller, &Konsole::SessionController::rawTitleChanged, this, &AgentSessionBridge::updateMetadata);
     connect(_controller, &Konsole::SessionController::titleChanged, this, &AgentSessionBridge::updateMetadata);
@@ -312,7 +319,7 @@ void AgentSessionBridge::publishCommand(const AgentCommandState::Event &event)
         AgentProtocol::commandObject(event.source, event.event, event.commandId, event.status, event.exitCode));
     const auto outClients = _outClients;
     for (auto *client : outClients) {
-        client->offer(frame);
+        client->offerReliable(frame);
     }
 }
 
@@ -332,7 +339,12 @@ void AgentSessionBridge::handleOsc777(const QStringList &params)
 
 void AgentSessionBridge::handleOutputChanged()
 {
-    if (!_started || !_sourceScreenWindow) {
+    if (!_started || !_sourceScreenWindow || !_controller || !_controller->session()) {
+        return;
+    }
+    // Alternate screen (vim/less/htop) имеет собственный replMode: не
+    // трактуем его переходы как завершение команды primary-экрана.
+    if (!_controller->session()->isPrimaryScreen()) {
         return;
     }
     auto *screen = _sourceScreenWindow->screen();
@@ -346,13 +358,18 @@ void AgentSessionBridge::handleOutputChanged()
         errorFlag = commandHadError();
     }
     if (mode == AgentCommandState::Output && _commandState.mode() != AgentCommandState::Output) {
-        _commandOutputStart = screen->replModeStart().first;
+        _commandOutputStart = screen->getHistLines() + screen->replModeStart().first;
     }
     publishCommand(_commandState.replMode(mode, errorFlag));
 
     // Собственный silence-таймер: не трогает пользовательские monitor
-    // prompt/silence и не создаёт desktop notifications.
-    _silenceTimer.start(2000);
+    // prompt/silence и не создаёт desktop notifications. Тишина относится
+    // только к активной команде.
+    if (_commandState.active()) {
+        _silenceTimer.start(2000);
+    } else {
+        _silenceTimer.stop();
+    }
 }
 
 bool AgentSessionBridge::commandHadError()
@@ -361,10 +378,9 @@ bool AgentSessionBridge::commandHadError()
     if (!screen) {
         return false;
     }
-    const int history = screen->getHistLines();
-    const int lastLine = screen->getLines() - 1;
-    const int start = qBound(history, history + _commandOutputStart, history + lastLine);
-    const int end = qBound(start, history + screen->getCursorY(), history + lastLine);
+    const int lastLine = screen->getHistLines() + screen->getLines() - 1;
+    const int start = qBound(0, _commandOutputStart, lastLine);
+    const int end = qBound(start, screen->getHistLines() + screen->getCursorY(), lastLine);
     const auto properties = screen->getLineProperties(start, end);
     for (const auto &property : properties) {
         if (property.flags.f.error) {

@@ -102,7 +102,7 @@ def osc133(root):
     reader = OutReader(root)
     writer = in_client(root)
     try:
-        command(writer, r"printf '\033]133;B\a\033]133;C\a'")
+        command(writer, r"printf '\033]133;A\a\033]133;B\a\033]133;C\a'")
         started = reader.expect(lambda frame: is_command(frame, "started"))
         assert started["source"] == "osc133", started
         command(writer, "false")
@@ -122,12 +122,34 @@ def osc133(root):
         writer.close()
 
 
+def alternate(root):
+    reader = OutReader(root)
+    writer = in_client(root)
+    try:
+        command(writer, r"printf '\033]133;A\a\033]133;B\a\033]133;C\a'")
+        started = reader.expect(lambda frame: is_command(frame, "started"))
+        command(writer, "vim -Nu NONE -n /tmp/kpls15-alternate")
+        reader.expect(lambda frame: frame.get("type") == "update" and frame.get("buffer") == "alternate", timeout=10)
+        writer.sendall(json.dumps({"type": "text", "text": ":q"}).encode() + b"\n")
+        writer.sendall(b'{"type":"key","key":"enter"}\n')
+        reader.expect(lambda frame: frame.get("type") == "update" and frame.get("buffer") == "primary", timeout=10)
+        command(writer, r"printf '\033]133;D;0\a'")
+        finished = reader.expect(lambda frame: is_command(frame, "finished"))
+        assert finished["commandId"] == started["commandId"], (started, finished)
+        reader.no_command(0.3)
+        print("COMMAND QA alternate screen does not split one command OK")
+    finally:
+        reader.close()
+        writer.close()
+
+
 def silence(root):
     reader = OutReader(root)
     writer = in_client(root)
     try:
         command(writer, r"printf '\033]777;preexec;;\007'")
         started = reader.expect(lambda frame: is_command(frame, "started"))
+        command(writer, "echo silence-probe")
         frame = reader.expect(lambda frame: is_command(frame, "silence"), timeout=5)
         assert frame["commandId"] == started["commandId"], (started, frame)
         reader.no_command(0.2)
@@ -169,6 +191,8 @@ def main():
         osc777(root)
     elif mode == "osc133":
         osc133(root)
+    elif mode == "alternate":
+        alternate(root)
     elif mode == "silence":
         silence(root)
     elif mode == "new-reader":

@@ -54,6 +54,13 @@ public:
     {
         return _mode;
     }
+    void reset()
+    {
+        _mode = None;
+        _active = false;
+        _commandId = 0;
+        _source.clear();
+    }
 
 private:
     Event start(const QString &source);
