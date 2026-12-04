@@ -168,10 +168,17 @@ QString uniqueSessionName(const QString &rootPath, const QString &base, const QS
         }
     }
 
-    QString candidate = base;
+    // Keep the name out of the identity namespace. A bare numeric suffix would
+    // not help ("7" -> "7-2" is still a directory-name shape), so a reserved
+    // base gets a word first: "7" -> "7-session", "1234-1" -> "1234-1-session".
+    QString stem = base;
+    if (isReservedSessionName(stem)) {
+        stem += QStringLiteral("-session");
+    }
+    QString candidate = stem;
     int suffix = 2;
     while (taken.contains(candidate)) {
-        candidate = QStringLiteral("%1-%2").arg(base).arg(suffix++);
+        candidate = QStringLiteral("%1-%2").arg(stem).arg(suffix++);
     }
     return candidate;
 }

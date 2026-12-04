@@ -312,6 +312,23 @@ def _read_meta(directory: Path) -> dict[str, Any]:
     return meta
 
 
+_MAX_PID = 2**31 - 1
+
+
+def _meta_pid(meta: dict[str, Any]) -> int:
+    """konsolePid from meta.json, or 0 for a missing, broken or out-of-range value.
+
+    A directory with a broken pid is not alive: it must never turn a name lookup
+    into an exception or an ambiguity with a live session.
+    """
+    value = meta.get("konsolePid")
+    try:
+        pid = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return pid if 0 < pid <= _MAX_PID else 0
+
+
 def _pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
@@ -324,9 +341,19 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+_RESERVED_NAME = re.compile(
+    r"^(\d+-\d+|\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+)
+
+
+def _reserved_name(name: str) -> bool:
+    """A name that could shadow a directory name, a session id or an instance id."""
+    return bool(_RESERVED_NAME.match(name))
+
+
 def _entry_live(directory: Path, meta: dict[str, Any]) -> bool:
     """Whether a discovery entry belongs to a running Konsole with both sockets."""
-    if not _pid_alive(int(meta.get("konsolePid", 0) or 0)):
+    if not _pid_alive(_meta_pid(meta)):
         return False
     return all(_socket_ok(directory / channel) for channel in ("in", "out"))
 
@@ -446,7 +473,11 @@ class AgentSockets:
                     str(meta.get("instanceId", "")),
                 ):
                     matches.append(entry)
-                elif session == str(meta.get("name", "")) and _entry_live(entry, meta):
+                elif (
+                    session == str(meta.get("name", ""))
+                    and not _reserved_name(session)
+                    and _entry_live(entry, meta)
+                ):
                     # A name is not an identity: stale directories of a crashed
                     # Konsole (which the plugin ignores when it picks a name)
                     # must not turn a live name into an ambiguity.
@@ -503,7 +534,7 @@ class AgentSockets:
                         "konsolePid": meta.get("konsolePid"),
                     }
                 )
-                if not _pid_alive(int(meta.get("konsolePid", 0) or 0)):
+                if not _pid_alive(_meta_pid(meta)):
                     raise AgentSocketError("stale", "the Konsole process is not running")
                 for channel in ("in", "out"):
                     if not _socket_ok(entry / channel):

@@ -126,6 +126,11 @@ void AgentRuntimeTest::uniqueSessionName()
              QStringLiteral("project"));
     QCOMPARE(AgentRuntime::uniqueSessionName(root, QStringLiteral("other"), QStringLiteral("100-3")),
              QStringLiteral("other"));
+    // A reserved base is never returned as-is, even when it is free.
+    QCOMPARE(AgentRuntime::uniqueSessionName(root, QStringLiteral("1234-1"), QStringLiteral("100-3")),
+             QStringLiteral("1234-1-session"));
+    QCOMPARE(AgentRuntime::uniqueSessionName(root, QStringLiteral("7"), QStringLiteral("100-3")),
+             QStringLiteral("7-session"));
 }
 
 void AgentRuntimeTest::ensureRoot()
