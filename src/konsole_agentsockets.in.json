@@ -1,6 +1,5 @@
 {
     "KPlugin": {
-        "Id": "org.santarinto.konsole.agentsockets",
         "Name": "Agent Sockets",
         "Description": "Exposes per-session Unix sockets and a discovery directory so agent tools can read the terminal screen and send input.",
         "Version": "@KONSOLE_PLUGIN_VERSION@",
