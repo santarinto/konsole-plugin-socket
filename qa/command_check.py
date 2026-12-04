@@ -12,7 +12,7 @@ if "QA_DISPLAY" in os.environ:
     os.environ["DISPLAY"] = os.environ["QA_DISPLAY"]
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from stream_check import StreamClient, has_text  # noqa: E402
+from stream_check import StreamClient  # noqa: E402
 
 
 class OutReader:
@@ -199,8 +199,14 @@ def clipboard(root):
             return any(line.endswith(root) for line in frame["lines"])
 
         frame = client.expect(pasted, timeout=5)
-        line = next(line for line in frame["lines"] if line.endswith(root))
-        assert root in line, (line, root)
+        row = next(i for i, line in enumerate(frame["lines"]) if line.endswith(root))
+        line = frame["lines"][row]
+        # Последний токен строки ровно равен пути: нет мусорного префикса,
+        # хвостовых пробелов и переноса части строки.
+        assert line.split()[-1] == root, (line, root)
+        # Курсор на вставленном тексте: значит путь не был исполнен (нет enter).
+        cursor = frame["cursor"]
+        assert cursor is not None and cursor["row"] == row, (cursor, row)
         subprocess.run(["xdotool", "key", "ctrl+c"], check=True)
         print("COPYPATH QA pasted clipboard equals exact path without extra whitespace OK")
     finally:

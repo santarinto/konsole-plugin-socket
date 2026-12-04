@@ -321,13 +321,9 @@ QA_MENU_CLICK_SEQ=0
 # Ищет пункт открытого контекстного меню по тексту: скриншот окна меню,
 # увеличение, OCR, пересчёт координат строки в экранные. Результат — в
 # MENU_ITEM_X/Y/CONF/TEXT. Ровно одно вхождение, иначе qa_fail.
-qa_menu_has_item() {
-    local needle=$1
-    ( qa_menu_item_coordinates "$needle" ) >/dev/null 2>&1
-}
-
+# С аргументом soft при нуле/нескольких совпадениях возвращает 1/2 без qa_fail.
 qa_menu_item_coordinates() {
-    local needle=$1 base shot scaled tsv geometry win_x win_y result
+    local needle=$1 soft=${2:-} base shot scaled tsv geometry win_x win_y result
     QA_MENU_CLICK_SEQ=$((QA_MENU_CLICK_SEQ + 1))
     base=$TMP_DIR/menu-click-$(printf '%02d' "$QA_MENU_CLICK_SEQ")
     shot=$base.png
@@ -390,6 +386,10 @@ qa_menu_item_coordinates() {
         }' "$tsv")
     if [[ $result == matches=* ]]; then
         printf 'needle=%s\nmatches=%s\n' "$needle" "${result#matches=}" > "$base.txt"
+        if [[ $soft == soft ]]; then
+            [[ ${result#matches=} == 0 ]] && return 1
+            return 2
+        fi
         qa_fail "пункт меню \"$needle\": ожидалось ровно одно вхождение, OCR нашёл ${result#matches=} (артефакты: $shot, $tsv)"
     fi
     local scaled_x scaled_y
@@ -405,6 +405,18 @@ qa_menu_item_coordinates() {
     } > "$base.txt"
     printf 'MENU_CLICK needle=%s seq=%d x=%s y=%s conf=%s\n' \
         "$needle" "$QA_MENU_CLICK_SEQ" "$MENU_ITEM_X" "$MENU_ITEM_Y" "$MENU_ITEM_CONF"
+}
+
+# Проверяет наличие пункта в открытом меню: 0 — ровно один, 1 — нет,
+# иначе (OCR сломан или несколько совпадений) qa_fail, а не молчаливый 1.
+qa_menu_has_item() {
+    local needle=$1 rc=0
+    qa_menu_item_coordinates "$needle" soft >/dev/null 2>&1 || rc=$?
+    case $rc in
+        0) return 0 ;;
+        1) return 1 ;;
+        *) qa_fail "проверка пункта меню \"$needle\" не удалась: rc=$rc (ожидалось 0 или 1)" ;;
+    esac
 }
 
 qa_click_menu_item() {

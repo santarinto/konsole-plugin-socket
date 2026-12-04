@@ -21,6 +21,15 @@ qa_prepare_build
 qa_start_xvfb
 qa_start_konsole --show-tabbar
 
+stage initial-state
+qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
+qa_open_context_menu 450 200
+if qa_menu_has_item "Скопировать путь сокета"; then
+    qa_close_menu
+    qa_fail "пункт копирования виден до включения сокетов"
+fi
+qa_close_menu
+
 stage initial-enable
 qa_enable_session 1 1 450 200
 
@@ -30,6 +39,7 @@ qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
 qa_open_context_menu 450 200
 qa_click_menu_item "Скопировать путь сокета"
 qa_wait_until "меню не закрылось после копирования" qa_menu_closed
+qa_focus_window "$WINDOW_ID"
 python3 "$SCRIPT_DIR/command_check.py" clipboard "$RUNTIME_ROOT/1"
 
 stage disable

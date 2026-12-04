@@ -199,7 +199,7 @@ void AgentSocketsPlugin::ensureControllerAction(Konsole::SessionController *cont
 
 void AgentSocketsPlugin::ensureCopyAction(Konsole::SessionController *controller)
 {
-    if (!controller || !controller->session()) {
+    if (!controller || !controller->session() || !controller->view()) {
         return;
     }
     if (controller->findChild<QAction *>(QStringLiteral("agent-sockets-copy"), Qt::FindDirectChildrenOnly)) {
@@ -207,11 +207,24 @@ void AgentSocketsPlugin::ensureCopyAction(Konsole::SessionController *controller
     }
 
     auto *session = controller->session().data();
+    const QPointer<Konsole::Session> guardedSession(session);
     auto *action = new QAction(QStringLiteral("Скопировать путь сокета"), controller);
     action->setObjectName(QStringLiteral("agent-sockets-copy"));
+    action->setVisible(false);
+    action->setEnabled(false);
+    if (!_copyActions.contains(session)) {
+        connect(session, &QObject::destroyed, this, [this, guardedSession]() {
+            if (guardedSession) {
+                _copyActions.remove(guardedSession.data());
+            }
+        });
+    }
     _copyActions[session].append(action);
-    connect(action, &QAction::triggered, this, [this, session]() {
-        const auto *bridge = _bridges.value(session);
+    connect(action, &QAction::triggered, this, [this, guardedSession]() {
+        if (!guardedSession) {
+            return;
+        }
+        const auto *bridge = _bridges.value(guardedSession.data());
         if (!bridge || !bridge->isStarted() || bridge->directoryPath().isEmpty()) {
             return;
         }
@@ -219,11 +232,12 @@ void AgentSocketsPlugin::ensureCopyAction(Konsole::SessionController *controller
             clipboard->setText(bridge->directoryPath());
         }
     });
-    connect(action, &QObject::destroyed, this, [this, session, action]() {
-        if (_copyActions.contains(session)) {
-            _copyActions[session].removeAll(action);
+    connect(action, &QObject::destroyed, this, [this, guardedSession, action]() {
+        if (guardedSession && _copyActions.contains(guardedSession.data())) {
+            _copyActions[guardedSession.data()].removeAll(action);
         }
     });
+    updateActions(session);
 }
 
 void AgentSocketsPlugin::setBridgeEnabled(Konsole::SessionController *controller, bool enabled)
