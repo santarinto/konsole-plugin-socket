@@ -560,9 +560,10 @@ class AgentSockets:
     def send_text(self, session: str, text: str, enter: bool = False) -> dict[str, Any]:
         """Send text as one frame; multiline text becomes a bracketed paste.
 
-        A trailing newline is content, not an implicit Enter. Pass ``enter`` to
-        submit the text as a separate key event, sent only after the text was
-        accepted by the plugin.
+        A trailing newline is content, not an implicit Enter. Every non-empty
+        text is acknowledged by the plugin first, so a refusal such as
+        paste-unavailable is always reported; with ``enter`` the Enter key
+        follows the acknowledgement.
         """
         text = text.replace("\r\n", "\n").replace("\r", "\n")
         _validate_text(text)
@@ -570,9 +571,8 @@ class AgentSockets:
         with self._in(target) as connection:
             if text:
                 connection.send({"type": "text", "text": text})
+                self._await_text_accepted(connection, time.monotonic() + ACK_TIMEOUT)
             if enter:
-                if text:
-                    self._await_text_accepted(connection, time.monotonic() + ACK_TIMEOUT)
                 connection.send({"type": "key", "key": "enter"})
             if not text and not enter:
                 connection.send({"type": "text", "text": ""})

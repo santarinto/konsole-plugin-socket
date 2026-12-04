@@ -76,21 +76,24 @@ def test_send_text_multiline_is_one_frame(client: AgentSockets, fake: FakeSessio
     assert result["enter"] is False
     assert result["multiline"] is True
     assert result["lines"] == 2
-    assert fake.wait_in(lambda frames: len(frames) >= 1)
-    assert fake.in_frames == [{"type": "text", "text": "echo one\necho two"}]
+    assert fake.wait_in(lambda frames: any(frame.get("type") == "snapshot" for frame in frames))
+    texts = [frame for frame in fake.in_frames if frame.get("type") == "text"]
+    assert texts == [{"type": "text", "text": "echo one\necho two"}]
 
 
 def test_send_text_crlf_normalized(client: AgentSockets, fake: FakeSession) -> None:
     client.send_text("1", "a\r\nb\rc")
-    assert fake.wait_in(lambda frames: len(frames) >= 1)
-    assert fake.in_frames == [{"type": "text", "text": "a\nb\nc"}]
+    assert fake.wait_in(lambda frames: any(frame.get("type") == "snapshot" for frame in frames))
+    texts = [frame for frame in fake.in_frames if frame.get("type") == "text"]
+    assert texts == [{"type": "text", "text": "a\nb\nc"}]
 
 
 def test_send_text_trailing_newline_is_content(client: AgentSockets, fake: FakeSession) -> None:
     result = client.send_text("1", "a\nb\n", enter=False)
     assert result["enter"] is False
-    assert fake.wait_in(lambda frames: len(frames) >= 1)
-    assert fake.in_frames == [{"type": "text", "text": "a\nb\n"}]
+    assert fake.wait_in(lambda frames: any(frame.get("type") == "snapshot" for frame in frames))
+    texts = [frame for frame in fake.in_frames if frame.get("type") == "text"]
+    assert texts == [{"type": "text", "text": "a\nb\n"}]
 
 
 def test_send_text_enter_is_separate_event(client: AgentSockets, fake: FakeSession) -> None:
@@ -116,25 +119,38 @@ def test_send_text_does_not_press_enter_after_refusal(client: AgentSockets, fake
         client.send_text("1", "line one\nline two", enter=True)
     assert error.value.code == "paste-unavailable"
     # The snapshot round-trip was sent, but the error came first and Enter never did.
+    assert fake.wait_in(lambda frames: any(frame.get("type") == "snapshot" for frame in frames))
     assert [frame.get("type") for frame in fake.in_frames] == ["text", "snapshot"]
     assert not any(frame.get("key") == "enter" for frame in fake.in_frames)
+
+
+def test_send_text_reports_late_refusal_without_enter(client: AgentSockets, fake: FakeSession) -> None:
+    # The refusal arrives after the old 0.15 s grace: without the acknowledgement
+    # barrier send_text(enter=False) would have returned success.
+    fake.frame_errors["text"] = "paste-unavailable"
+    fake.frame_delays["text"] = 0.3
+    with pytest.raises(AgentSocketError) as error:
+        client.send_text("1", "hello")
+    assert error.value.code == "paste-unavailable"
 
 
 def test_send_text_allows_paste_terminator(client: AgentSockets, fake: FakeSession) -> None:
     # The client only validates: the terminator is not a control-character
     # error, and the plugin strips it before delivery (covered by the C++ tests).
     client.send_text("1", "safe\x1b[201~evil")
-    assert fake.wait_in(lambda frames: len(frames) >= 1)
-    assert fake.in_frames == [{"type": "text", "text": "safe\x1b[201~evil"}]
+    assert fake.wait_in(lambda frames: any(frame.get("type") == "snapshot" for frame in frames))
+    texts = [frame for frame in fake.in_frames if frame.get("type") == "text"]
+    assert texts == [{"type": "text", "text": "safe\x1b[201~evil"}]
 
 
 def test_send_text_validation_strips_nested_terminator(client: AgentSockets, fake: FakeSession) -> None:
     # Removing the inner terminator joins its neighbours into a new one; the
     # plugin accepts this text as "ab", so the MCP check must accept it too.
     client.send_text("1", "a\x1b[20\x1b[201~1~b")
-    assert fake.wait_in(lambda frames: len(frames) >= 1)
+    assert fake.wait_in(lambda frames: any(frame.get("type") == "snapshot" for frame in frames))
     # The transmitted text is unchanged.
-    assert fake.in_frames == [{"type": "text", "text": "a\x1b[20\x1b[201~1~b"}]
+    texts = [frame for frame in fake.in_frames if frame.get("type") == "text"]
+    assert texts == [{"type": "text", "text": "a\x1b[20\x1b[201~1~b"}]
 
 
 def test_send_text_validation_still_rejects_other_controls(client: AgentSockets, fake: FakeSession) -> None:
@@ -286,6 +302,7 @@ def test_run_command_does_not_press_enter_after_refusal(client: AgentSockets, fa
     with pytest.raises(AgentSocketError) as error:
         client.run_command("1", "line one\nline two", timeout_s=5)
     assert error.value.code == "paste-unavailable"
+    assert fake.wait_in(lambda frames: any(frame.get("type") == "snapshot" for frame in frames))
     kinds = [frame.get("type") for frame in fake.in_frames]
     assert kinds[:3] == ["lines", "text", "snapshot"], kinds
     assert not any(frame.get("key") == "enter" for frame in fake.in_frames)

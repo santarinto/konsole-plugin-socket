@@ -60,6 +60,8 @@ class FakeSession:
         self.frame_errors: dict[str, str] = {}
         # silent: frame types that are received but never answered.
         self.silent: set[str] = set()
+        # frame_delays: sleep before answering the next frame of a type.
+        self.frame_delays: dict[str, float] = {}
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._listeners: list[socket.socket] = []
@@ -159,6 +161,9 @@ class FakeSession:
                         if error is None:
                             error = self.frame_errors.pop(kind, None)
                         silent = kind in self.silent
+                        delay = self.frame_delays.pop(kind, 0.0)
+                    if delay:
+                        time.sleep(delay)
                     if error:
                         connection.sendall(encode({"type": "error", "code": error}))
                     elif silent:
