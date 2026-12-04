@@ -276,8 +276,12 @@ void AgentSocketsPlugin::ensureRenameAction(Konsole::SessionController *controll
         if (!guardedController || !guardedController->session()) {
             return;
         }
-        auto *bridge = _bridges.value(guardedController->session().data());
-        if (!bridge || !bridge->isStarted()) {
+        // The dialogs spin a nested event loop: the bridge, the controller or
+        // the session may disappear while they are open, so hold them guarded
+        // and re-check everything afterwards.
+        const QPointer<Konsole::Session> guardedSession(guardedController->session().data());
+        const QPointer<AgentSessionBridge> guardedBridge(_bridges.value(guardedSession.data()));
+        if (!guardedBridge || !guardedBridge->isStarted()) {
             return;
         }
         bool accepted = false;
@@ -285,17 +289,21 @@ void AgentSocketsPlugin::ensureRenameAction(Konsole::SessionController *controll
                                                   QStringLiteral("Agent sockets"),
                                                   QStringLiteral("Session name:"),
                                                   QLineEdit::Normal,
-                                                  bridge->sessionName(),
+                                                  guardedBridge->sessionName(),
                                                   &accepted);
-        if (!accepted) {
+        if (!accepted || !guardedController || !guardedSession || !guardedBridge) {
             return;
         }
-        if (!bridge->renameSession(name)) {
-            QMessageBox::warning(guardedController->view(),
-                                 QStringLiteral("Agent sockets"),
-                                 QStringLiteral("The session name must contain at least one letter or digit."));
+        if (_bridges.value(guardedSession.data()) != guardedBridge) {
+            return;
         }
-        updateActions(guardedController->session().data());
+        QString error;
+        if (!guardedBridge->renameSession(name, &error)) {
+            QMessageBox::warning(guardedController->view(), QStringLiteral("Agent sockets"), error);
+        }
+        if (guardedSession) {
+            updateActions(guardedSession.data());
+        }
     });
     connect(action, &QObject::destroyed, this, [this, guardedSession, action]() {
         if (guardedSession && _renameActions.contains(guardedSession.data())) {

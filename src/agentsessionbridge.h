@@ -41,7 +41,8 @@ public:
     void updateController(Konsole::SessionController *controller);
     void updateMetadata();
     /// Sets a user-chosen name (slugified, made unique among live sessions).
-    bool renameSession(const QString &name);
+    /// On failure the previous name is kept and ``error`` explains why.
+    bool renameSession(const QString &name, QString *error);
 
     QString directoryPath() const;
     QString sessionName() const;

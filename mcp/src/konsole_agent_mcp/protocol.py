@@ -324,6 +324,13 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def _entry_live(directory: Path, meta: dict[str, Any]) -> bool:
+    """Whether a discovery entry belongs to a running Konsole with both sockets."""
+    if not _pid_alive(int(meta.get("konsolePid", 0) or 0)):
+        return False
+    return all(_socket_ok(directory / channel) for channel in ("in", "out"))
+
+
 def _socket_ok(path: Path) -> bool:
     try:
         info = path.lstat()
@@ -424,6 +431,7 @@ class AgentSockets:
             if original.code != "not-found":
                 raise
             matches: list[Path] = []
+            name_matches: list[Path] = []
             for entry in self._entries():
                 try:
                     _check_owner(entry)
@@ -436,9 +444,14 @@ class AgentSockets:
                     str(meta.get("id", "")),
                     str(meta.get("sessionId", "")),
                     str(meta.get("instanceId", "")),
-                    str(meta.get("name", "")),
                 ):
                     matches.append(entry)
+                elif session == str(meta.get("name", "")) and _entry_live(entry, meta):
+                    # A name is not an identity: stale directories of a crashed
+                    # Konsole (which the plugin ignores when it picks a name)
+                    # must not turn a live name into an ambiguity.
+                    name_matches.append(entry)
+            matches = matches or name_matches
             if len(matches) > 1:
                 names = ", ".join(sorted(entry.name for entry in matches))
                 raise AgentSocketError(

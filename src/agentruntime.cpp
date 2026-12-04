@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QRegularExpression>
 #include <QUuid>
 
 #include <cerrno>
@@ -113,7 +114,20 @@ QString slugify(const QString &text, int maxLength)
             result.chop(1);
         }
     }
+    // "." and ".." are directory entries, not names.
+    if (result == QLatin1String(".") || result == QLatin1String("..")) {
+        return {};
+    }
     return result;
+}
+
+bool isReservedSessionName(const QString &name)
+{
+    static const QRegularExpression directoryName(QStringLiteral("^\\d+-\\d+$"));
+    static const QRegularExpression number(QStringLiteral("^\\d+$"));
+    static const QRegularExpression uuid(
+        QStringLiteral("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"));
+    return directoryName.match(name).hasMatch() || number.match(name).hasMatch() || uuid.match(name).hasMatch();
 }
 
 QString preferredSessionName(const QString &cwd, const QString &title)

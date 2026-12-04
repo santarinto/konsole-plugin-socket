@@ -659,25 +659,55 @@ bool AgentSessionBridge::writeMetadata(QString *error)
 
 QString AgentSessionBridge::chooseSessionName(Konsole::Session *session) const
 {
-    QString base = AgentRuntime::slugify(qEnvironmentVariable("KONSOLE_AGENT_SESSION_NAME"));
+    // The override comes from the session environment (Konsole profile or the
+    // environment Konsole was started with). An export inside the tab's shell
+    // is not visible here: the shell runs after Konsole built this list.
+    QString override;
+    if (session) {
+        const QString prefix = QStringLiteral("KONSOLE_AGENT_SESSION_NAME=");
+        for (const QString &entry : session->environment()) {
+            if (entry.startsWith(prefix)) {
+                override = entry.mid(prefix.size());
+                break;
+            }
+        }
+    }
+    if (override.isEmpty()) {
+        override = qEnvironmentVariable("KONSOLE_AGENT_SESSION_NAME");
+    }
+
+    QString base = AgentRuntime::slugify(override);
     if (base.isEmpty() && session) {
         base = AgentRuntime::preferredSessionName(session->currentWorkingDirectory(),
                                                    session->title(Konsole::Session::DisplayedTitleRole));
     }
-    if (base.isEmpty()) {
+    if (base.isEmpty() || AgentRuntime::isReservedSessionName(base)) {
         base = QStringLiteral("session");
     }
     return AgentRuntime::uniqueSessionName(_runtimeRoot, base, QFileInfo(_directoryPath).fileName());
 }
 
-bool AgentSessionBridge::renameSession(const QString &name)
+bool AgentSessionBridge::renameSession(const QString &name, QString *error)
 {
-    const QString base = AgentRuntime::slugify(name);
-    if (!_started || base.isEmpty()) {
+    if (!_started) {
+        *error = QStringLiteral("The session is not enabled.");
         return false;
     }
+    const QString base = AgentRuntime::slugify(name);
+    if (base.isEmpty()) {
+        *error = QStringLiteral("The name must contain at least one letter or digit, and must not be \".\" or \"..\".");
+        return false;
+    }
+    if (AgentRuntime::isReservedSessionName(base)) {
+        *error = QStringLiteral("\"%1\" looks like a session or instance id; pick a different name.").arg(base);
+        return false;
+    }
+    const QString previous = _sessionName;
     _sessionName = AgentRuntime::uniqueSessionName(_runtimeRoot, base, QFileInfo(_directoryPath).fileName());
-    updateMetadata();
+    if (!writeMetadata(error)) {
+        _sessionName = previous;
+        return false;
+    }
     return true;
 }
 

@@ -564,3 +564,31 @@ def test_resolve_detects_renamed_instance(runtime_dir: Path) -> None:
         assert error.value.code == "session-changed"
     finally:
         session.close()
+
+
+def test_resolve_name_ignores_stale_entry(runtime_dir: Path) -> None:
+    live = FakeSession(runtime_dir, "111-1", meta={"name": "project"})
+    stale = FakeSession(runtime_dir, "222-1", meta={"name": "project", "konsolePid": 2**31 - 1})
+    client = AgentSockets(root=runtime_dir / "konsole-agent")
+    try:
+        assert client.resolve("project").name == "111-1"
+    finally:
+        live.close()
+        stale.close()
+
+
+def test_resolve_id_still_sees_stale_entry(runtime_dir: Path) -> None:
+    # Only the name lookup filters stale entries; ids keep the old behavior.
+    stale = FakeSession(runtime_dir, "222-1", meta={"id": "legacy", "konsolePid": 2**31 - 1})
+    client = AgentSockets(root=runtime_dir / "konsole-agent")
+    try:
+        assert client.resolve("legacy").name == "222-1"
+    finally:
+        stale.close()
+
+
+def test_resolve_dot_name_is_invalid(client: AgentSockets, fake: FakeSession) -> None:
+    fake.update_meta(name="..")
+    with pytest.raises(AgentSocketError) as error:
+        client.resolve("..")
+    assert error.value.code == "bad-request"

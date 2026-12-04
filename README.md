@@ -65,8 +65,10 @@ Every enabled session also gets a human-readable `name` in `meta.json`, so an ag
 
 - the base is the last component of the working directory (`my-project`), else the slug of the terminal title, else `session`;
 - if another live session already uses that name, a numeric suffix is added (`my-project-2`, `my-project-3`);
-- the environment variable `KONSOLE_AGENT_SESSION_NAME` (slugified) overrides the base, which makes a name survive Konsole restarts when it is exported from the shell profile or a project environment;
-- the "Rename Agent session…" context menu item changes the name of a running session. The new name is written to `meta.json` immediately.
+- the environment variable `KONSOLE_AGENT_SESSION_NAME` (slugified) overrides the base. It is read from the session environment, that is a Konsole profile or the environment Konsole itself was started with; an export inside the tab's shell is not visible to the plugin. The value applies to every tab that inherits it, and the numeric suffix still keeps the names unique;
+- the "Rename Agent session…" context menu item changes the name of a running session. The new name is written to `meta.json` immediately; if the write fails the old name is kept and the error is shown.
+
+A name that would shadow an identity is never used: a `<pid>-<id>` directory name, a bare number or a UUID is replaced by `session` for an automatic name, and a manual rename is refused with an explanation. Otherwise a client that resolves the directory name first could address the wrong tab.
 
 A name is assigned when the sockets are enabled and stays stable: renaming the tab or changing the directory does not rename it, and a restart assigns a fresh name from the current directory. The name is best effort across Konsole processes that start at the same instant; the MCP server refuses an ambiguous name instead of guessing. `list_sessions` returns it, and every MCP tool accepts it as `session` next to the directory name, the path, the session id and the `instanceId`.
 

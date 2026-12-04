@@ -13,9 +13,12 @@ built against; see README.
 
 - Human-readable, unique session names: `meta.json` carries `name`, derived
   from the working directory (or the title), with a numeric suffix on
-  collision, an override through `KONSOLE_AGENT_SESSION_NAME` and a
-  "Rename Agent session…" context menu item. The MCP server returns the name in
-  `list_sessions` and accepts it wherever a session is addressed.
+  collision, an override through `KONSOLE_AGENT_SESSION_NAME` (read from the
+  session environment, not from the shell inside the tab) and a
+  "Rename Agent session…" context menu item that rolls back on a failed write.
+  Names that shadow a directory name, a session id or an instance id are
+  refused. The MCP server returns the name in `list_sessions` and accepts it
+  wherever a session is addressed, ignoring stale directories for name lookups.
 
 - Multi-line text input: `text` frames accept newlines and are delivered as one
   bracketed paste (`ESC[200~ ... ESC[201~`) when the application enabled it

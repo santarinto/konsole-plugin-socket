@@ -20,6 +20,7 @@ private Q_SLOTS:
     void sessionDirectoryName();
     void instanceIdentity();
     void slugify();
+    void reservedSessionName();
     void preferredSessionName();
     void uniqueSessionName();
     void ensureRoot();
@@ -70,6 +71,21 @@ void AgentRuntimeTest::slugify()
     QCOMPARE(AgentRuntime::slugify(QStringLiteral("abcdef"), 4), QStringLiteral("abcd"));
     QCOMPARE(AgentRuntime::slugify(QStringLiteral("abc---def"), 5), QStringLiteral("abc-d"));
     QCOMPARE(AgentRuntime::slugify(QStringLiteral("abcd---ef"), 5), QStringLiteral("abcd"));
+    // "." and ".." are directory entries, never session names.
+    QCOMPARE(AgentRuntime::slugify(QStringLiteral(".")), QString());
+    QCOMPARE(AgentRuntime::slugify(QStringLiteral("..")), QString());
+}
+
+void AgentRuntimeTest::reservedSessionName()
+{
+    // Directory names, session ids and instance ids share the lookup space.
+    QVERIFY(AgentRuntime::isReservedSessionName(QStringLiteral("1234-1")));
+    QVERIFY(AgentRuntime::isReservedSessionName(QStringLiteral("7")));
+    QVERIFY(AgentRuntime::isReservedSessionName(QStringLiteral("6f1d2c3b-4a5e-6f70-8192-a3b4c5d6e7f8")));
+    QVERIFY(!AgentRuntime::isReservedSessionName(QStringLiteral("my-project")));
+    QVERIFY(!AgentRuntime::isReservedSessionName(QStringLiteral("my-project-2")));
+    QVERIFY(!AgentRuntime::isReservedSessionName(QStringLiteral("1234-1-2")));
+    QVERIFY(!AgentRuntime::isReservedSessionName(QStringLiteral("session")));
 }
 
 void AgentRuntimeTest::preferredSessionName()
