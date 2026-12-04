@@ -84,6 +84,76 @@ ROOT="$XDG_RUNTIME_DIR/konsole-agent/1" examples/socat.sh "echo hello"
 
 Python-клиент читает начальный `snapshot` из `out` и умеет отправить shell-команду в `in` как `text` + `key:enter`. socat-хелпер делает то же через `socat`. Оба проверяются в `qa/examples-xvfb.sh`.
 
+## MCP-сервер
+
+`mcp/` — stdio-сервер [MCP](https://modelcontextprotocol.io), через который ИИ-агент управляет вкладками Konsole с включёнными Agent sockets. Написан на Python (3.11+) и управляется через `uv`; использует официальный SDK `mcp` и не линкуется и не импортирует Konsole — только протокол сокетов, описанный в этом README.
+
+```sh
+uv sync --project mcp
+uv run --project mcp konsole-agent-mcp
+```
+
+Инструменты:
+
+- `list_sessions` — обходит `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` и возвращает id, заголовок, cwd, размер терминала и отвечает ли сокет `out`; устаревшие каталоги помечаются с причиной.
+- `read_screen(session)` — читает текущий `snapshot` из `out`.
+- `send_text(session, text, enter=false)` — вводит текст через `in`. Управляющие символы плагин отвергает, многострочный текст отправляется построчно с Enter между строками.
+- `send_key(session, key)` — нажимает одну именованную клавишу через `in`; `ctrl-c`, `ctrl-d` и `ctrl-z` никогда не отправляются неявно.
+- `run_command(session, command, timeout_s)` — отправляет команду с Enter и включает поток lines, затем ждёт событие `finished` от shell integration, кадр тишины или период тишины. В результате указано, как определено завершение (`event`, `silence` или `timeout`), и новый вывод.
+- `wait_for(session, pattern|silence, timeout_s)` — ждёт регулярное выражение на экране или тишину в течение `quiet_s`.
+- `tail_lines(session, n)` — ненадолго включает поток lines и возвращает последние `n` строк, с запасным вариантом из видимого snapshot.
+
+`session` — имя каталога обнаружения (например `1`), его полный путь или id из `meta.json`.
+
+Сервер открывает только сессии текущего uid под runtime-корнем, проверяет, что путь не выходит за его пределы, и никогда не создаёт сессии или вкладки. Ответы ограничены (200 000 символов, 2 000 строк) и помечаются при обрезке.
+
+Подключение клиента (используйте абсолютный путь к `mcp/`: клиенты запускают сервер из своего рабочего каталога):
+
+`.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "konsole": {
+      "command": "uv",
+      "args": ["run", "--project", "/absolute/path/to/konsole-plugin-socket/mcp", "konsole-agent-mcp"]
+    }
+  }
+}
+```
+
+opencode (`opencode.json`):
+
+```json
+{
+  "mcp": {
+    "konsole": {
+      "type": "local",
+      "command": ["uv", "run", "--project", "/absolute/path/to/konsole-plugin-socket/mcp", "konsole-agent-mcp"],
+      "enabled": true
+    }
+  }
+}
+```
+
+ZCode (`~/.zcode/cli/config.json`, или `.zcode/config.json` для одного workspace):
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "konsole": {
+        "type": "stdio",
+        "command": "uv",
+        "args": ["run", "--project", "/absolute/path/to/konsole-plugin-socket/mcp", "konsole-agent-mcp"]
+      }
+    }
+  }
+}
+```
+
+`uv` должен быть в `PATH`. Если `XDG_RUNTIME_DIR` не задан, сервер и плагин используют `/run/user/<uid>`.
+
 ## Безопасность
 
 Сокеты опираются на файловые права, а не на аутентификацию. Корень runtime и каталог каждой сессии имеют права `0700`, `in`, `out` и `meta.json` — `0600`, владелец — пользователь, запустивший Konsole. Любой процесс того же пользователя (включая любого запущенного им агента) может подключиться, читать экран и вводить текст в сессию; различить их невозможно, и это не граница привилегий. Не полагайтесь на сокеты как на изоляцию недоверенного кода: запускайте его от другого пользователя или в песочнице. Кадры из терминала (особенно command-события `OSC 777`/`OSC 133`) — недоверенные подсказки программы, работающей в сессии.
@@ -128,7 +198,7 @@ ctest --test-dir build-tests --output-on-failure
 
 ## QA
 
-`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, combining-символы, scrollback, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. `qa/repro-drag-close.sh` проверяет закрытие split через GUI-кнопку, cross-window drag вкладки со split-view и последовательное закрытие сессий. `qa/readiness-xvfb.sh` проверяет отсутствие runtime-каталога и сокета `err` до и после enable, ввод через `xdotool`, update при прокрутке с изоляцией второй сессии, wire-ошибки `bad-request`/`unknown-key`, `busy` второго писателя, конкурентное чтение целого `meta.json` при title/cwd/resize, подметание мёртвого PID после `kill -9` и отказ загрузчика при несовпадении версии плагина. `qa/command-xvfb.sh` проверяет command-кадры: lifecycle OSC 777, fallback OSC 133 без выдуманного exit code, `silence` вместо `finished`, отсутствие выдуманного состояния у нового читателя и неизменность monitor-настроек. `qa/copy-path-xvfb.sh` проверяет пункт меню «Copy socket path»: он доступен при включённых сокетах, вставка `ctrl+shift+v` даёт точный путь без лишних пробелов, после выключения пункт исчезает, а `in`/`out` продолжают работать. `qa/lines-xvfb.sh` проверяет поток lines: упорядоченные строки без дублей, новый читатель без старой history, `gap`+`update` при resize/clear/alternate screen и пересинхронизацию медленного клиента без блокировки GUI. `qa/examples-xvfb.sh` запускает клиентов из `examples/` на живой сессии.
+`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, combining-символы, scrollback, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. `qa/repro-drag-close.sh` проверяет закрытие split через GUI-кнопку, cross-window drag вкладки со split-view и последовательное закрытие сессий. `qa/readiness-xvfb.sh` проверяет отсутствие runtime-каталога и сокета `err` до и после enable, ввод через `xdotool`, update при прокрутке с изоляцией второй сессии, wire-ошибки `bad-request`/`unknown-key`, `busy` второго писателя, конкурентное чтение целого `meta.json` при title/cwd/resize, подметание мёртвого PID после `kill -9` и отказ загрузчика при несовпадении версии плагина. `qa/command-xvfb.sh` проверяет command-кадры: lifecycle OSC 777, fallback OSC 133 без выдуманного exit code, `silence` вместо `finished`, отсутствие выдуманного состояния у нового читателя и неизменность monitor-настроек. `qa/copy-path-xvfb.sh` проверяет пункт меню «Copy socket path»: он доступен при включённых сокетах, вставка `ctrl+shift+v` даёт точный путь без лишних пробелов, после выключения пункт исчезает, а `in`/`out` продолжают работать. `qa/lines-xvfb.sh` проверяет поток lines: упорядоченные строки без дублей, новый читатель без старой history, `gap`+`update` при resize/clear/alternate screen и пересинхронизацию медленного клиента без блокировки GUI. `qa/examples-xvfb.sh` запускает клиентов из `examples/` на живой сессии. `qa/mcp-xvfb.sh` запускает MCP-сервер из `mcp/` на живой сессии: обнаружение, снимок экрана, `run_command`, `wait_for`, `tail_lines`, явный `ctrl-c`, неизвестную клавишу, MCP stdio и отсутствие предупреждения о KPlugin id.
 
 Нужны Xvfb, xdotool, xwininfo, socat, qdbus6, dbus-run-session, python3, vim, ImageMagick и tesseract с языками `rus` и `eng`. Пункт «Agent sockets» выбирается в контекстном меню по тексту: harness снимает скриншот меню, увеличивает его и находит пункт через OCR, поэтому состав меню не влияет на выбор. `QA_BUILD_DIR` обязателен в plugin-режиме; harness печатает путь, mtime и SHA-256 загруженного плагина и отклоняет `.so`, собранный раньше последнего коммита в `src/`:
 
@@ -140,6 +210,7 @@ QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/command-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/copy-path-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/lines-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/examples-xvfb.sh
+QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/mcp-xvfb.sh
 ```
 
 `QA_RUNS` по умолчанию равен 3. Каждый прогон получает отдельный Xvfb-дисплей, `dbus-run-session` и временные `HOME`/`XDG_*_HOME`; security-sensitive D-Bus API включается только во временном `konsolerc`. Обнаружение тестового сервиса на пользовательской шине делает прогон красным.

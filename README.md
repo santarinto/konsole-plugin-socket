@@ -87,6 +87,76 @@ ROOT="$XDG_RUNTIME_DIR/konsole-agent/1" examples/socat.sh "echo hello"
 
 The Python client reads the initial `snapshot` from `out` and can send a shell command to `in` as `text` + `key:enter`. The socat helper does the same with `socat`. Both are exercised by `qa/examples-xvfb.sh`.
 
+## MCP server
+
+`mcp/` is a stdio [MCP](https://modelcontextprotocol.io) server that lets an AI agent drive Konsole tabs with Agent sockets enabled. It is written in Python (3.11+) and managed with `uv`; it uses the official `mcp` SDK and never links or imports Konsole, only the socket protocol described in this README.
+
+```sh
+uv sync --project mcp
+uv run --project mcp konsole-agent-mcp
+```
+
+Tools:
+
+- `list_sessions` - walks `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` and returns id, title, cwd, terminal size and whether the `out` socket answers; stale directories are marked with a reason.
+- `read_screen(session)` - reads the current `snapshot` from `out`.
+- `send_text(session, text, enter=false)` - types text through `in`. Control characters are rejected by the plugin, and multi-line text is sent line by line with Enter between lines.
+- `send_key(session, key)` - presses one named key through `in`; `ctrl-c`, `ctrl-d` and `ctrl-z` are never sent implicitly.
+- `run_command(session, command, timeout_s)` - sends a command plus Enter and enables the lines stream, then waits for a shell-integration `finished` event, a silence frame or a quiet period. The result names how completion was detected (`event`, `silence` or `timeout`) and includes the new output.
+- `wait_for(session, pattern|silence, timeout_s)` - waits for a regular expression on screen, or until output has been quiet for `quiet_s`.
+- `tail_lines(session, n)` - enables the lines stream briefly and returns the last `n` lines, falling back to the visible snapshot.
+
+`session` is the discovery directory name (for example `1`), its full path, or the id from `meta.json`.
+
+The server only opens sessions of the current uid under the runtime root, validates that no path escapes it, and never creates sessions or tabs. Responses are capped (200 000 characters, 2 000 lines) and marked when truncated.
+
+Client configuration (use an absolute path to `mcp/`; clients start the server from their own working directory):
+
+`.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "konsole": {
+      "command": "uv",
+      "args": ["run", "--project", "/absolute/path/to/konsole-plugin-socket/mcp", "konsole-agent-mcp"]
+    }
+  }
+}
+```
+
+opencode (`opencode.json`):
+
+```json
+{
+  "mcp": {
+    "konsole": {
+      "type": "local",
+      "command": ["uv", "run", "--project", "/absolute/path/to/konsole-plugin-socket/mcp", "konsole-agent-mcp"],
+      "enabled": true
+    }
+  }
+}
+```
+
+ZCode (`~/.zcode/cli/config.json`, or `.zcode/config.json` for one workspace):
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "konsole": {
+        "type": "stdio",
+        "command": "uv",
+        "args": ["run", "--project", "/absolute/path/to/konsole-plugin-socket/mcp", "konsole-agent-mcp"]
+      }
+    }
+  }
+}
+```
+
+`uv` must be on `PATH`. When `XDG_RUNTIME_DIR` is unset, the server and the plugin both use `/run/user/<uid>`.
+
 ## Security
 
 The sockets rely on filesystem permissions, not authentication. The runtime root and each session directory are `0700`, `in`, `out` and `meta.json` are `0600`, all owned by the user running Konsole. Any process of the same user (including any agent the user starts) can connect, read the screen and type into the session; there is no capability to distinguish them, and no privilege boundary is intended. Do not rely on these sockets to contain untrusted code: run untrusted programs as another user or in a sandbox. Frames from the terminal (`OSC 777`/`OSC 133` command events in particular) are untrusted hints produced by whatever program runs in the session.
@@ -131,7 +201,7 @@ ctest --test-dir build-tests --output-on-failure
 
 ## QA
 
-`qa/stock-konsole-xvfb.sh` starts stock Konsole on a separate Xvfb and checks a new tab, split-session isolation, detach, `in:text/key/snapshot`, the initial `out:snapshot` (two readers, trailing spaces, Unicode, combining characters, scrollback, alternate-screen vim and the last focused view), `bye` and runtime directory cleanup. `qa/repro-drag-close.sh` checks closing a split through the GUI button, cross-window tab drag with split view, and sequential session closing. `qa/readiness-xvfb.sh` checks that the runtime directory and the `err` socket are absent before and after enable, `xdotool` input, an update on scroll with a second session staying isolated, wire errors `bad-request`/`unknown-key`, a `busy` second writer, concurrent reads of a whole `meta.json` during title/cwd/resize, stale-PID sweeping after `kill -9`, and a loader refusal on a plugin version mismatch. `qa/command-xvfb.sh` checks command frames: the OSC 777 lifecycle, the OSC 133 fallback without an invented exit code, `silence` instead of `finished`, no invented state for a new reader, and unchanged monitor settings. `qa/copy-path-xvfb.sh` checks the "Copy socket path" menu item: it is available while sockets are enabled, pasting with `ctrl+shift+v` yields the exact path without extra whitespace, the item disappears after disabling, and `in`/`out` keep working. `qa/lines-xvfb.sh` checks the lines stream: ordered lines without duplicates, a new reader without old history, `gap`+`update` on resize/clear/alternate screen, and slow-client resync without blocking the GUI. `qa/examples-xvfb.sh` runs the clients from `examples/` against a live session.
+`qa/stock-konsole-xvfb.sh` starts stock Konsole on a separate Xvfb and checks a new tab, split-session isolation, detach, `in:text/key/snapshot`, the initial `out:snapshot` (two readers, trailing spaces, Unicode, combining characters, scrollback, alternate-screen vim and the last focused view), `bye` and runtime directory cleanup. `qa/repro-drag-close.sh` checks closing a split through the GUI button, cross-window tab drag with split view, and sequential session closing. `qa/readiness-xvfb.sh` checks that the runtime directory and the `err` socket are absent before and after enable, `xdotool` input, an update on scroll with a second session staying isolated, wire errors `bad-request`/`unknown-key`, a `busy` second writer, concurrent reads of a whole `meta.json` during title/cwd/resize, stale-PID sweeping after `kill -9`, and a loader refusal on a plugin version mismatch. `qa/command-xvfb.sh` checks command frames: the OSC 777 lifecycle, the OSC 133 fallback without an invented exit code, `silence` instead of `finished`, no invented state for a new reader, and unchanged monitor settings. `qa/copy-path-xvfb.sh` checks the "Copy socket path" menu item: it is available while sockets are enabled, pasting with `ctrl+shift+v` yields the exact path without extra whitespace, the item disappears after disabling, and `in`/`out` keep working. `qa/lines-xvfb.sh` checks the lines stream: ordered lines without duplicates, a new reader without old history, `gap`+`update` on resize/clear/alternate screen, and slow-client resync without blocking the GUI. `qa/examples-xvfb.sh` runs the clients from `examples/` against a live session. `qa/mcp-xvfb.sh` runs the MCP server from `mcp/` against a live session: discovery, screen snapshot, `run_command`, `wait_for`, `tail_lines`, explicit `ctrl-c`, an unknown key, MCP stdio, and the absence of a KPlugin id warning.
 
 You need Xvfb, xdotool, xwininfo, socat, qdbus6, dbus-run-session, python3, vim, ImageMagick and tesseract with the `rus` and `eng` languages. The "Agent sockets" item is selected by text in the context menu: the harness screenshots the menu, scales it up and finds the item with OCR, so the menu composition does not affect the choice. `QA_BUILD_DIR` is mandatory in plugin mode; the harness prints the path, mtime and SHA-256 of the loaded plugin and rejects a `.so` built before the latest commit under `src/`.
 
@@ -143,6 +213,7 @@ QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/command-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/copy-path-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/lines-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/examples-xvfb.sh
+QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/mcp-xvfb.sh
 ```
 
 `QA_RUNS` defaults to 3. Every run gets its own Xvfb display, `dbus-run-session` and temporary `HOME`/`XDG_*_HOME`; the security-sensitive D-Bus API is enabled only in a temporary `konsolerc`. Finding the test service on the user bus makes a run fail.

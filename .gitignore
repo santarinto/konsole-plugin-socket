@@ -5,6 +5,8 @@
 /.kimi-code/
 /.mcp.json
 __pycache__/
+.venv/
+.pytest_cache/
 
 # local investigation artifacts (not for publication)
 /konsole-bt.txt

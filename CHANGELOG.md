@@ -9,6 +9,20 @@ built against; see README.
 
 ## [Unreleased]
 
+### Added
+
+- MCP (stdio) server in `mcp/` (Python, `uv`, official `mcp` SDK) with
+  `list_sessions`, `read_screen`, `send_text`, `send_key`, `run_command`,
+  `wait_for` and `tail_lines` tools.
+- Unit tests for the MCP protocol against a fake socket session, an Xvfb
+  integration scenario `qa/mcp-xvfb.sh`, and MCP setup examples for `.mcp.json`,
+  opencode and ZCode in both READMEs.
+
+### Changed
+
+- Removed the explicit `Id` from `KPlugin` metadata: the plugin id now follows
+  the metadata file name, so kf.coreaddons no longer warns about a mismatch.
+
 ## [1.0.1] - 2026-12-04
 
 ### Changed

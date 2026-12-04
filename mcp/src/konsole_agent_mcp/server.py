@@ -1,0 +1,121 @@
+# SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""MCP (stdio) server for Konsole Agent Sockets."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from .protocol import AgentSocketError, AgentSockets
+
+server = MCPServer(
+    "konsole-agent-sockets",
+    version="0.1.0",
+    instructions=(
+        "Drive Konsole tabs that have Agent sockets enabled. Sessions are discovered "
+        "under $XDG_RUNTIME_DIR/konsole-agent. This server never creates tabs or sessions."
+    ),
+)
+_client = AgentSockets()
+
+
+def _call(function: Any, *args: Any, **kwargs: Any) -> Any:
+    try:
+        return function(*args, **kwargs)
+    except AgentSocketError as error:
+        raise ToolError(f"{error.code}: {error.message}") from error
+
+
+@server.tool()
+def list_sessions() -> list[dict[str, Any]]:
+    """List Konsole sessions with Agent sockets enabled.
+
+    Each entry carries the discovery directory name, id, title, cwd, terminal
+    size, whether the out socket answers, and a stale marker with a reason for
+    directories whose Konsole process or sockets are gone.
+    """
+    return _call(_client.list_sessions)
+
+
+@server.tool()
+def read_screen(session: str) -> dict[str, Any]:
+    """Read the visible screen of a session as a snapshot.
+
+    `session` is the discovery directory name (for example "1"), its full path,
+    or the id from meta.json. Returns columns, rows, buffer, cursor, seq, epoch
+    and the visible lines.
+    """
+    return _call(_client.read_screen, session)
+
+
+@server.tool()
+def send_text(session: str, text: str, enter: bool = False) -> dict[str, Any]:
+    """Type text into a session.
+
+    Control characters are rejected by the plugin; multi-line text is sent line
+    by line with Enter between lines. With `enter` true (or a trailing newline)
+    the last line is submitted too.
+    """
+    return _call(_client.send_text, session, text, enter)
+
+
+@server.tool()
+def send_key(session: str, key: str) -> dict[str, Any]:
+    """Press one named key in a session.
+
+    Valid keys: enter, tab, escape, backspace, up, down, left, right, home, end,
+    pageup, pagedown, ctrl-c, ctrl-d, ctrl-z. Ctrl-c/ctrl-d/ctrl-z are sent only
+    when explicitly requested here.
+    """
+    return _call(_client.send_key, session, key)
+
+
+@server.tool()
+def run_command(session: str, command: str, timeout_s: float = 30.0) -> dict[str, Any]:
+    """Run a shell command and return its new output.
+
+    Sends `command` plus Enter, then waits for a shell-integration command
+    finished event (OSC 133/777), a silence frame, or the timeout. The result
+    names how completion was detected and includes status/exitCode when the
+    terminal supplied them. Output comes from the lines stream.
+    """
+    return _call(_client.run_command, session, command, timeout_s)
+
+
+@server.tool()
+def wait_for(
+    session: str,
+    pattern: str | None = None,
+    silence: bool = False,
+    timeout_s: float = 30.0,
+    quiet_s: float = 1.0,
+) -> dict[str, Any]:
+    """Wait until a regular expression appears on screen, or until output is quiet.
+
+    Pass exactly one of `pattern` or `silence`. With `silence`, waits until no
+    frame arrives for `quiet_s` seconds. Returns matched/reason/elapsed_s and the
+    matching line when there is one.
+    """
+    return _call(_client.wait_for, session, pattern, silence, timeout_s, quiet_s)
+
+
+@server.tool()
+def tail_lines(session: str, n: int = 20) -> dict[str, Any]:
+    """Return the last n lines of a session.
+
+    Enables the lines stream briefly, collects new completed lines, disables it
+    again, and falls back to the visible snapshot when no lines arrive. Output is
+    capped and marked as truncated when it exceeds the response limit.
+    """
+    return _call(_client.tail_lines, session, n)
+
+
+def main() -> None:
+    server.run()
+
+
+if __name__ == "__main__":
+    main()

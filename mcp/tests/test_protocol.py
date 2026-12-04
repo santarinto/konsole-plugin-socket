@@ -1,0 +1,245 @@
+# SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from konsole_agent_mcp.protocol import (
+    MAX_RESPONSE_CHARS,
+    AgentSocketError,
+    AgentSockets,
+)
+
+from fake_session import FakeSession, snapshot_frame
+
+
+@pytest.fixture
+def runtime_dir(tmp_path: Path) -> Path:
+    return tmp_path
+
+
+@pytest.fixture
+def fake(runtime_dir: Path):
+    session = FakeSession(runtime_dir)
+    yield session
+    session.close()
+
+
+@pytest.fixture
+def client(runtime_dir: Path) -> AgentSockets:
+    return AgentSockets(root=runtime_dir / "konsole-agent")
+
+
+def test_list_sessions_live_and_stale(client: AgentSockets, fake: FakeSession, runtime_dir: Path) -> None:
+    stale = runtime_dir / "konsole-agent" / "2"
+    stale.mkdir()
+    dead = FakeSession(runtime_dir, "3", meta={"konsolePid": 2**31 - 1})
+    try:
+        sessions = client.list_sessions()
+        by_name = {entry["session"]: entry for entry in sessions}
+        assert by_name["1"]["live"] is True
+        assert by_name["1"]["stale"] is False
+        assert by_name["1"]["title"] == "fake shell"
+        assert by_name["1"]["columns"] == 80
+        assert by_name["2"]["stale"] is True
+        assert "meta.json" in by_name["2"]["reason"]
+        assert by_name["3"]["stale"] is True
+        assert "Konsole process" in by_name["3"]["reason"]
+    finally:
+        dead.close()
+
+
+def test_read_screen(client: AgentSockets, fake: FakeSession) -> None:
+    fake.snapshot = snapshot_frame(["one", "two"], columns=20, rows=2, buffer="primary")
+    result = client.read_screen("1")
+    assert result["columns"] == 20
+    assert result["rows"] == 2
+    assert result["lines"] == ["one", "two"]
+    assert result["cursor"] == {"row": 1, "column": 0}
+
+
+def test_read_screen_truncates(client: AgentSockets, fake: FakeSession) -> None:
+    fake.snapshot = snapshot_frame(["x" * (MAX_RESPONSE_CHARS + 50)], rows=1)
+    result = client.read_screen("1")
+    assert result["truncated"] is True
+    assert "truncated" in result["lines"][-1]
+
+
+def test_send_text_multiline(client: AgentSockets, fake: FakeSession) -> None:
+    result = client.send_text("1", "echo one\necho two")
+    assert result["enter"] is False
+    assert fake.wait_in(lambda frames: len(frames) >= 3)
+    assert fake.in_frames == [
+        {"type": "text", "text": "echo one"},
+        {"type": "key", "key": "enter"},
+        {"type": "text", "text": "echo two"},
+    ]
+
+
+def test_send_text_multiline_with_enter(client: AgentSockets, fake: FakeSession) -> None:
+    client.send_text("1", "a\nb\n", enter=False)
+    assert fake.wait_in(lambda frames: len(frames) >= 4)
+    assert [frame.get("key", frame.get("text")) for frame in fake.in_frames] == [
+        "a",
+        "enter",
+        "b",
+        "enter",
+    ]
+
+
+def test_send_text_rejects_control_characters(client: AgentSockets, fake: FakeSession) -> None:
+    with pytest.raises(AgentSocketError) as error:
+        client.send_text("1", "a\tb")
+    assert error.value.code == "bad-request"
+    assert fake.in_frames == []
+
+
+def test_send_key_known_and_unknown(client: AgentSockets, fake: FakeSession) -> None:
+    client.send_key("1", "ctrl-c")
+    assert fake.wait_in(lambda frames: frames == [{"type": "key", "key": "ctrl-c"}])
+    with pytest.raises(AgentSocketError) as error:
+        client.send_key("1", "f13")
+    assert error.value.code == "unknown-key"
+
+
+def test_busy_in_socket(runtime_dir: Path) -> None:
+    session = FakeSession(runtime_dir, busy=True)
+    client = AgentSockets(root=runtime_dir / "konsole-agent")
+    try:
+        with pytest.raises(AgentSocketError) as error:
+            client.send_text("1", "hello")
+        assert error.value.code == "busy"
+    finally:
+        session.close()
+
+
+def test_bad_request_from_plugin(client: AgentSockets, fake: FakeSession) -> None:
+    fake.error_frames.append("bad-request")
+    with pytest.raises(AgentSocketError) as error:
+        client.send_text("1", "hello")
+    assert error.value.code == "bad-request"
+
+
+def test_run_command_event(client: AgentSockets, fake: FakeSession) -> None:
+    def feed() -> None:
+        assert fake.wait_in(lambda frames: any(frame.get("type") == "text" for frame in frames))
+        fake.push_out(
+            {
+                "type": "lines",
+                "epoch": 1,
+                "lines": [{"index": 100, "text": "hello", "wrapped": False}],
+            }
+        )
+        fake.push_out(
+            {
+                "type": "command",
+                "source": "osc133",
+                "event": "finished",
+                "commandId": 7,
+                "status": "unknown",
+                "exitCode": None,
+            }
+        )
+
+    thread = threading.Thread(target=feed)
+    thread.start()
+    result = client.run_command("1", "echo hello", timeout_s=5)
+    thread.join()
+    assert result["completion"] == "event"
+    assert result["output"] == "hello"
+    assert result["commandId"] == 7
+    assert any(frame.get("type") == "lines" for frame in fake.in_frames)
+
+
+def test_run_command_silence(client: AgentSockets, fake: FakeSession) -> None:
+    started = time.monotonic()
+    result = client.run_command("1", "true", timeout_s=2)
+    assert result["completion"] == "silence"
+    assert time.monotonic() - started < 2
+
+
+def test_wait_for_pattern(client: AgentSockets, fake: FakeSession) -> None:
+    def feed() -> None:
+        time.sleep(0.1)
+        fake.push_out({"type": "update", "columns": 80, "rows": 2, "lines": ["ready> "], "cursor": None})
+
+    thread = threading.Thread(target=feed)
+    thread.start()
+    result = client.wait_for("1", pattern=r"ready>", timeout_s=3)
+    thread.join()
+    assert result["matched"] is True
+    assert result["line"] == "ready> "
+
+
+def test_wait_for_silence(client: AgentSockets, fake: FakeSession) -> None:
+    result = client.wait_for("1", silence=True, timeout_s=2, quiet_s=0.2)
+    assert result["matched"] is True
+    assert result["reason"] == "silence"
+
+
+def test_wait_for_requires_one_mode(client: AgentSockets, fake: FakeSession) -> None:
+    with pytest.raises(AgentSocketError):
+        client.wait_for("1")
+    with pytest.raises(AgentSocketError):
+        client.wait_for("1", pattern="x", silence=True)
+
+
+def test_tail_lines(client: AgentSockets, fake: FakeSession) -> None:
+    fake.snapshot = snapshot_frame(["old", "visible"], rows=2)
+
+    def feed() -> None:
+        assert fake.wait_in(lambda frames: any(frame.get("type") == "lines" for frame in frames))
+        fake.push_out(
+            {
+                "type": "lines",
+                "epoch": 1,
+                "lines": [
+                    {"index": 100, "text": "fresh one", "wrapped": False},
+                    {"index": 101, "text": "fresh two", "wrapped": False},
+                ],
+            }
+        )
+
+    thread = threading.Thread(target=feed)
+    thread.start()
+    result = client.tail_lines("1", n=3, grace_s=1)
+    thread.join()
+    assert result["lines"][-2:] == ["fresh one", "fresh two"]
+    assert result["source"] == "lines"
+
+
+def test_resolve_by_id_and_path(client: AgentSockets, fake: FakeSession) -> None:
+    assert client.resolve("session-1").name == "1"
+    assert client.resolve(str(fake.directory)).name == "1"
+
+
+def test_symlink_session_is_forbidden(client: AgentSockets, fake: FakeSession, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = fake.root / "evil"
+    link.symlink_to(outside)
+    with pytest.raises(AgentSocketError) as error:
+        client.resolve("evil")
+    assert error.value.code == "forbidden"
+
+
+def test_path_outside_root_is_forbidden(client: AgentSockets, fake: FakeSession, tmp_path: Path) -> None:
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    with pytest.raises(AgentSocketError) as error:
+        client.resolve(str(outside))
+    assert error.value.code == "forbidden"
+
+
+def test_invalid_meta_is_stale(client: AgentSockets, fake: FakeSession) -> None:
+    (fake.directory / "meta.json").write_text("{not json")
+    sessions = client.list_sessions()
+    by_name = {entry["session"]: entry for entry in sessions}
+    assert by_name["1"]["stale"] is True
+    assert "valid JSON" in by_name["1"]["reason"]

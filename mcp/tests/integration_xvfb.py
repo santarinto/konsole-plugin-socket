@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Integration check of the MCP server against a live Konsole session.
+
+Run under qa/mcp-xvfb.sh with the plugin loaded and Agent sockets enabled.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import time
+from pathlib import Path
+
+from konsole_agent_mcp.protocol import AgentSocketError, AgentSockets
+
+
+def check(condition: bool, message: str) -> None:
+    if not condition:
+        raise SystemExit(f"MCP integration failed: {message}")
+
+
+def direct_checks(root: Path) -> None:
+    client = AgentSockets(root=root)
+    before = {entry.name for entry in root.iterdir()}
+    sessions = client.list_sessions()
+    session = next((entry for entry in sessions if entry["session"] == "1"), None)
+    check(session is not None, f"session 1 is not listed: {sessions}")
+    check(session["live"] is True, f"session 1 is not live: {session}")
+
+    screen = client.read_screen("1")
+    check(int(screen["columns"] or 0) > 0, f"read_screen returned no size: {screen}")
+
+    marker = f"MCP-DIRECT-{time.time_ns()}"
+    result = client.run_command("1", f"echo {marker}", timeout_s=10)
+    check(marker in result["output"], f"run_command output misses {marker}: {result}")
+    check(result["completion"] in ("event", "silence"), f"unexpected completion: {result}")
+
+    waited = client.wait_for("1", pattern=marker, timeout_s=3)
+    check(waited["matched"] is True, f"wait_for did not find {marker}: {waited}")
+
+    tail = client.tail_lines("1", n=5)
+    check(bool(tail["lines"]), f"tail_lines returned nothing: {tail}")
+
+    try:
+        client.send_key("1", "f13")
+    except AgentSocketError as error:
+        check(error.code == "unknown-key", f"unexpected unknown-key error: {error}")
+    else:
+        raise SystemExit("MCP integration failed: send_key accepted f13")
+
+    client.send_text("1", "sleep 30", enter=True)
+    time.sleep(0.3)
+    client.send_key("1", "ctrl-c")
+    after = client.run_command("1", "echo AFTER-CTRL-C", timeout_s=10)
+    check("AFTER-CTRL-C" in after["output"], f"ctrl-c did not return the shell: {after}")
+
+    after_dirs = {entry.name for entry in root.iterdir()}
+    check(before == after_dirs, f"the MCP client created or removed sessions: {before} -> {after_dirs}")
+
+
+async def mcp_checks(root: Path) -> None:
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    parameters = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "konsole_agent_mcp.server"],
+        env={"XDG_RUNTIME_DIR": str(root.parent)},
+    )
+    async with stdio_client(parameters) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            tools = await session.list_tools()
+            names = {tool.name for tool in tools.tools}
+            expected = {
+                "list_sessions",
+                "read_screen",
+                "send_text",
+                "send_key",
+                "run_command",
+                "wait_for",
+                "tail_lines",
+            }
+            check(names == expected, f"unexpected tools: {names}")
+            listed = await session.call_tool("list_sessions", {})
+            check(not listed.is_error, f"list_sessions failed: {listed.content}")
+            screen = await session.call_tool("read_screen", {"session": "1"})
+            check(not screen.is_error, f"read_screen failed: {screen.content}")
+            marker = f"MCP-STDIO-{time.time_ns()}"
+            result = await session.call_tool(
+                "run_command",
+                {"session": "1", "command": f"echo {marker}", "timeout_s": 10},
+            )
+            check(not result.is_error, f"run_command failed: {result.content}")
+            check(marker in str(result.content), f"MCP run_command output misses {marker}: {result.content}")
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: integration_xvfb.py <runtime-root>")
+    root = Path(sys.argv[1])
+    direct_checks(root)
+    asyncio.run(mcp_checks(root))
+    print("MCP XVFB OK: discovery, screen, command, wait, tail, keys and MCP stdio")
+
+
+if __name__ == "__main__":
+    main()

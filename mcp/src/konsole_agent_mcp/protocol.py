@@ -1,0 +1,723 @@
+# SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Client for the Konsole Agent Sockets protocol.
+
+The module talks to the Unix sockets created by the Konsole plugin. It never
+imports Konsole: the only contract is ``meta.json`` plus the newline-delimited
+JSON frames on the ``in`` and ``out`` channels.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import select
+import socket
+import stat
+import time
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+MAX_FRAME_SIZE = 8 * 1024 * 1024
+MAX_RESPONSE_CHARS = 200_000
+MAX_LINES = 2_000
+MAX_COMMAND_TIMEOUT = 600.0
+CONNECT_TIMEOUT = 2.0
+READ_TIMEOUT = 2.0
+
+KNOWN_KEYS = (
+    "enter",
+    "tab",
+    "escape",
+    "backspace",
+    "up",
+    "down",
+    "left",
+    "right",
+    "home",
+    "end",
+    "pageup",
+    "pagedown",
+    "ctrl-c",
+    "ctrl-d",
+    "ctrl-z",
+)
+
+_KNOWN_KEYS = frozenset(KNOWN_KEYS)
+
+
+class AgentSocketError(Exception):
+    """A protocol, permission or session error with a stable machine code."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+    def as_dict(self) -> dict[str, str]:
+        return {"error": self.code, "message": self.message}
+
+
+def runtime_root() -> Path:
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    if not base:
+        base = f"/run/user/{os.getuid()}"
+    return Path(base) / "konsole-agent"
+
+
+def _truncate(text: str, limit: int = MAX_RESPONSE_CHARS) -> tuple[str, bool]:
+    if len(text) <= limit:
+        return text, False
+    removed = len(text) - limit
+    return text[:limit] + f"\n… [truncated {removed} characters]", True
+
+
+def _is_control(character: str) -> bool:
+    if unicodedata.category(character) == "Cc":
+        return True
+    code = ord(character)
+    return 0x202A <= code <= 0x202E or 0x2066 <= code <= 0x2069
+
+
+def _validate_text(text: str) -> None:
+    for character in text:
+        if _is_control(character):
+            raise AgentSocketError(
+                "bad-request",
+                f"the plugin rejects control character U+{ord(character):04X}; send it with send_key",
+            )
+
+
+@dataclass(frozen=True)
+class Session:
+    name: str
+    directory: Path
+    meta: dict[str, Any]
+
+    @property
+    def session_id(self) -> str:
+        return str(self.meta.get("id", self.name))
+
+    @property
+    def title(self) -> str:
+        return str(self.meta.get("title", ""))
+
+    @property
+    def cwd(self) -> str | None:
+        value = self.meta.get("cwd")
+        return str(value) if value else None
+
+    @property
+    def columns(self) -> int:
+        return int(self.meta.get("columns", 0) or 0)
+
+    @property
+    def rows(self) -> int:
+        return int(self.meta.get("rows", 0) or 0)
+
+    def socket(self, channel: str) -> Path:
+        return self.directory / channel
+
+
+class FrameConnection:
+    """Newline-delimited JSON frames over one Unix socket."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self._socket: socket.socket | None = None
+        self._buffer = bytearray()
+
+    def connect(self, timeout: float = CONNECT_TIMEOUT) -> "FrameConnection":
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(timeout)
+        try:
+            sock.connect(str(self.path))
+        except OSError as error:
+            sock.close()
+            raise AgentSocketError("not-found", f"cannot connect to {self.path}: {error.strerror or error}") from error
+        self._socket = sock
+        return self
+
+    def close(self) -> None:
+        if self._socket is not None:
+            try:
+                self._socket.close()
+            finally:
+                self._socket = None
+
+    def __enter__(self) -> "FrameConnection":
+        return self.connect()
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    @property
+    def socket(self) -> socket.socket:
+        if self._socket is None:
+            raise AgentSocketError("closed", "the socket is not connected")
+        return self._socket
+
+    def send(self, frame: dict[str, Any]) -> None:
+        payload = json.dumps(frame, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
+        try:
+            self.socket.sendall(payload)
+        except OSError as error:
+            raise AgentSocketError("closed", f"cannot write to {self.path}: {error.strerror or error}") from error
+
+    def read_frame(self, timeout: float) -> dict[str, Any] | None:
+        """Return the next frame, or None when the timeout expires."""
+        deadline = time.monotonic() + max(0.0, timeout)
+        while b"\n" not in self._buffer:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            try:
+                ready, _, _ = select.select([self.socket], [], [], remaining)
+            except OSError as error:
+                raise AgentSocketError("closed", f"select failed on {self.path}: {error}") from error
+            if not ready:
+                return None
+            try:
+                chunk = self.socket.recv(65536)
+            except OSError as error:
+                raise AgentSocketError("closed", f"cannot read {self.path}: {error.strerror or error}") from error
+            if not chunk:
+                raise AgentSocketError("closed", f"{self.path} was closed by the peer")
+            self._buffer.extend(chunk)
+            if len(self._buffer) > MAX_FRAME_SIZE and b"\n" not in self._buffer:
+                raise AgentSocketError("protocol", f"frame from {self.path} exceeds {MAX_FRAME_SIZE} bytes")
+        line, _, rest = bytes(self._buffer).partition(b"\n")
+        self._buffer = bytearray(rest)
+        if line.endswith(b"\r"):
+            line = line[:-1]
+        try:
+            frame = json.loads(line)
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise AgentSocketError("protocol", f"invalid JSON frame from {self.path}: {error}") from error
+        if not isinstance(frame, dict):
+            raise AgentSocketError("protocol", f"frame from {self.path} is not a JSON object")
+        if frame.get("type") == "error":
+            code = str(frame.get("code", "bad-request"))
+            raise AgentSocketError(code, _error_message(code))
+        return frame
+
+
+def _error_message(code: str) -> str:
+    return {
+        "busy": "another client already writes to this session's in socket",
+        "bad-request": "the plugin rejected the request (invalid frame or control characters)",
+        "unknown-key": "the plugin does not know this key name",
+    }.get(code, f"the plugin answered with error {code!r}")
+
+
+def _check_owner(path: Path) -> None:
+    try:
+        info = path.lstat()
+    except OSError as error:
+        raise AgentSocketError("not-found", f"{path} is not accessible: {error.strerror or error}") from error
+    if stat.S_ISLNK(info.st_mode):
+        raise AgentSocketError("forbidden", f"{path} is a symlink")
+    if info.st_uid != os.getuid():
+        raise AgentSocketError("forbidden", f"{path} belongs to uid {info.st_uid}, not {os.getuid()}")
+
+
+def _read_meta(directory: Path) -> dict[str, Any]:
+    meta_path = directory / "meta.json"
+    _check_owner(meta_path)
+    info = meta_path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise AgentSocketError("protocol", f"{meta_path} is not a regular file")
+    descriptor = os.open(meta_path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        raw = os.read(descriptor, 1024 * 1024)
+    finally:
+        os.close(descriptor)
+    try:
+        meta = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise AgentSocketError("protocol", f"{meta_path} is not valid JSON: {error}") from error
+    if not isinstance(meta, dict):
+        raise AgentSocketError("protocol", f"{meta_path} is not a JSON object")
+    return meta
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _socket_ok(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid()
+
+
+class AgentSockets:
+    """Discovery and terminal control for sessions of the current user."""
+
+    def __init__(self, root: Path | None = None):
+        self.root = Path(root) if root is not None else runtime_root()
+        self.uid = os.getuid()
+
+    # -- discovery -----------------------------------------------------
+
+    def _root(self) -> Path:
+        if not self.root.exists():
+            raise AgentSocketError(
+                "not-found",
+                f"{self.root} does not exist; enable Agent sockets in a Konsole tab",
+            )
+        _check_owner(self.root)
+        if not self.root.is_dir():
+            raise AgentSocketError("protocol", f"{self.root} is not a directory")
+        return self.root
+
+    def _entries(self) -> list[Path]:
+        try:
+            return sorted(
+                (entry for entry in self.root.iterdir() if not entry.name.startswith(".")),
+                key=lambda entry: _natural_key(entry.name),
+            )
+        except FileNotFoundError:
+            return []
+        except OSError as error:
+            raise AgentSocketError("not-found", f"cannot list {self.root}: {error.strerror or error}") from error
+
+    def _session(self, name: str) -> Session:
+        root = self._root()
+        if not name or "/" in name or name in (".", ".."):
+            raise AgentSocketError("bad-request", f"invalid session name {name!r}")
+        directory = root / name
+        try:
+            directory.lstat()
+        except OSError as error:
+            raise AgentSocketError("not-found", f"session {name!r} does not exist") from error
+        _check_owner(directory)
+        if not directory.is_dir():
+            raise AgentSocketError("not-found", f"session {name!r} is not a directory")
+        resolved = directory.resolve()
+        if not resolved.is_relative_to(root.resolve()):
+            raise AgentSocketError("forbidden", f"session {name!r} escapes {root}")
+        meta = _read_meta(directory)
+        for channel in ("in", "out"):
+            path = directory / channel
+            if not _socket_ok(path):
+                raise AgentSocketError("not-found", f"session {name!r} has no live {channel} socket")
+        return Session(name=name, directory=directory, meta=meta)
+
+    def resolve(self, session: str) -> Session:
+        """Accept a directory name, a discovery path, or a meta.json session id."""
+        candidate = Path(session)
+        if candidate.is_absolute() or "/" in session:
+            root = self._root().resolve()
+            try:
+                resolved = candidate.resolve()
+            except OSError as error:
+                raise AgentSocketError("not-found", f"cannot resolve {session!r}: {error}") from error
+            if not resolved.is_relative_to(root):
+                raise AgentSocketError("forbidden", f"{session!r} is outside {root}")
+            return self._session(resolved.name)
+        try:
+            return self._session(session)
+        except AgentSocketError as original:
+            if original.code != "not-found":
+                raise
+            for entry in self._entries():
+                try:
+                    meta = _read_meta(entry)
+                except AgentSocketError:
+                    continue
+                if str(meta.get("id", "")) == session:
+                    return self._session(entry.name)
+            raise original
+
+    def list_sessions(self) -> list[dict[str, Any]]:
+        sessions: list[dict[str, Any]] = []
+        for entry in self._entries():
+            record: dict[str, Any] = {"session": entry.name, "stale": False}
+            try:
+                _check_owner(entry)
+                if not entry.is_dir():
+                    raise AgentSocketError("protocol", "not a directory")
+                meta = _read_meta(entry)
+                record.update(
+                    {
+                        "id": meta.get("id"),
+                        "title": meta.get("title"),
+                        "cwd": meta.get("cwd"),
+                        "columns": meta.get("columns"),
+                        "rows": meta.get("rows"),
+                        "shellPid": meta.get("shellPid"),
+                        "konsolePid": meta.get("konsolePid"),
+                    }
+                )
+                if not _pid_alive(int(meta.get("konsolePid", 0) or 0)):
+                    raise AgentSocketError("stale", "the Konsole process is not running")
+                for channel in ("in", "out"):
+                    if not _socket_ok(entry / channel):
+                        raise AgentSocketError("stale", f"the {channel} socket is missing")
+                record["live"] = self._probe(entry / "out")
+                if not record["live"]:
+                    record["stale"] = True
+                    record["reason"] = "the out socket did not answer with a snapshot"
+            except AgentSocketError as error:
+                record["stale"] = True
+                record["reason"] = error.message
+                record["live"] = False
+            sessions.append(record)
+        return sessions
+
+    @staticmethod
+    def _probe(out_path: Path, timeout: float = 0.3) -> bool:
+        connection = FrameConnection(out_path)
+        try:
+            connection.connect(timeout=timeout)
+            frame = connection.read_frame(timeout)
+            return bool(frame and frame.get("type") in ("snapshot", "update"))
+        except AgentSocketError:
+            return False
+        finally:
+            connection.close()
+
+    # -- input ---------------------------------------------------------
+
+    def _in(self, session: Session) -> FrameConnection:
+        return FrameConnection(session.socket("in"))
+
+    @staticmethod
+    def _in_reply(connection: FrameConnection, expected: str, timeout: float = READ_TIMEOUT) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise AgentSocketError("timeout", f"no {expected} reply from the in socket")
+            frame = connection.read_frame(remaining)
+            if frame is None:
+                continue
+            if frame.get("type") == expected:
+                return frame
+            if frame.get("type") == "bye":
+                raise AgentSocketError("closed", "sockets were disabled in the session")
+
+    def send_text(self, session: str, text: str, enter: bool = False) -> dict[str, Any]:
+        target = self.resolve(session)
+        wants_enter = enter or text.endswith("\n")
+        lines = text.rstrip("\n").split("\n") if text else []
+        for line in lines:
+            _validate_text(line)
+        sent: list[str] = []
+        with self._in(target) as connection:
+            if not lines:
+                if wants_enter:
+                    connection.send({"type": "key", "key": "enter"})
+                else:
+                    connection.send({"type": "text", "text": ""})
+            for index, line in enumerate(lines):
+                connection.send({"type": "text", "text": line})
+                sent.append(line)
+                if index < len(lines) - 1 or wants_enter:
+                    connection.send({"type": "key", "key": "enter"})
+            self._raise_input_error(connection, 0.15)
+        return {"session": target.name, "lines": len(sent), "enter": wants_enter}
+
+    def send_key(self, session: str, key: str) -> dict[str, Any]:
+        if key not in _KNOWN_KEYS:
+            raise AgentSocketError(
+                "unknown-key",
+                f"unknown key {key!r}; valid: {', '.join(KNOWN_KEYS)}",
+            )
+        target = self.resolve(session)
+        with self._in(target) as connection:
+            connection.send({"type": "key", "key": key})
+            self._raise_input_error(connection, 0.15)
+        return {"session": target.name, "key": key}
+
+    @staticmethod
+    def _raise_input_error(connection: FrameConnection, timeout: float) -> None:
+        """Surface immediate busy/bad-request/unknown-key errors, ignore silence."""
+        try:
+            frame = connection.read_frame(timeout)
+        except AgentSocketError:
+            raise
+        if frame and frame.get("type") == "bye":
+            raise AgentSocketError("closed", "sockets were disabled in the session")
+
+    # -- output --------------------------------------------------------
+
+    def read_screen(self, session: str) -> dict[str, Any]:
+        target = self.resolve(session)
+        with FrameConnection(target.socket("out")) as connection:
+            frame = connection.read_frame(READ_TIMEOUT)
+            if frame is None:
+                raise AgentSocketError("timeout", "the out socket sent no snapshot")
+            if frame.get("type") not in ("snapshot", "update"):
+                raise AgentSocketError("protocol", f"unexpected {frame.get('type')!r} frame from out")
+            return _screen_result(target, frame)
+
+    def run_command(
+        self,
+        session: str,
+        command: str,
+        timeout_s: float = 30.0,
+    ) -> dict[str, Any]:
+        if not command:
+            raise AgentSocketError("bad-request", "command must not be empty")
+        _validate_text(command)
+        timeout = max(0.1, min(float(timeout_s), MAX_COMMAND_TIMEOUT))
+        target = self.resolve(session)
+        started = time.monotonic()
+        deadline = started + timeout
+        lines: dict[int, str] = {}
+        gap_reason: str | None = None
+        completion = "timeout"
+        command_status: str | None = None
+        exit_code: int | None = None
+        command_id: int | None = None
+        seen_command_id = 0
+
+        with FrameConnection(target.socket("out")) as out:
+            first = out.read_frame(READ_TIMEOUT)
+            if first is None:
+                raise AgentSocketError("timeout", "the out socket sent no snapshot")
+            # Drain already queued command frames so a stale finished/silence is not ours.
+            while True:
+                frame = out.read_frame(0.05)
+                if frame is None:
+                    break
+                if frame.get("type") == "command":
+                    seen_command_id = max(seen_command_id, int(frame.get("commandId", 0) or 0))
+
+            with self._in(target) as input_connection:
+                input_connection.send({"type": "lines", "enabled": True})
+                reply = self._in_reply(input_connection, "lines")
+                head = int(reply.get("head", 0) or 0)
+                try:
+                    for line in command.rstrip("\n").split("\n"):
+                        input_connection.send({"type": "text", "text": line})
+                        input_connection.send({"type": "key", "key": "enter"})
+                    sent_at = time.monotonic()
+                    quiet_since = sent_at
+                    while time.monotonic() < deadline:
+                        remaining = deadline - time.monotonic()
+                        frame = out.read_frame(min(remaining, 0.5))
+                        if frame is None:
+                            if time.monotonic() - quiet_since >= 0.5 and time.monotonic() - sent_at >= 0.3:
+                                completion = "silence"
+                                break
+                            continue
+                        quiet_since = time.monotonic()
+                        kind = frame.get("type")
+                        if kind == "lines":
+                            for item in frame.get("lines", []):
+                                index = int(item.get("index", 0) or 0)
+                                if index >= head:
+                                    lines[index] = str(item.get("text", ""))
+                        elif kind == "gap":
+                            gap_reason = str(frame.get("reason", "unknown"))
+                        elif kind == "command":
+                            current_id = int(frame.get("commandId", 0) or 0)
+                            event = frame.get("event")
+                            is_new = current_id >= seen_command_id
+                            if is_new:
+                                seen_command_id = current_id
+                                command_id = current_id
+                                command_status = frame.get("status")
+                                exit_code = frame.get("exitCode")
+                            if event == "finished" and is_new:
+                                completion = "event"
+                                break
+                            if event == "silence" and is_new and time.monotonic() - sent_at >= 0.5:
+                                completion = "silence"
+                                break
+                        elif kind == "bye":
+                            raise AgentSocketError("closed", "sockets were disabled in the session")
+                    # Give the line stream a moment to flush the final output.
+                    drain_until = time.monotonic() + 0.2
+                    while time.monotonic() < drain_until:
+                        frame = out.read_frame(drain_until - time.monotonic())
+                        if frame is None:
+                            break
+                        if frame.get("type") == "lines":
+                            for item in frame.get("lines", []):
+                                index = int(item.get("index", 0) or 0)
+                                if index >= head:
+                                    lines[index] = str(item.get("text", ""))
+                finally:
+                    try:
+                        input_connection.send({"type": "lines", "enabled": False})
+                    except AgentSocketError:
+                        pass
+
+        ordered = [lines[index] for index in sorted(lines)]
+        while ordered and not ordered[-1].strip():
+            ordered.pop()
+        truncated = len(ordered) > MAX_LINES
+        if truncated:
+            ordered = ordered[-MAX_LINES:]
+        output, text_truncated = _truncate("\n".join(ordered))
+        result: dict[str, Any] = {
+            "session": target.name,
+            "output": output,
+            "lines": len(ordered),
+            "completion": completion,
+            "status": command_status,
+            "exitCode": exit_code,
+            "commandId": command_id,
+            "duration_s": round(time.monotonic() - started, 3),
+            "truncated": truncated or text_truncated,
+        }
+        if gap_reason:
+            result["gap"] = gap_reason
+            result["truncated"] = True
+        return result
+
+    def wait_for(
+        self,
+        session: str,
+        pattern: str | None = None,
+        silence: bool = False,
+        timeout_s: float = 30.0,
+        quiet_s: float = 1.0,
+    ) -> dict[str, Any]:
+        if bool(pattern) == bool(silence):
+            raise AgentSocketError("bad-request", "pass exactly one of pattern or silence")
+        timeout = max(0.1, min(float(timeout_s), MAX_COMMAND_TIMEOUT))
+        target = self.resolve(session)
+        regex = re.compile(pattern) if pattern else None
+        started = time.monotonic()
+        deadline = started + timeout
+        last_activity = started
+        with FrameConnection(target.socket("out")) as connection:
+            frame = connection.read_frame(READ_TIMEOUT)
+            if frame is None:
+                raise AgentSocketError("timeout", "the out socket sent no snapshot")
+            if regex is not None:
+                matched = _match_frame(regex, frame)
+                if matched is not None:
+                    return _wait_result(target, True, "pattern", matched, started)
+            while time.monotonic() < deadline:
+                frame = connection.read_frame(min(0.2, max(0.0, deadline - time.monotonic())))
+                now = time.monotonic()
+                if frame is not None:
+                    last_activity = now
+                    if frame.get("type") == "bye":
+                        raise AgentSocketError("closed", "sockets were disabled in the session")
+                    if regex is not None:
+                        matched = _match_frame(regex, frame)
+                        if matched is not None:
+                            return _wait_result(target, True, "pattern", matched, started)
+                if silence and now - last_activity >= quiet_s:
+                    return _wait_result(target, True, "silence", None, started)
+        return _wait_result(target, False, "timeout", None, started)
+
+    def tail_lines(self, session: str, n: int = 20, grace_s: float = 0.5) -> dict[str, Any]:
+        count = max(1, min(int(n), 500))
+        target = self.resolve(session)
+        snapshot_lines: list[str] = []
+        streamed: dict[int, str] = {}
+        with FrameConnection(target.socket("out")) as connection:
+            frame = connection.read_frame(READ_TIMEOUT)
+            if frame is None:
+                raise AgentSocketError("timeout", "the out socket sent no snapshot")
+            snapshot_lines = [str(line) for line in frame.get("lines", [])]
+            with self._in(target) as input_connection:
+                input_connection.send({"type": "lines", "enabled": True})
+                reply = self._in_reply(input_connection, "lines")
+                head = int(reply.get("head", 0) or 0)
+                try:
+                    deadline = time.monotonic() + max(0.0, min(float(grace_s), 5.0))
+                    while time.monotonic() < deadline and len(streamed) < count:
+                        frame = connection.read_frame(deadline - time.monotonic())
+                        if frame is None:
+                            break
+                        if frame.get("type") == "lines":
+                            for item in frame.get("lines", []):
+                                index = int(item.get("index", 0) or 0)
+                                if index >= head:
+                                    streamed[index] = str(item.get("text", ""))
+                        elif frame.get("type") == "bye":
+                            raise AgentSocketError("closed", "sockets were disabled in the session")
+                finally:
+                    try:
+                        input_connection.send({"type": "lines", "enabled": False})
+                    except AgentSocketError:
+                        pass
+        combined = [line for line in snapshot_lines if line.strip()]
+        combined.extend(streamed[index] for index in sorted(streamed))
+        deduped: list[str] = []
+        for line in combined:
+            if not deduped or deduped[-1] != line:
+                deduped.append(line)
+        selected = deduped[-count:]
+        text, truncated = _truncate("\n".join(selected))
+        return {
+            "session": target.name,
+            "lines": text.split("\n") if text else [],
+            "count": len(selected),
+            "source": "lines" if streamed else "snapshot",
+            "truncated": truncated,
+        }
+
+
+def _natural_key(name: str) -> tuple[Any, ...]:
+    return tuple(int(part) if part.isdigit() else part for part in re.split(r"(\d+)", name))
+
+
+def _screen_result(target: Session, frame: dict[str, Any]) -> dict[str, Any]:
+    lines = [str(line) for line in frame.get("lines", [])]
+    text, truncated = _truncate("\n".join(lines))
+    return {
+        "session": target.name,
+        "title": target.title,
+        "cwd": target.cwd,
+        "columns": frame.get("columns"),
+        "rows": frame.get("rows"),
+        "buffer": frame.get("buffer", "primary"),
+        "cursor": frame.get("cursor"),
+        "seq": frame.get("seq"),
+        "epoch": frame.get("epoch"),
+        "lines": text.split("\n") if text else [],
+        "truncated": truncated,
+    }
+
+
+def _match_frame(regex: re.Pattern[str], frame: dict[str, Any]) -> str | None:
+    if frame.get("type") in ("snapshot", "update"):
+        for line in frame.get("lines", []):
+            if regex.search(str(line)):
+                return str(line)
+    elif frame.get("type") == "lines":
+        for item in frame.get("lines", []):
+            if regex.search(str(item.get("text", ""))):
+                return str(item.get("text", ""))
+    return None
+
+
+def _wait_result(
+    target: Session,
+    matched: bool,
+    reason: str,
+    line: str | None,
+    started: float,
+) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "session": target.name,
+        "matched": matched,
+        "reason": reason,
+        "elapsed_s": round(time.monotonic() - started, 3),
+    }
+    if line is not None:
+        result["line"] = line
+    return result
