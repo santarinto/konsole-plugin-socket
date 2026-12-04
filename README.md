@@ -52,6 +52,12 @@ QT_PLUGIN_PATH="$PWD/build" konsole
 
 Поля `columns` и `rows` содержат размеры видимой области, `lines` — ровно `rows` строк, включая пустые. Хвостовые пробелы сохраняются, цвета не передаются; длина строки может отличаться от `columns`. `cursor` содержит нулевые координаты `{row,column}` в ячейках терминала, а не в символах строки, либо `null`, если курсор вне видимой области.
 
+## Command events
+
+Канал `out` дополнительно публикует кадры `{"type":"command","source":...,"event":...,"commandId":...,"status":...,"exitCode":...}` по shell integration. `source` — `osc777`, `osc133` или `silence`; `event` — `started`, `finished` или `silence`; `commandId` — внутренний quint64, один на команду. `status` принимает `success`, `error` или `unknown`, `exitCode` — число либо `null`, если integration не передала точный код. Отсутствие error не превращается в `success`: OSC 777 и stock OSC 133 обычно дают `unknown`.
+
+После тишины вывода приходит `silence` с текущим `commandId` (или 0); он не завершает команду. Плагин не включает пользовательские monitor prompt/silence и не создаёт desktop notifications. Новый читатель `out` получает только `snapshot` и не получает выдуманное текущее состояние команды. OSC 777/133 приходят от программы в терминале и являются недоверенными подсказками, а не точным состоянием процесса.
+
 ## Unit tests
 
 Протокольные компоненты и тесты не используют Konsole, ECM или KF. Для них нужны только Qt 6 Core/Test:
@@ -64,7 +70,7 @@ ctest --test-dir build-tests --output-on-failure
 
 ## QA
 
-`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, combining-символы, scrollback, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. `qa/repro-drag-close.sh` проверяет закрытие split через GUI-кнопку, cross-window drag вкладки со split-view и последовательное закрытие сессий. `qa/readiness-xvfb.sh` проверяет отсутствие runtime-каталога и сокета `err` до и после enable, ввод через `xdotool`, update при прокрутке с изоляцией второй сессии, wire-ошибки `bad-request`/`unknown-key`, `busy` второго писателя, конкурентное чтение целого `meta.json` при title/cwd/resize, подметание мёртвого PID после `kill -9` и отказ загрузчика при несовпадении версии плагина.
+`qa/stock-konsole-xvfb.sh` запускает stock Konsole на отдельном Xvfb и проверяет новую вкладку, изоляцию split-сессий, detach, `in:text/key/snapshot`, начальный `out:snapshot` (два читателя, хвостовые пробелы, Unicode, combining-символы, scrollback, alternate screen vim и последний сфокусированный view), `bye` и очистку runtime-каталогов. `qa/repro-drag-close.sh` проверяет закрытие split через GUI-кнопку, cross-window drag вкладки со split-view и последовательное закрытие сессий. `qa/readiness-xvfb.sh` проверяет отсутствие runtime-каталога и сокета `err` до и после enable, ввод через `xdotool`, update при прокрутке с изоляцией второй сессии, wire-ошибки `bad-request`/`unknown-key`, `busy` второго писателя, конкурентное чтение целого `meta.json` при title/cwd/resize, подметание мёртвого PID после `kill -9` и отказ загрузчика при несовпадении версии плагина. `qa/command-xvfb.sh` проверяет command-кадры: lifecycle OSC 777, fallback OSC 133 без выдуманного exit code, `silence` вместо `finished`, отсутствие выдуманного состояния у нового читателя и неизменность monitor-настроек.
 
 Нужны Xvfb, xdotool, xwininfo, socat, qdbus6, dbus-run-session, python3, vim, ImageMagick и tesseract с языками `rus` и `eng`. Пункт «Сокеты агента» выбирается в контекстном меню по тексту: harness снимает скриншот меню, увеличивает его и находит пункт через OCR, поэтому состав меню не влияет на выбор. `QA_BUILD_DIR` обязателен в plugin-режиме; harness печатает путь, mtime и SHA-256 загруженного плагина и отклоняет `.so`, собранный раньше последнего коммита в `src/`:
 
@@ -72,6 +78,7 @@ ctest --test-dir build-tests --output-on-failure
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/stock-konsole-xvfb.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/repro-drag-close.sh
 QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/readiness-xvfb.sh
+QA_BUILD_DIR="$PWD/build" QA_RUNS=10 qa/command-xvfb.sh
 ```
 
 `QA_RUNS` по умолчанию равен 3. Каждый прогон получает отдельный Xvfb-дисплей, `dbus-run-session` и временные `HOME`/`XDG_*_HOME`; security-sensitive D-Bus API включается только во временном `konsolerc`. Обнаружение тестового сервиса на пользовательской шине делает прогон красным.

@@ -4,15 +4,18 @@
 #include "agentsocketwriter.h"
 #include "agentsnapshot.h"
 #include "agentupdatecoalescer.h"
+#include "agentcommandstate.h"
 
 #include <QElapsedTimer>
 #include <QLocalServer>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 
 namespace Konsole
 {
+class Emulation;
 class ScreenWindow;
 class Session;
 class SessionController;
@@ -47,6 +50,10 @@ private:
     void emitUpdates();
     void handleResult(const AgentUpdateCoalescer::Result &result);
     void publishUpdate(const AgentProtocol::UpdateData &update);
+    void publishCommand(const AgentCommandState::Event &event);
+    void handleOutputChanged();
+    void handleOsc777(const QStringList &params);
+    bool commandHadError();
     AgentProtocol::UpdateState currentState();
     QJsonObject currentSnapshot();
 
@@ -54,6 +61,7 @@ private:
     QPointer<Konsole::TerminalDisplay> _view;
     QPointer<Konsole::TerminalDisplay> _sourceView;
     QPointer<Konsole::ScreenWindow> _sourceScreenWindow;
+    QPointer<Konsole::Emulation> _emulation;
     QString _runtimeRoot;
     QString _directoryPath;
     QLocalServer _inServer;
@@ -64,6 +72,9 @@ private:
     AgentUpdateCoalescer _coalescer;
     QTimer _updateTimer;
     QElapsedTimer _clock;
+    AgentCommandState _commandState;
+    QTimer _silenceTimer;
+    int _commandOutputStart = 0;
     quint64 _epoch = 0;
     bool _started = false;
 };

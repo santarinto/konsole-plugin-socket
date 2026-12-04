@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Проверки command-кадров жизненного цикла оболочки (KPLS-15)."""
+import json
+import os
+import select
+import socket
+import sys
+import time
+
+if "QA_DISPLAY" in os.environ:
+    os.environ["DISPLAY"] = os.environ["QA_DISPLAY"]
+
+
+class OutReader:
+    def __init__(self, root):
+        self.socket = socket.socket(socket.AF_UNIX)
+        self.socket.settimeout(3)
+        self.socket.connect(root + "/out")
+        self.buffer = bytearray()
+        self.initial = self.next_frame()
+        assert self.initial["type"] == "snapshot", self.initial
+
+    def close(self):
+        self.socket.close()
+
+    def next_frame(self, timeout=3):
+        deadline = time.monotonic() + timeout
+        while b"\n" not in self.buffer:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise AssertionError("кадр не получен до таймаута")
+            readable, _, _ = select.select([self.socket], [], [], remaining)
+            if not readable:
+                raise AssertionError("кадр не получен до таймаута")
+            chunk = self.socket.recv(65536)
+            if not chunk:
+                raise AssertionError("out закрылся")
+            self.buffer.extend(chunk)
+        raw, _, rest = bytes(self.buffer).partition(b"\n")
+        self.buffer = bytearray(rest)
+        return json.loads(raw)
+
+    def expect(self, predicate, timeout=5):
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise AssertionError("ожидаемый command-кадр не получен")
+            frame = self.next_frame(remaining)
+            if predicate(frame):
+                return frame
+
+    def no_command(self, duration=0.6):
+        deadline = time.monotonic() + duration
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            readable, _, _ = select.select([self.socket], [], [], remaining)
+            if not readable:
+                return
+            frame = self.next_frame(0.5)
+            assert frame["type"] != "command", ("неожиданный command-кадр", frame)
+
+
+def in_client(root):
+    client = socket.socket(socket.AF_UNIX)
+    client.settimeout(3)
+    client.connect(root + "/in")
+    return client
+
+
+def command(client, text):
+    client.sendall(json.dumps({"type": "text", "text": text}).encode() + b"\n")
+    client.sendall(b'{"type":"key","key":"enter"}\n')
+
+
+def is_command(frame, event=None):
+    return frame.get("type") == "command" and (event is None or frame.get("event") == event)
+
+
+def osc777(root):
+    reader = OutReader(root)
+    writer = in_client(root)
+    try:
+        command(writer, r"printf '\033]777;preexec;;\007'")
+        started = reader.expect(lambda frame: is_command(frame, "started"))
+        assert started["source"] == "osc777", started
+        assert started["commandId"] > 0
+        command(writer, r"printf '\033]777;precmd;;\007'")
+        finished = reader.expect(lambda frame: is_command(frame, "finished"))
+        assert finished["commandId"] == started["commandId"], (started, finished)
+        assert finished["status"] == "unknown", finished
+        assert finished["exitCode"] is None, finished
+        print("COMMAND QA osc777 started/finished same commandId OK")
+    finally:
+        reader.close()
+        writer.close()
+
+
+def osc133(root):
+    reader = OutReader(root)
+    writer = in_client(root)
+    try:
+        command(writer, r"printf '\033]133;B\a\033]133;C\a'")
+        started = reader.expect(lambda frame: is_command(frame, "started"))
+        assert started["source"] == "osc133", started
+        command(writer, "false")
+        command(writer, r"printf '\033]133;D;1\a'")
+        finished = reader.expect(lambda frame: is_command(frame, "finished"))
+        assert finished["commandId"] == started["commandId"], (started, finished)
+        assert finished["status"] == "error", finished
+        assert finished["exitCode"] is None, finished
+
+        # Свёрнутые C и D в одном выводе: не должно появиться started.
+        reader.no_command(0.2)
+        command(writer, r"printf '\033]133;C\a\033]133;D;1\a'")
+        reader.no_command(0.8)
+        print("COMMAND QA osc133 error/unknown without invented exit code OK")
+    finally:
+        reader.close()
+        writer.close()
+
+
+def silence(root):
+    reader = OutReader(root)
+    writer = in_client(root)
+    try:
+        command(writer, r"printf '\033]777;preexec;;\007'")
+        started = reader.expect(lambda frame: is_command(frame, "started"))
+        frame = reader.expect(lambda frame: is_command(frame, "silence"), timeout=5)
+        assert frame["commandId"] == started["commandId"], (started, frame)
+        reader.no_command(0.2)
+        command(writer, r"printf '\033]777;precmd;;\007'")
+        finished = reader.expect(lambda frame: is_command(frame, "finished"))
+        assert finished["commandId"] == started["commandId"], (started, finished)
+        print("COMMAND QA silence is not command.finished OK")
+    finally:
+        reader.close()
+        writer.close()
+
+
+def new_reader(root):
+    first = OutReader(root)
+    writer = in_client(root)
+    second = None
+    try:
+        command(writer, r"printf '\033]777;preexec;;\007'")
+        started = first.expect(lambda frame: is_command(frame, "started"))
+        second = OutReader(root)
+        assert second.initial["type"] == "snapshot", second.initial
+        assert "command" not in second.initial
+        second.no_command(0.5)
+        command(writer, r"printf '\033]777;precmd;;\007'")
+        finished = first.expect(lambda frame: is_command(frame, "finished"))
+        assert finished["commandId"] == started["commandId"], (started, finished)
+        print("COMMAND QA new reader gets no invented command state OK")
+    finally:
+        first.close()
+        writer.close()
+        if second:
+            second.close()
+
+
+def main():
+    mode = sys.argv[1]
+    root = sys.argv[2]
+    if mode == "osc777":
+        osc777(root)
+    elif mode == "osc133":
+        osc133(root)
+    elif mode == "silence":
+        silence(root)
+    elif mode == "new-reader":
+        new_reader(root)
+    else:
+        raise SystemExit(f"unknown mode {mode}")
+
+
+if __name__ == "__main__":
+    main()

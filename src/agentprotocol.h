@@ -97,6 +97,7 @@ InputResult parseInput(const QByteArray &frame);
 QJsonObject snapshotObject(const SnapshotData &snapshot);
 QJsonObject snapshotObject(const SnapshotData &snapshot, quint64 seq, quint64 epoch);
 QJsonObject updateObject(const UpdateData &update);
+QJsonObject commandObject(const QString &source, const QString &event, quint64 commandId, const QString &status, const std::optional<int> &exitCode);
 QByteArray encodeFrame(const QJsonObject &object);
 QByteArray byeFrame();
 QByteArray errorFrame(const QByteArray &code);

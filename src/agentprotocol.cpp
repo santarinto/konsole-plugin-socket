@@ -152,6 +152,16 @@ QJsonObject updateObject(const UpdateData &update)
     return object;
 }
 
+QJsonObject commandObject(const QString &source, const QString &event, quint64 commandId, const QString &status, const std::optional<int> &exitCode)
+{
+    return {{QStringLiteral("type"), QStringLiteral("command")},
+            {QStringLiteral("source"), source},
+            {QStringLiteral("event"), event},
+            {QStringLiteral("commandId"), QJsonValue::fromVariant(commandId)},
+            {QStringLiteral("status"), status},
+            {QStringLiteral("exitCode"), exitCode ? QJsonValue(*exitCode) : QJsonValue(QJsonValue::Null)}};
+}
+
 QByteArray encodeFrame(const QJsonObject &object)
 {
     return QJsonDocument(object).toJson(QJsonDocument::Compact) + '\n';

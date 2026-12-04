@@ -3,6 +3,8 @@
 #include "agentprotocol.h"
 
 #include "ScreenWindow.h"
+#include "Screen.h"
+#include "Emulation.h"
 #include "session/Session.h"
 #include "session/SessionController.h"
 #include "terminalDisplay/TerminalDisplay.h"
@@ -29,6 +31,10 @@ AgentSessionBridge::AgentSessionBridge(Konsole::SessionController *controller, c
     _clock.start();
     _updateTimer.setSingleShot(true);
     connect(&_updateTimer, &QTimer::timeout, this, &AgentSessionBridge::emitUpdates);
+    _silenceTimer.setSingleShot(true);
+    connect(&_silenceTimer, &QTimer::timeout, this, [this]() {
+        publishCommand(_commandState.silence());
+    });
     connect(&_inServer, &QLocalServer::newConnection, this, &AgentSessionBridge::acceptInput);
     connect(&_outServer, &QLocalServer::newConnection, this, &AgentSessionBridge::acceptPending);
     connect(&_snapshot, &AgentSnapshot::sourceChanged, this, [this]() {
@@ -106,6 +112,7 @@ void AgentSessionBridge::stop()
 {
     _started = false;
     _updateTimer.stop();
+    _silenceTimer.stop();
     if (!_directoryPath.isEmpty()) {
         QFile::remove(_directoryPath + QStringLiteral("/meta.json"));
     }
@@ -170,6 +177,14 @@ void AgentSessionBridge::updateController(Konsole::SessionController *controller
     }
     scheduleUpdate();
 
+    if (_emulation) {
+        disconnect(_emulation, nullptr, this, nullptr);
+    }
+    _emulation = _controller->session()->emulation();
+    if (_emulation) {
+        connect(_emulation, &Konsole::Emulation::osc777Received, this, &AgentSessionBridge::handleOsc777);
+    }
+
     connect(_controller, &Konsole::SessionController::rawTitleChanged, this, &AgentSessionBridge::updateMetadata);
     connect(_controller, &Konsole::SessionController::titleChanged, this, &AgentSessionBridge::updateMetadata);
     connect(_controller, &Konsole::SessionController::currentDirectoryChanged, this, &AgentSessionBridge::updateMetadata);
@@ -228,6 +243,7 @@ void AgentSessionBridge::updateSource(bool forceEpoch)
         return;
     }
     connect(_sourceScreenWindow, &Konsole::ScreenWindow::outputChanged, this, &AgentSessionBridge::scheduleUpdate);
+    connect(_sourceScreenWindow, &Konsole::ScreenWindow::outputChanged, this, &AgentSessionBridge::handleOutputChanged);
     connect(_sourceScreenWindow, &Konsole::ScreenWindow::scrolled, this, &AgentSessionBridge::scheduleUpdate);
     connect(_sourceScreenWindow, &Konsole::ScreenWindow::screenAboutToChange, this, [this]() {
         ++_epoch;
@@ -285,6 +301,77 @@ void AgentSessionBridge::publishUpdate(const AgentProtocol::UpdateData &update)
     for (auto *client : outClients) {
         client->offer(frame);
     }
+}
+
+void AgentSessionBridge::publishCommand(const AgentCommandState::Event &event)
+{
+    if (!event.valid() || _outClients.isEmpty()) {
+        return;
+    }
+    const QByteArray frame = AgentProtocol::encodeFrame(
+        AgentProtocol::commandObject(event.source, event.event, event.commandId, event.status, event.exitCode));
+    const auto outClients = _outClients;
+    for (auto *client : outClients) {
+        client->offer(frame);
+    }
+}
+
+void AgentSessionBridge::handleOsc777(const QStringList &params)
+{
+    if (!_started || params.isEmpty()) {
+        return;
+    }
+    // OSC 777 приходит от программы в терминале и является недоверенной
+    // подсказкой shell integration, а не точным состоянием процесса.
+    if (params.first() == QLatin1String("preexec")) {
+        publishCommand(_commandState.preexec());
+    } else if (params.first() == QLatin1String("precmd")) {
+        publishCommand(_commandState.precmd());
+    }
+}
+
+void AgentSessionBridge::handleOutputChanged()
+{
+    if (!_started || !_sourceScreenWindow) {
+        return;
+    }
+    auto *screen = _sourceScreenWindow->screen();
+    if (!screen) {
+        return;
+    }
+
+    const int mode = screen->replMode();
+    bool errorFlag = false;
+    if (_commandState.mode() == AgentCommandState::Output && mode != AgentCommandState::Output) {
+        errorFlag = commandHadError();
+    }
+    if (mode == AgentCommandState::Output && _commandState.mode() != AgentCommandState::Output) {
+        _commandOutputStart = screen->replModeStart().first;
+    }
+    publishCommand(_commandState.replMode(mode, errorFlag));
+
+    // Собственный silence-таймер: не трогает пользовательские monitor
+    // prompt/silence и не создаёт desktop notifications.
+    _silenceTimer.start(2000);
+}
+
+bool AgentSessionBridge::commandHadError()
+{
+    auto *screen = _sourceScreenWindow ? _sourceScreenWindow->screen() : nullptr;
+    if (!screen) {
+        return false;
+    }
+    const int history = screen->getHistLines();
+    const int lastLine = screen->getLines() - 1;
+    const int start = qBound(history, history + _commandOutputStart, history + lastLine);
+    const int end = qBound(start, history + screen->getCursorY(), history + lastLine);
+    const auto properties = screen->getLineProperties(start, end);
+    for (const auto &property : properties) {
+        if (property.flags.f.error) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void AgentSessionBridge::updateMetadata()

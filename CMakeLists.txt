@@ -23,6 +23,8 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Core)
 add_library(agentprotocol STATIC
     src/agentprotocol.cpp
     src/agentprotocol.h
+    src/agentcommandstate.cpp
+    src/agentcommandstate.h
     src/agentframequeue.cpp
     src/agentframequeue.h
     src/agentupdatecoalescer.cpp
@@ -53,6 +55,9 @@ if(BUILD_TESTING)
     add_executable(agentsocketwritertest tests/agentsocketwritertest.cpp)
     target_link_libraries(agentsocketwritertest PRIVATE agentsocketwriter Qt6::Test)
     add_test(NAME agentsocketwriter COMMAND agentsocketwritertest)
+    add_executable(agentcommandtest tests/agentcommandtest.cpp)
+    target_link_libraries(agentcommandtest PRIVATE agentprotocol Qt6::Test)
+    add_test(NAME agentcommand COMMAND agentcommandtest)
 endif()
 
 if(NOT BUILD_PLUGIN)
