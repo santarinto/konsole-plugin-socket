@@ -10,13 +10,50 @@ namespace AgentProtocol
 {
 namespace
 {
+const QString pasteStart = QStringLiteral("\x1b[200~");
+const QString pasteEnd = QStringLiteral("\x1b[201~");
+
+QString normalizedNewlines(QString text)
+{
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    return text;
+}
+
+} // namespace
+
+QString pasteSafeText(const QString &text)
+{
+    // Removing a terminator can join its neighbours into a new one, so a plain
+    // replace is not enough. Appending character by character and chopping a
+    // matching suffix is linear in the worst case (an 8 MiB frame of
+    // "ESC[201" + "~" pairs) and reaches the same fixed point: no complete
+    // terminator is left, so a client can never close the paste early.
+    static const QString terminator = QStringLiteral("\x1b[201~");
+    QString result;
+    result.reserve(text.size());
+    for (const QChar character : text) {
+        result.append(character);
+        if (result.size() >= terminator.size() && result.endsWith(terminator)) {
+            result.chop(terminator.size());
+        }
+    }
+    return result;
+}
+
+namespace
+{
+
 bool validText(const QString &text)
 {
     for (const auto &character : text) {
+        const ushort code = character.unicode();
+        if (code == '\n' || code == '\r') {
+            continue;
+        }
         if (character.category() == QChar::Other_Control) {
             return false;
         }
-        const ushort code = character.unicode();
         if ((code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)) {
             return false;
         }
@@ -98,10 +135,17 @@ InputResult parseInput(const QByteArray &frame)
     const QString type = typeValue.toString();
     if (type == QLatin1String("text")) {
         const auto textValue = object.value(QStringLiteral("text"));
-        if (!textValue.isString() || !validText(textValue.toString())) {
+        if (!textValue.isString()) {
             return {.message = {}, .error = InputError::BadRequest};
         }
-        return {.message = {.type = InputType::Text, .value = textValue.toString(), .id = {}}, .error = InputError::None};
+        // Strip once here: the message carries the paste-safe text that
+        // prepareText delivers, and validation ignores the stripped terminators
+        // while every other control character still makes the payload invalid.
+        const QString text = pasteSafeText(textValue.toString());
+        if (!validText(text)) {
+            return {.message = {}, .error = InputError::BadRequest};
+        }
+        return {.message = {.type = InputType::Text, .value = text, .id = {}}, .error = InputError::None};
     }
     if (type == QLatin1String("key")) {
         const QString key = object.value(QStringLiteral("key")).toString();
@@ -121,6 +165,18 @@ InputResult parseInput(const QByteArray &frame)
         return {.message = {.type = InputType::Lines, .value = {}, .id = {}, .enabled = enabled.toBool()}, .error = InputError::None};
     }
     return {.message = {}, .error = InputError::Ignored};
+}
+
+PreparedText prepareText(const QString &text, bool bracketedPasteEnabled)
+{
+    const QString value = normalizedNewlines(text);
+    if (!value.contains(QLatin1Char('\n'))) {
+        return {.delivery = TextDelivery::Direct, .value = value};
+    }
+    if (!bracketedPasteEnabled) {
+        return {.delivery = TextDelivery::Rejected, .value = {}};
+    }
+    return {.delivery = TextDelivery::BracketedPaste, .value = pasteStart + value + pasteEnd};
 }
 
 QJsonObject snapshotObject(const SnapshotData &snapshot)

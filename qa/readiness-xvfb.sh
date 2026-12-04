@@ -63,6 +63,10 @@ python3 "$SCRIPT_DIR/readiness_check.py" scroll-isolation "$(session_dir 1)" "$(
 stage wire-errors
 python3 "$SCRIPT_DIR/readiness_check.py" errors "$(session_dir 1)"
 
+stage multiline-paste
+python3 "$SCRIPT_DIR/readiness_check.py" paste "$(session_dir 1)"
+assert_no_err_socket 1
+
 stage busy-writer
 python3 "$SCRIPT_DIR/readiness_check.py" busy "$(session_dir 1)" "$TMP_DIR/busy-first-ok"
 assert_no_err_socket 1

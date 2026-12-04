@@ -113,7 +113,7 @@ Tools:
 
 - `list_sessions` - walks `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` and returns the discovery directory, session id, `instanceId`, `startedAt`, title, cwd, terminal size and whether the `out` socket answers; stale directories are marked with a reason.
 - `read_screen(session)` - reads the current `snapshot` from `out`.
-- `send_text(session, text, enter=false)` - types text through `in`. Control characters are rejected by the plugin, and multi-line text is sent line by line with Enter between lines.
+- `send_text(session, text, enter=false)` - types text through `in` as one frame, multi-line text included (see "Text input" below). Control characters are rejected; a trailing newline is content, and `enter=true` submits with a separate key event.
 - `send_key(session, key)` - presses one named key through `in`; `ctrl-c`, `ctrl-d` and `ctrl-z` are never sent implicitly.
 - `run_command(session, command, timeout_s)` - sends a command plus Enter and enables the lines stream, then waits for a shell-integration `finished` event, a silence frame or a quiet period. The result names how completion was detected (`event`, `silence` or `timeout`) and includes the new output.
 - `wait_for(session, pattern|silence, timeout_s)` - waits for a regular expression on screen, or until output has been quiet for `quiet_s`.
@@ -193,6 +193,14 @@ Updates are coalesced to at most 20 per second without starvation under continuo
 The snapshot shows the visible area of the current primary or alternate buffer. The source is the last focused view of the session, tracked through `TerminalDisplay::compositeFocusChanged`; it is kept when focus moves to another window or application. If no view has been focused yet, the first existing view of the session is used.
 
 The `columns` and `rows` fields are the size of the visible area, and `lines` holds exactly `rows` lines, including empty ones. Trailing spaces are preserved and colors are not sent; a line's length may differ from `columns`. `cursor` holds zero-based `{row,column}` coordinates in terminal cells, not in characters of the line, or `null` when the cursor is outside the visible area.
+
+## Text input
+
+The `in` frame `{"type":"text","text":"..."}` accepts newlines (LF, CR and CRLF; CR and CRLF are normalized to LF) as well as printable text. Every other control character and the bidi overrides are still rejected with `bad-request`; send them as `key` events.
+
+A text with newlines is delivered as one bracketed paste: `ESC[200~`, the text, `ESC[201~`. This is what a TUI input field expects, so a multi-line prompt arrives whole instead of being submitted line by line. The plugin only does this when the application in the terminal enabled bracketed paste (DECSET 2004, `Emulation::programBracketedPasteMode()`). Otherwise a multi-line text is refused with the wire error `paste-unavailable` and nothing is typed: splitting it into lines would press Enter between them and submit a half-written prompt, and typing it raw would run each line as a command. Single-line text is sent directly in both modes. A `ESC[201~` sequence inside the text is stripped (repeatedly, until none is left) so a client cannot close the paste early.
+
+The plugin never adds an Enter: the text is inserted as-is, and `{"type":"key","key":"enter"}` submits it.
 
 ## Command events
 

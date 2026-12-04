@@ -56,11 +56,17 @@ def read_screen(session: str) -> dict[str, Any]:
 
 @server.tool()
 def send_text(session: str, text: str, enter: bool = False) -> dict[str, Any]:
-    """Type text into a session.
+    """Type text into a session, multiline text included.
 
-    Control characters are rejected by the plugin; multi-line text is sent line
-    by line with Enter between lines. With `enter` true (or a trailing newline)
-    the last line is submitted too.
+    The text goes as one frame. Newlines (LF or CRLF) are kept: when the
+    application in the terminal enabled bracketed paste (DECSET 2004) the
+    plugin wraps the text in ESC[200~ ... ESC[201~, so a prompt reaches a TUI
+    input field whole, without intermediate submissions. If the application did
+    not enable bracketed paste, multiline text is refused with
+    `paste-unavailable`. A paste terminator inside the text is stripped.
+
+    Other control characters are rejected; send them with send_key. A trailing
+    newline is content, not an implicit Enter: pass `enter` to submit.
     """
     return _call(_client.send_text, session, text, enter)
 

@@ -108,11 +108,19 @@ void AgentInputHandler::processFrame(const QByteArray &frame)
     }
 
     switch (result.message.type) {
-    case AgentProtocol::InputType::Text:
-        if (_controller && _controller->session() && _controller->session()->emulation()) {
-            _controller->session()->emulation()->sendText(result.message.value);
+    case AgentProtocol::InputType::Text: {
+        auto *emulation = _controller && _controller->session() ? _controller->session()->emulation() : nullptr;
+        if (!emulation) {
+            return;
         }
+        const auto prepared = AgentProtocol::prepareText(result.message.value, emulation->programBracketedPasteMode());
+        if (prepared.delivery == AgentProtocol::TextDelivery::Rejected) {
+            sendError(QByteArrayLiteral("paste-unavailable"), _writer);
+            return;
+        }
+        emulation->sendText(prepared.value);
         return;
+    }
     case AgentProtocol::InputType::Key:
         sendKey(result.message.value);
         return;

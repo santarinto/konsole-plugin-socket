@@ -32,6 +32,10 @@ private Q_SLOTS:
     void invalidInput_data();
     void invalidInput();
     void validInput();
+    void multilineText();
+    void pasteSafeText();
+    void prepareText_data();
+    void prepareText();
     void unknownInput();
     void snapshotIdTypes();
     void snapshotSerialization();
@@ -141,7 +145,8 @@ void AgentProtocolTest::invalidInput_data()
     QTest::newRow("non-string-type") << QByteArrayLiteral("{\"type\":1}");
     QTest::newRow("missing-text") << QByteArrayLiteral("{\"type\":\"text\"}");
     QTest::newRow("non-string-text") << QByteArrayLiteral("{\"type\":\"text\",\"text\":1}");
-    QTest::newRow("control-text") << QByteArrayLiteral("{\"type\":\"text\",\"text\":\"a\\nb\"}");
+    QTest::newRow("control-text") << QByteArrayLiteral("{\"type\":\"text\",\"text\":\"a\\tb\"}");
+    QTest::newRow("escape-text") << QByteArrayLiteral("{\"type\":\"text\",\"text\":\"a\\u001bb\"}");
     QTest::newRow("bidi-text") << QByteArrayLiteral("{\"type\":\"text\",\"text\":\"a\\u202eb\"}");
 }
 
@@ -170,6 +175,90 @@ void AgentProtocolTest::validInput()
         QVERIFY(result.error == InputError::None);
         QVERIFY(result.message.type == InputType::Key);
         QCOMPARE(result.message.value, key);
+    }
+}
+
+void AgentProtocolTest::multilineText()
+{
+    const auto lf = parseInput(QByteArrayLiteral("{\"type\":\"text\",\"text\":\"one\\ntwo\"}"));
+    QVERIFY(lf.error == InputError::None);
+    QCOMPARE(lf.message.value, QStringLiteral("one\ntwo"));
+
+    const auto crlf = parseInput(QByteArrayLiteral("{\"type\":\"text\",\"text\":\"one\\r\\ntwo\"}"));
+    QVERIFY(crlf.error == InputError::None);
+    QCOMPARE(crlf.message.value, QStringLiteral("one\r\ntwo"));
+
+    // A paste terminator is stripped before delivery, so it is not a control error.
+    const auto terminator = parseInput(QByteArrayLiteral("{\"type\":\"text\",\"text\":\"a\\u001b[201~b\"}"));
+    QVERIFY(terminator.error == InputError::None);
+
+    // But a terminator does not hide another control character.
+    QVERIFY(parseInput(QByteArrayLiteral("{\"type\":\"text\",\"text\":\"a\\u001b[201~\\tb\"}")).error == InputError::BadRequest);
+}
+
+void AgentProtocolTest::pasteSafeText()
+{
+    using AgentProtocol::pasteSafeText;
+
+    QCOMPARE(pasteSafeText(QStringLiteral("plain text")), QStringLiteral("plain text"));
+    QCOMPARE(pasteSafeText(QStringLiteral("a\x1b[201~b")), QStringLiteral("ab"));
+    // Removing the inner terminator joins its neighbours into a new one.
+    QCOMPARE(pasteSafeText(QStringLiteral("a\x1b[20\x1b[201~1~b")), QStringLiteral("ab"));
+    QCOMPARE(pasteSafeText(QStringLiteral("a\x1b[201~\nb")), QStringLiteral("a\nb"));
+    QCOMPARE(pasteSafeText(QStringLiteral("\x1b[201~\x1b[201~")), QString());
+
+    // Worst case: N terminators split into their halves. Repeated single
+    // removals would rescan the whole string N times; this must stay linear.
+    const int count = 200000;
+    const QString large = QStringLiteral("\x1b[201").repeated(count) + QStringLiteral("~").repeated(count);
+    QElapsedTimer timer;
+    timer.start();
+    const QString cleaned = pasteSafeText(large);
+    const qint64 elapsed = timer.elapsed();
+    QVERIFY(cleaned.isEmpty());
+    QVERIFY2(elapsed < 5000, qPrintable(QStringLiteral("took %1 ms").arg(elapsed)));
+}
+
+void AgentProtocolTest::prepareText_data()
+{
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<bool>("pasteEnabled");
+    QTest::addColumn<TextDelivery>("delivery");
+    QTest::addColumn<QString>("value");
+
+    QTest::newRow("single-line") << QStringLiteral("hello") << true << TextDelivery::Direct << QStringLiteral("hello");
+    QTest::newRow("single-line-paste-off") << QStringLiteral("hello") << false << TextDelivery::Direct
+                                         << QStringLiteral("hello");
+    QTest::newRow("multiline-paste-on") << QStringLiteral("a\nb") << true << TextDelivery::BracketedPaste
+                                       << QStringLiteral("\x1b[200~a\nb\x1b[201~");
+    QTest::newRow("multiline-paste-off") << QStringLiteral("a\nb") << false << TextDelivery::Rejected << QString();
+    QTest::newRow("crlf") << QStringLiteral("a\r\nb") << true << TextDelivery::BracketedPaste
+                         << QStringLiteral("\x1b[200~a\nb\x1b[201~");
+    QTest::newRow("cr") << QStringLiteral("a\rb") << true << TextDelivery::BracketedPaste
+                       << QStringLiteral("\x1b[200~a\nb\x1b[201~");
+    QTest::newRow("embedded-terminator") << QStringLiteral("a\x1b[201~b") << true << TextDelivery::Direct
+                                        << QStringLiteral("ab");
+    QTest::newRow("nested-terminator") << QStringLiteral("a\x1b[20\x1b[201~1~b") << true << TextDelivery::Direct
+                                      << QStringLiteral("ab");
+    QTest::newRow("multiline-terminator") << QStringLiteral("a\x1b[201~\nb") << true << TextDelivery::BracketedPaste
+                                         << QStringLiteral("\x1b[200~a\nb\x1b[201~");
+}
+
+void AgentProtocolTest::prepareText()
+{
+    QFETCH(QString, text);
+    QFETCH(bool, pasteEnabled);
+    QFETCH(TextDelivery, delivery);
+    QFETCH(QString, value);
+
+    // prepareText receives what parseInput produced: already paste-safe text.
+    const auto prepared = AgentProtocol::prepareText(AgentProtocol::pasteSafeText(text), pasteEnabled);
+    QVERIFY(prepared.delivery == delivery);
+    QCOMPARE(prepared.value, value);
+    if (prepared.delivery == TextDelivery::BracketedPaste) {
+        QVERIFY(prepared.value.startsWith(QStringLiteral("\x1b[200~")));
+        QVERIFY(prepared.value.endsWith(QStringLiteral("\x1b[201~")));
+        QCOMPARE(prepared.value.count(QStringLiteral("\x1b[201~")), 1);
     }
 }
 

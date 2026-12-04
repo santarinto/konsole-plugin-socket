@@ -27,6 +27,8 @@ MAX_LINES = 2_000
 MAX_COMMAND_TIMEOUT = 600.0
 CONNECT_TIMEOUT = 2.0
 READ_TIMEOUT = 2.0
+# How long send_text waits for the plugin to accept the text before Enter.
+ACK_TIMEOUT = 2.0
 
 KNOWN_KEYS = (
     "enter",
@@ -90,12 +92,36 @@ def _is_control(character: str) -> bool:
     return 0x202A <= code <= 0x202E or 0x2066 <= code <= 0x2069
 
 
-def _validate_text(text: str) -> None:
+_PASTE_END = "\x1b[201~"
+
+
+def strip_paste_terminators(text: str) -> str:
+    """Remove every ESC[201~, including terminators formed by a removal.
+
+    Mirrors the plugin (``AgentProtocol::pasteSafeText``): the same fixed point,
+    linear in the input.
+    """
+    result: list[str] = []
     for character in text:
+        result.append(character)
+        if len(result) >= len(_PASTE_END) and "".join(result[-len(_PASTE_END) :]) == _PASTE_END:
+            del result[-len(_PASTE_END) :]
+    return "".join(result)
+
+
+def _validate_text(text: str) -> None:
+    # Paste terminators are stripped by the plugin before delivery, so they do
+    # not make the payload invalid. Newlines are allowed; every other control
+    # character still needs an explicit key event. The text itself is unchanged.
+    probe = strip_paste_terminators(text)
+    for character in probe:
+        if character in "\n\r":
+            continue
         if _is_control(character):
             raise AgentSocketError(
                 "bad-request",
-                f"the plugin rejects control character U+{ord(character):04X}; send it with send_key",
+                f"the plugin rejects control character U+{ord(character):04X}; "
+                "only newlines are allowed in text, send other keys with send_key",
             )
 
 
@@ -241,6 +267,10 @@ def _error_message(code: str) -> str:
     return {
         "busy": "another client already writes to this session's in socket",
         "bad-request": "the plugin rejected the request (invalid frame or control characters)",
+        "paste-unavailable": (
+            "multiline text needs bracketed paste, but the application in the terminal "
+            "has not enabled it (DECSET 2004); enable it or send lines separately"
+        ),
         "unknown-key": "the plugin does not know this key name",
     }.get(code, f"the plugin answered with error {code!r}")
 
@@ -500,27 +530,59 @@ class AgentSockets:
             if frame.get("type") == "bye":
                 raise AgentSocketError("closed", "sockets were disabled in the session")
 
+    @staticmethod
+    def _await_text_accepted(connection: FrameConnection, deadline: float) -> None:
+        """Wait until the in socket processed everything sent before the call.
+
+        The snapshot reply is ordered after the earlier frames, so an error
+        written while processing the text (for example paste-unavailable)
+        arrives first and raises from read_frame. Only then may Enter be sent.
+        A peer that stays connected but never answers is bounded by
+        ``deadline`` (monotonic time); nothing is sent after it expires.
+        """
+        request_id = f"ack-{time.time_ns()}"
+        connection.send({"type": "snapshot", "id": request_id})
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise AgentSocketError(
+                    "timeout",
+                    "the in socket did not confirm the text before the deadline; Enter was not sent",
+                )
+            frame = connection.read_frame(min(remaining, READ_TIMEOUT))
+            if frame is None:
+                continue
+            if frame.get("type") == "snapshot" and frame.get("id") == request_id:
+                return
+            if frame.get("type") == "bye":
+                raise AgentSocketError("closed", "sockets were disabled in the session")
+
     def send_text(self, session: str, text: str, enter: bool = False) -> dict[str, Any]:
+        """Send text as one frame; multiline text becomes a bracketed paste.
+
+        A trailing newline is content, not an implicit Enter. Every non-empty
+        text is acknowledged by the plugin first, so a refusal such as
+        paste-unavailable is always reported; with ``enter`` the Enter key
+        follows the acknowledgement.
+        """
         text = text.replace("\r\n", "\n").replace("\r", "\n")
-        wants_enter = enter or text.endswith("\n")
-        lines = text.rstrip("\n").split("\n") if text else []
-        for line in lines:
-            _validate_text(line)
+        _validate_text(text)
         target = self.resolve(session)
-        sent: list[str] = []
         with self._in(target) as connection:
-            if not lines:
-                if wants_enter:
-                    connection.send({"type": "key", "key": "enter"})
-                else:
-                    connection.send({"type": "text", "text": ""})
-            for index, line in enumerate(lines):
-                connection.send({"type": "text", "text": line})
-                sent.append(line)
-                if index < len(lines) - 1 or wants_enter:
-                    connection.send({"type": "key", "key": "enter"})
+            if text:
+                connection.send({"type": "text", "text": text})
+                self._await_text_accepted(connection, time.monotonic() + ACK_TIMEOUT)
+            if enter:
+                connection.send({"type": "key", "key": "enter"})
+            if not text and not enter:
+                connection.send({"type": "text", "text": ""})
             self._raise_input_error(connection, 0.15)
-        return {"session": target.name, "lines": len(sent), "enter": wants_enter}
+        return {
+            "session": target.name,
+            "lines": len(text.split("\n")) if text else 0,
+            "enter": enter,
+            "multiline": "\n" in text,
+        }
 
     def send_key(self, session: str, key: str) -> dict[str, Any]:
         if key not in _KNOWN_KEYS:
@@ -564,7 +626,10 @@ class AgentSockets:
     ) -> dict[str, Any]:
         if not command:
             raise AgentSocketError("bad-request", "command must not be empty")
-        _validate_text(command)
+        # Normalize first, then drop the trailing newline: "echo ok\r\n" is one
+        # line, not a multiline paste.
+        normalized = command.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+        _validate_text(normalized)
         try:
             timeout = max(0.1, min(float(timeout_s), MAX_COMMAND_TIMEOUT))
         except (TypeError, ValueError) as error:
@@ -602,9 +667,15 @@ class AgentSockets:
                 reply = self._in_reply(input_connection, "lines")
                 head = int(reply.get("head", 0) or 0)
                 try:
-                    for line in command.rstrip("\n").split("\n"):
-                        input_connection.send({"type": "text", "text": line})
-                        input_connection.send({"type": "key", "key": "enter"})
+                    # One text frame: a multiline command stays a single paste
+                    # instead of being submitted line by line.
+                    input_connection.send({"type": "text", "text": normalized})
+                    # Do not press Enter before the text was accepted: an error
+                    # (paste-unavailable) would otherwise submit whatever was
+                    # already typed in the terminal. The wait stays inside the
+                    # caller's timeout.
+                    self._await_text_accepted(input_connection, deadline)
+                    input_connection.send({"type": "key", "key": "enter"})
                     self._raise_input_error(input_connection, 0.05)
                     sent_at = time.monotonic()
                     quiet_since = sent_at

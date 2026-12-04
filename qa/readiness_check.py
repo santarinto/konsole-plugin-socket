@@ -89,6 +89,26 @@ def errors(root):
         client.close()
 
 
+def paste(root):
+    client = StreamClient(root)
+    try:
+        # cat does not enable bracketed paste (DECSET 2004): multiline text must
+        # be refused instead of being typed line by line.
+        client.command("cat")
+        client.expect(lambda frame: True)
+        client.input.sendall(json.dumps({"type": "text", "text": "PASTE_ONE\nPASTE_TWO"}).encode() + b"\n")
+        error = read_line(client.input)
+        assert error == {"type": "error", "code": "paste-unavailable"}, error
+        client.input.sendall(json.dumps({"type": "key", "key": "ctrl-c"}).encode() + b"\n")
+        time.sleep(0.3)
+        screen = client.snapshot()
+        assert not has_text(screen, "PASTE_ONE"), "многострочный текст всё-таки ушёл в cat"
+        assert not has_text(screen, "PASTE_TWO"), "многострочный текст всё-таки ушёл в cat"
+        print("READINESS QA multiline text refused without bracketed paste OK")
+    finally:
+        client.close()
+
+
 def busy(root, marker):
     first = connect_in(root)
     second = connect_in(root)
@@ -174,6 +194,8 @@ def main():
         scroll_isolation(sys.argv[2], sys.argv[3])
     elif mode == "errors":
         errors(sys.argv[2])
+    elif mode == "paste":
+        paste(sys.argv[2])
     elif mode == "busy":
         busy(sys.argv[2], sys.argv[3])
     elif mode == "meta-watch":
