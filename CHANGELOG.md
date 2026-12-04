@@ -9,6 +9,8 @@ built against; see README.
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-04
+
 ### Added
 
 - MCP (stdio) server in `mcp/` (Python, `uv`, official `mcp` SDK) with
