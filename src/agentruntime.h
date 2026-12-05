@@ -15,6 +15,15 @@ QString createInstanceId();
 QString currentStartedAt();
 /// Identity of a discovery entry: the instance id, or a legacy fallback.
 QString instanceIdentity(const QJsonObject &metadata);
+/// Lowercase ASCII slug safe for a directory or JSON name; may be empty.
+QString slugify(const QString &text, int maxLength = 48);
+/// True for names that would collide with a directory name, a session id or an
+/// instance id (pure numbers, <pid>-<id>, UUID).
+bool isReservedSessionName(const QString &name);
+/// Auto name base: the cwd's last component, else the title, else "session".
+QString preferredSessionName(const QString &cwd, const QString &title);
+/// First free name among the live sessions: base, base-2, base-3, ...
+QString uniqueSessionName(const QString &rootPath, const QString &base, const QString &ownDirectoryName);
 bool ensureRoot(QString *path, QString *error);
 void cleanupStaleEntries(const QString &rootPath);
 }

@@ -16,6 +16,8 @@
 #include <QAction>
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QLoggingCategory>
 #include <QMessageBox>
 #include <QSignalBlocker>
@@ -134,17 +136,21 @@ void AgentSocketsPlugin::updateViewManager(Konsole::ViewManager *manager)
     for (auto *controller : controllers) {
         ensureControllerAction(controller);
         ensureCopyAction(controller);
+        ensureRenameAction(controller);
         auto *action = controller->findChild<QAction *>(QStringLiteral("agent-sockets"), Qt::FindDirectChildrenOnly);
         auto *copyAction = controller->findChild<QAction *>(QStringLiteral("agent-sockets-copy"), Qt::FindDirectChildrenOnly);
+        auto *renameAction = controller->findChild<QAction *>(QStringLiteral("agent-sockets-rename"), Qt::FindDirectChildrenOnly);
         if (!action) {
             continue;
         }
         auto actions = _externalActions.value(manager);
         actions.removeAll(action);
         actions.append(action);
-        if (copyAction) {
-            actions.removeAll(copyAction);
-            actions.append(copyAction);
+        for (auto *extra : {copyAction, renameAction}) {
+            if (extra) {
+                actions.removeAll(extra);
+                actions.append(extra);
+            }
         }
         controller->setContextMenuAdditionalActions(actions);
     }
@@ -242,6 +248,71 @@ void AgentSocketsPlugin::ensureCopyAction(Konsole::SessionController *controller
     updateActions(session);
 }
 
+void AgentSocketsPlugin::ensureRenameAction(Konsole::SessionController *controller)
+{
+    if (!controller || !controller->session() || !controller->view()) {
+        return;
+    }
+    if (controller->findChild<QAction *>(QStringLiteral("agent-sockets-rename"), Qt::FindDirectChildrenOnly)) {
+        return;
+    }
+
+    auto *session = controller->session().data();
+    const QPointer<Konsole::Session> guardedSession(session);
+    auto *action = new QAction(QStringLiteral("Rename Agent session…"), controller);
+    action->setObjectName(QStringLiteral("agent-sockets-rename"));
+    action->setVisible(false);
+    action->setEnabled(false);
+    if (!_renameActions.contains(session)) {
+        connect(session, &QObject::destroyed, this, [this, guardedSession]() {
+            if (guardedSession) {
+                _renameActions.remove(guardedSession.data());
+            }
+        });
+    }
+    _renameActions[session].append(action);
+    const QPointer<Konsole::SessionController> guardedController(controller);
+    connect(action, &QAction::triggered, this, [this, guardedController]() {
+        if (!guardedController || !guardedController->session()) {
+            return;
+        }
+        // The dialogs spin a nested event loop: the bridge, the controller or
+        // the session may disappear while they are open, so hold them guarded
+        // and re-check everything afterwards.
+        const QPointer<Konsole::Session> guardedSession(guardedController->session().data());
+        const QPointer<AgentSessionBridge> guardedBridge(_bridges.value(guardedSession.data()));
+        if (!guardedBridge || !guardedBridge->isStarted()) {
+            return;
+        }
+        bool accepted = false;
+        const QString name = QInputDialog::getText(guardedController->view(),
+                                                  QStringLiteral("Agent sockets"),
+                                                  QStringLiteral("Session name:"),
+                                                  QLineEdit::Normal,
+                                                  guardedBridge->sessionName(),
+                                                  &accepted);
+        if (!accepted || !guardedController || !guardedSession || !guardedBridge) {
+            return;
+        }
+        if (_bridges.value(guardedSession.data()) != guardedBridge) {
+            return;
+        }
+        QString error;
+        if (!guardedBridge->renameSession(name, &error)) {
+            QMessageBox::warning(guardedController->view(), QStringLiteral("Agent sockets"), error);
+        }
+        if (guardedSession) {
+            updateActions(guardedSession.data());
+        }
+    });
+    connect(action, &QObject::destroyed, this, [this, guardedSession, action]() {
+        if (guardedSession && _renameActions.contains(guardedSession.data())) {
+            _renameActions[guardedSession.data()].removeAll(action);
+        }
+    });
+    updateActions(session);
+}
+
 void AgentSocketsPlugin::setBridgeEnabled(Konsole::SessionController *controller, bool enabled)
 {
     if (!controller || !controller->session()) {
@@ -282,6 +353,7 @@ void AgentSocketsPlugin::removeBridge(Konsole::Session *session)
     }
     _actions.remove(session);
     _copyActions.remove(session);
+    _renameActions.remove(session);
 }
 
 void AgentSocketsPlugin::updateActions(Konsole::Session *session)
@@ -296,7 +368,7 @@ void AgentSocketsPlugin::updateActions(Konsole::Session *session)
         const QSignalBlocker blocker(action);
         action->setChecked(started);
         action->setText(started ? QStringLiteral("Agent sockets\n%1").arg(bridge->directoryPath()) : QStringLiteral("Agent sockets"));
-        action->setToolTip(started ? bridge->directoryPath() : QString());
+        action->setToolTip(started ? QStringLiteral("%1\n%2").arg(bridge->sessionName(), bridge->directoryPath()) : QString());
     }
     const auto copyActions = _copyActions.value(session);
     for (const auto &action : copyActions) {
@@ -306,6 +378,16 @@ void AgentSocketsPlugin::updateActions(Konsole::Session *session)
         action->setVisible(started);
         action->setEnabled(started);
         action->setToolTip(started ? bridge->directoryPath() : QString());
+    }
+    const auto renameActions = _renameActions.value(session);
+    for (const auto &action : renameActions) {
+        if (!action) {
+            continue;
+        }
+        action->setVisible(started);
+        action->setEnabled(started);
+        action->setText(started ? QStringLiteral("Rename Agent session…\n%1").arg(bridge->sessionName())
+                               : QStringLiteral("Rename Agent session…"));
     }
 }
 

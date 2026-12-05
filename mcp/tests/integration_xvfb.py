@@ -32,6 +32,8 @@ def direct_checks(root: Path) -> None:
     check(session["live"] is True, f"session 1 is not live: {session}")
     check(bool(session.get("instanceId")), f"session 1 has no instanceId: {session}")
     check(bool(session.get("startedAt")), f"session 1 has no startedAt: {session}")
+    check(bool(session.get("name")), f"session 1 has no name: {session}")
+    check(client.resolve(session["name"]).directory == root / session["session"], "name does not resolve to its session")
 
     screen = client.read_screen("1")
     check(int(screen["columns"] or 0) > 0, f"read_screen returned no size: {screen}")

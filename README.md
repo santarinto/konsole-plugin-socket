@@ -59,6 +59,19 @@ Each enabled session has its own discovery directory, named after the Konsole pr
 
 **Compatibility.** The socket frames and `meta.json` version are unchanged; the new fields are additive and older clients ignore them. The directory name is no longer the bare session id, so a client that hard-coded `<id>` must discover directories (for example `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json`) or use `list_sessions`. Legacy directories named with the bare session id are still discovered and read.
 
+### Session names
+
+Every enabled session also gets a human-readable `name` in `meta.json`, so an agent can tell tabs apart without decoding `<konsolePid>-<sessionId>`:
+
+- the base is the last component of the working directory (`my-project`), else the slug of the terminal title, else `session`;
+- if another live session already uses that name, a numeric suffix is added (`my-project-2`, `my-project-3`);
+- the environment variable `KONSOLE_AGENT_SESSION_NAME` (slugified) overrides the base. It is read from the session environment, that is a Konsole profile or the environment Konsole itself was started with; an export inside the tab's shell is not visible to the plugin. The value applies to every tab that inherits it, and the numeric suffix still keeps the names unique;
+- the "Rename Agent session…" context menu item changes the name of a running session. The new name is written to `meta.json` immediately; if the write fails the old name is kept and the error is shown.
+
+A name that would shadow an identity is never used: a `<pid>-<id>` directory name, a bare number or a UUID is replaced by `session` for an automatic name, and a manual rename is refused with an explanation. Otherwise a client that resolves the directory name first could address the wrong tab.
+
+A name is assigned when the sockets are enabled and stays stable: renaming the tab or changing the directory does not rename it, and a restart assigns a fresh name from the current directory. The name is best effort across Konsole processes that start at the same instant; the MCP server refuses an ambiguous name instead of guessing. `list_sessions` returns it, and every MCP tool accepts it as `session` next to the directory name, the path, the session id and the `instanceId`.
+
 ## Installation
 
 User-prefix installation (recommended, no root):
@@ -111,7 +124,7 @@ uv run --project mcp konsole-agent-mcp
 
 Tools:
 
-- `list_sessions` - walks `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` and returns the discovery directory, session id, `instanceId`, `startedAt`, title, cwd, terminal size and whether the `out` socket answers; stale directories are marked with a reason.
+- `list_sessions` - walks `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` and returns the discovery directory, session id, `instanceId`, `startedAt`, the human-readable `name`, title, cwd, terminal size and whether the `out` socket answers; stale directories are marked with a reason.
 - `read_screen(session)` - reads the current `snapshot` from `out`.
 - `send_text(session, text, enter=false)` - types text through `in` as one frame, multi-line text included (see "Text input" below). Control characters are rejected; a trailing newline is content, and `enter=true` submits with a separate key event.
 - `send_key(session, key)` - presses one named key through `in`; `ctrl-c`, `ctrl-d` and `ctrl-z` are never sent implicitly.
@@ -119,7 +132,7 @@ Tools:
 - `wait_for(session, pattern|silence, timeout_s)` - waits for a regular expression on screen, or until output has been quiet for `quiet_s`.
 - `tail_lines(session, n)` - enables the lines stream briefly and returns the last `n` lines, falling back to the visible snapshot.
 
-`session` is the discovery directory name (for example `4242-1`), its full path, the session id from `meta.json`, or the `instanceId`. If a bare session id matches several Konsole processes the server refuses with `ambiguous-session` and lists the directories. When a remembered name now resolves to another instance (Konsole restarted, sockets re-enabled), the server answers `session-changed` instead of silently driving the new session.
+`session` is the discovery directory name (for example `4242-1`), its full path, the session id from `meta.json`, the `instanceId`, or the human-readable `name`. If a bare session id or a name matches several Konsole processes the server refuses with `ambiguous-session` and lists the directories. When a remembered name now resolves to another instance (Konsole restarted, sockets re-enabled), the server answers `session-changed` instead of silently driving the new session.
 
 The server only opens sessions of the current uid under the runtime root, validates that no path escapes it, and never creates sessions or tabs. Responses are capped (200 000 characters, 2 000 lines) and marked when truncated.
 
