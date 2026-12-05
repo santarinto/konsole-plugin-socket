@@ -6,7 +6,7 @@ project(konsole-plugin-socket LANGUAGES CXX)
 # Версия продукта (плагина как самостоятельного проекта), независимая от версии
 # Konsole. Метаданные KPlugin.Version по-прежнему берут версию Konsole: плагин
 # должен совпадать с установленным Konsole (см. README).
-set(AGENT_SOCKETS_PRODUCT_VERSION "1.0.3" CACHE STRING "Agent Sockets product version")
+set(AGENT_SOCKETS_PRODUCT_VERSION "1.1.0" CACHE STRING "Agent Sockets product version")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

@@ -10,6 +10,7 @@ JSON frames on the ``in`` and ``out`` channels.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import select
@@ -174,11 +175,11 @@ class Session:
 
     @property
     def columns(self) -> int:
-        return int(self.meta.get("columns", 0) or 0)
+        return _safe_int(self.meta.get("columns"))
 
     @property
     def rows(self) -> int:
-        return int(self.meta.get("rows", 0) or 0)
+        return _safe_int(self.meta.get("rows"))
 
     def socket(self, channel: str) -> Path:
         return self.directory / channel
@@ -315,17 +316,32 @@ def _read_meta(directory: Path) -> dict[str, Any]:
 _MAX_PID = 2**31 - 1
 
 
+def _safe_int(value: Any, default: int = 0) -> int:
+    """int() of untrusted JSON: 1e999 parses as inf and raises OverflowError."""
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _finite_number(value: Any) -> Any:
+    """A JSON number that is safe to re-serialize: inf and nan become None."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, list):
+        return [_finite_number(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _finite_number(item) for key, item in value.items()}
+    return value
+
+
 def _meta_pid(meta: dict[str, Any]) -> int:
     """konsolePid from meta.json, or 0 for a missing, broken or out-of-range value.
 
     A directory with a broken pid is not alive: it must never turn a name lookup
     into an exception or an ambiguity with a live session.
     """
-    value = meta.get("konsolePid")
-    try:
-        pid = int(value)
-    except (TypeError, ValueError):
-        return 0
+    pid = _safe_int(meta.get("konsolePid"))
     return pid if 0 < pid <= _MAX_PID else 0
 
 
@@ -520,18 +536,20 @@ class AgentSockets:
                 meta = _read_meta(entry)
                 record.update(
                     {
-                        "id": meta.get("id"),
-                        "sessionId": meta.get("sessionId", meta.get("id")),
+                        # Numeric meta.json fields never leave as inf/nan: a
+                        # strict JSON client would fail to serialize them.
+                        "id": _finite_number(meta.get("id")),
+                        "sessionId": _finite_number(meta.get("sessionId", meta.get("id"))),
                         "instanceId": meta.get("instanceId"),
                         "startedAt": meta.get("startedAt"),
                         "name": meta.get("name"),
                         "identity": Session(name=entry.name, directory=entry, meta=meta).identity,
                         "title": meta.get("title"),
                         "cwd": meta.get("cwd"),
-                        "columns": meta.get("columns"),
-                        "rows": meta.get("rows"),
-                        "shellPid": meta.get("shellPid"),
-                        "konsolePid": meta.get("konsolePid"),
+                        "columns": _safe_int(meta.get("columns")),
+                        "rows": _safe_int(meta.get("rows")),
+                        "shellPid": _safe_int(meta.get("shellPid")),
+                        "konsolePid": _meta_pid(meta),
                     }
                 )
                 if not _pid_alive(_meta_pid(meta)):
@@ -712,12 +730,12 @@ class AgentSockets:
                 if frame is None:
                     break
                 if frame.get("type") == "command":
-                    drained_max = max(drained_max, int(frame.get("commandId", 0) or 0))
+                    drained_max = max(drained_max, _safe_int(frame.get("commandId")))
 
             with self._in(target) as input_connection:
                 input_connection.send({"type": "lines", "enabled": True})
                 reply = self._in_reply(input_connection, "lines")
-                head = int(reply.get("head", 0) or 0)
+                head = _safe_int(reply.get("head"))
                 try:
                     # One text frame: a multiline command stays a single paste
                     # instead of being submitted line by line.
@@ -745,13 +763,13 @@ class AgentSockets:
                         kind = frame.get("type")
                         if kind == "lines":
                             for item in frame.get("lines", []):
-                                index = int(item.get("index", 0) or 0)
+                                index = _safe_int(item.get("index"))
                                 if index >= head:
                                     lines[index] = str(item.get("text", ""))
                         elif kind == "gap":
                             gap_reason = str(frame.get("reason", "unknown"))
                         elif kind == "command":
-                            current_id = int(frame.get("commandId", 0) or 0)
+                            current_id = _safe_int(frame.get("commandId"))
                             event = frame.get("event")
                             if event == "started" and current_id > drained_max:
                                 active_id = current_id
@@ -789,7 +807,7 @@ class AgentSockets:
                             break
                         if frame.get("type") == "lines":
                             for item in frame.get("lines", []):
-                                index = int(item.get("index", 0) or 0)
+                                index = _safe_int(item.get("index"))
                                 if index >= head:
                                     lines[index] = str(item.get("text", ""))
                 finally:
@@ -875,7 +893,7 @@ class AgentSockets:
         try:
             count = max(1, min(int(n), 500))
             grace = max(0.0, min(float(grace_s), 5.0))
-        except (TypeError, ValueError) as error:
+        except (TypeError, ValueError, OverflowError) as error:
             raise AgentSocketError("bad-request", f"invalid n or grace_s: {error}") from error
         target = self.resolve(session)
         snapshot_lines: list[str] = []
@@ -888,7 +906,7 @@ class AgentSockets:
             with self._in(target) as input_connection:
                 input_connection.send({"type": "lines", "enabled": True})
                 reply = self._in_reply(input_connection, "lines")
-                head = int(reply.get("head", 0) or 0)
+                head = _safe_int(reply.get("head"))
                 try:
                     deadline = time.monotonic() + grace
                     while time.monotonic() < deadline and len(streamed) < count:
@@ -897,7 +915,7 @@ class AgentSockets:
                             break
                         if frame.get("type") == "lines":
                             for item in frame.get("lines", []):
-                                index = int(item.get("index", 0) or 0)
+                                index = _safe_int(item.get("index"))
                                 if index >= head:
                                     streamed[index] = str(item.get("text", ""))
                         elif frame.get("type") == "bye":

@@ -15,7 +15,7 @@ body:
     attributes:
       label: Plugin version
       description: Product version from the release, the README or `git describe --tags`.
-      placeholder: "1.0.3"
+      placeholder: "1.1.0"
     validations:
       required: true
   - type: input

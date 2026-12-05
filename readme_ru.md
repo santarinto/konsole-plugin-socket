@@ -5,7 +5,7 @@
 <p align="center"><a href="https://github.com/santarinto/konsole-plugin-socket/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/santarinto/konsole-plugin-socket/ci.yml?branch=main&label=CI" alt="CI"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue" alt="License: GPL-2.0-or-later"></a> <a href="https://github.com/santarinto/konsole-plugin-socket/releases"><img src="https://img.shields.io/github/v/release/santarinto/konsole-plugin-socket" alt="Latest release"></a> <a href="https://www.opendesktop.org/p/2383462/"><img src="https://img.shields.io/badge/KDE%20Store-opendesktop-1d99f3" alt="KDE Store"></a> <img src="https://img.shields.io/badge/Qt%206-KF6-green" alt="Qt 6 / KF6"> <img src="https://img.shields.io/badge/Linux-KDE%20Plasma-1d99f3" alt="Linux / KDE Plasma"> <a href="mcp/README.md"><img src="https://img.shields.io/badge/MCP-server-purple" alt="MCP server"></a></p>
 <!-- CodeRabbit badge: add it here when the app is enabled for the repository. -->
 
-**Версия 1.0.3.** Это русская версия документа; английская — [README.md](README.md).
+**Версия 1.1.0.** Это русская версия документа; английская — [README.md](README.md).
 
 Проект есть в [KDE Store](https://www.opendesktop.org/p/2383462/).
 
@@ -13,7 +13,7 @@
 
 Плагин использует штатный `SessionController::setContextMenuAdditionalActions` и работает с установленным Konsole без патча. Настройка и сборка не изменяют дерево исходников Konsole.
 
-**Версии.** Их две. Версия продукта (`1.0.3`, переменная CMake `AGENT_SOCKETS_PRODUCT_VERSION` и тег релиза) описывает этот проект. Поле `Version` в метаданных плагина намеренно равно версии Konsole (`@KONSOLE_PLUGIN_VERSION@`): загрузчик плагинов Konsole сравнивает первые пять символов версии плагина со своей release-версией и молча игнорирует несовпавший плагин. Поэтому плагин под другой релиз Konsole надо пересобрать (см. ниже), а версия продукта в это поле не попадает никогда.
+**Версии.** Их две. Версия продукта (`1.1.0`, переменная CMake `AGENT_SOCKETS_PRODUCT_VERSION` и тег релиза) описывает этот проект. Поле `Version` в метаданных плагина намеренно равно версии Konsole (`@KONSOLE_PLUGIN_VERSION@`): загрузчик плагинов Konsole сравнивает первые пять символов версии плагина со своей release-версией и молча игнорирует несовпавший плагин. Поэтому плагин под другой релиз Konsole надо пересобрать (см. ниже), а версия продукта в это поле не попадает никогда.
 
 **Id плагина.** Id берётся из имени файла метаданных: `konsole_agentsockets`. В прежних сборках был `org.santarinto.konsole.agentsockets`; конфигурацию, которая ссылается на старый id, нужно обновить.
 
