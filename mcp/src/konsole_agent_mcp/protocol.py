@@ -328,6 +328,10 @@ def _finite_number(value: Any) -> Any:
     """A JSON number that is safe to re-serialize: inf and nan become None."""
     if isinstance(value, float) and not math.isfinite(value):
         return None
+    if isinstance(value, list):
+        return [_finite_number(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _finite_number(item) for key, item in value.items()}
     return value
 
 
