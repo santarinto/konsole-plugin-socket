@@ -9,6 +9,8 @@ built against; see README.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-05
+
 ### Added
 
 - Human-readable, unique session names: `meta.json` carries `name`, derived
@@ -38,6 +40,9 @@ built against; see README.
 
 - CI unit tests run in an Arch Linux container with Qt 6.5+, matching the CMake
   requirement instead of Ubuntu's older `qt6-base-dev`.
+- The MCP server treats a broken or non-finite `konsolePid` (for example
+  `1e999` in a hand-edited `meta.json`) as a dead session instead of raising
+  `OverflowError`, and converts other untrusted JSON numbers safely.
 
 ## [1.0.3] - 2026-12-04
 

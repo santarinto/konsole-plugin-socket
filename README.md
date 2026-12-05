@@ -5,7 +5,7 @@
 <p align="center"><a href="https://github.com/santarinto/konsole-plugin-socket/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/santarinto/konsole-plugin-socket/ci.yml?branch=main&label=CI" alt="CI"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue" alt="License: GPL-2.0-or-later"></a> <a href="https://github.com/santarinto/konsole-plugin-socket/releases"><img src="https://img.shields.io/github/v/release/santarinto/konsole-plugin-socket" alt="Latest release"></a> <a href="https://www.opendesktop.org/p/2383462/"><img src="https://img.shields.io/badge/KDE%20Store-opendesktop-1d99f3" alt="KDE Store"></a> <img src="https://img.shields.io/badge/Qt%206-KF6-green" alt="Qt 6 / KF6"> <img src="https://img.shields.io/badge/Linux-KDE%20Plasma-1d99f3" alt="Linux / KDE Plasma"> <a href="mcp/README.md"><img src="https://img.shields.io/badge/MCP-server-purple" alt="MCP server"></a></p>
 <!-- CodeRabbit badge: add it here when the app is enabled for the repository. -->
 
-**Version 1.0.3.** This is the English version; the Russian one is [readme_ru.md](readme_ru.md).
+**Version 1.1.0.** This is the English version; the Russian one is [readme_ru.md](readme_ru.md).
 
 Get it on the [KDE Store](https://www.opendesktop.org/p/2383462/).
 
@@ -13,7 +13,7 @@ An external `IKonsolePlugin` for Konsole written in C++20 and Qt 6. The "Agent s
 
 The plugin uses the stock `SessionController::setContextMenuAdditionalActions` and works with the installed Konsole without patching. Neither configuration nor the build modifies the Konsole source tree.
 
-**Versioning.** There are two versions. The product version (`1.0.3`, the `AGENT_SOCKETS_PRODUCT_VERSION` CMake variable and the release tag) describes this project. The `Version` field in the plugin metadata is intentionally the Konsole version (`@KONSOLE_PLUGIN_VERSION@`): Konsole's plugin loader compares the first five characters of the plugin version with its own release version and silently ignores a plugin that does not match. A plugin built for another Konsole release therefore has to be rebuilt (see below), and the product version is never put into that field.
+**Versioning.** There are two versions. The product version (`1.1.0`, the `AGENT_SOCKETS_PRODUCT_VERSION` CMake variable and the release tag) describes this project. The `Version` field in the plugin metadata is intentionally the Konsole version (`@KONSOLE_PLUGIN_VERSION@`): Konsole's plugin loader compares the first five characters of the plugin version with its own release version and silently ignores a plugin that does not match. A plugin built for another Konsole release therefore has to be rebuilt (see below), and the product version is never put into that field.
 
 **Plugin id.** The id is derived from the metadata file name: `konsole_agentsockets`. Earlier builds used `org.santarinto.konsole.agentsockets`; configuration that references the old id has to be updated.
 
