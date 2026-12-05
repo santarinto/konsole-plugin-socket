@@ -10,6 +10,7 @@ JSON frames on the ``in`` and ``out`` channels.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import select
@@ -323,6 +324,13 @@ def _safe_int(value: Any, default: int = 0) -> int:
         return default
 
 
+def _finite_number(value: Any) -> Any:
+    """A JSON number that is safe to re-serialize: inf and nan become None."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
 def _meta_pid(meta: dict[str, Any]) -> int:
     """konsolePid from meta.json, or 0 for a missing, broken or out-of-range value.
 
@@ -524,18 +532,20 @@ class AgentSockets:
                 meta = _read_meta(entry)
                 record.update(
                     {
-                        "id": meta.get("id"),
-                        "sessionId": meta.get("sessionId", meta.get("id")),
+                        # Numeric meta.json fields never leave as inf/nan: a
+                        # strict JSON client would fail to serialize them.
+                        "id": _finite_number(meta.get("id")),
+                        "sessionId": _finite_number(meta.get("sessionId", meta.get("id"))),
                         "instanceId": meta.get("instanceId"),
                         "startedAt": meta.get("startedAt"),
                         "name": meta.get("name"),
                         "identity": Session(name=entry.name, directory=entry, meta=meta).identity,
                         "title": meta.get("title"),
                         "cwd": meta.get("cwd"),
-                        "columns": meta.get("columns"),
-                        "rows": meta.get("rows"),
-                        "shellPid": meta.get("shellPid"),
-                        "konsolePid": meta.get("konsolePid"),
+                        "columns": _safe_int(meta.get("columns")),
+                        "rows": _safe_int(meta.get("rows")),
+                        "shellPid": _safe_int(meta.get("shellPid")),
+                        "konsolePid": _meta_pid(meta),
                     }
                 )
                 if not _pid_alive(_meta_pid(meta)):

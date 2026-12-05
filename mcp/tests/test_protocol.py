@@ -637,3 +637,36 @@ def test_resolve_name_ignores_infinite_pid(runtime_dir: Path) -> None:
     finally:
         live.close()
         broken.close()
+
+
+def test_list_sessions_is_strict_json_safe(runtime_dir: Path) -> None:
+    session = FakeSession(
+        runtime_dir,
+        "222-1",
+        meta={
+            "konsolePid": float("inf"),
+            "shellPid": float("nan"),
+            "columns": float("inf"),
+            "rows": float("-inf"),
+            "id": float("inf"),
+            "sessionId": float("nan"),
+        },
+    )
+    meta_path = session.directory / "meta.json"
+    # json.dumps writes Infinity/-Infinity/NaN; store real JSON number tokens.
+    meta_path.write_text(meta_path.read_text().replace("Infinity", "1e999").replace("NaN", "1e999"))
+    client = AgentSockets(root=runtime_dir / "konsole-agent")
+    try:
+        result = client.list_sessions()
+        # Strict serializers (allow_nan=False) must accept the answer.
+        json.dumps(result, allow_nan=False)
+        entry = result[0]
+        assert entry["stale"] is True
+        assert entry["konsolePid"] == 0
+        assert entry["columns"] == 0
+        assert entry["rows"] == 0
+        assert entry["shellPid"] == 0
+        assert entry["id"] is None
+        assert entry["sessionId"] is None
+    finally:
+        session.close()
