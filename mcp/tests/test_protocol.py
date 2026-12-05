@@ -620,3 +620,20 @@ def test_resolve_name_ignores_reserved_meta_name(runtime_dir: Path) -> None:
         assert error.value.code == "not-found"
     finally:
         session.close()
+
+
+def test_resolve_name_ignores_infinite_pid(runtime_dir: Path) -> None:
+    # json parses 1e999 as inf; int(inf) used to raise OverflowError.
+    live = FakeSession(runtime_dir, "111-1", meta={"name": "project"})
+    broken = FakeSession(runtime_dir, "222-1", meta={"name": "project", "konsolePid": float("inf")})
+    # Write the raw JSON token, as a hand-edited meta.json would have it.
+    meta_path = broken.directory / "meta.json"
+    meta_path.write_text(meta_path.read_text().replace("Infinity", "1e999"))
+    client = AgentSockets(root=runtime_dir / "konsole-agent")
+    try:
+        assert client.resolve("project").name == "111-1"
+        entries = {entry["session"]: entry for entry in client.list_sessions()}
+        assert entries["222-1"]["stale"] is True
+    finally:
+        live.close()
+        broken.close()
