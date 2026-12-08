@@ -171,7 +171,12 @@ def meta_watch(root, window_id):
     original = (values["WIDTH"], values["HEIGHT"])
     try:
         for index in range(8):
-            client.command(f"echo -ne '\\033]0;META_TITLE_{index}\\007'")
+            marker = f"META_TITLE_{index}"
+            client.command(f"echo -ne '\\033]0;{marker}\\007'")
+            deadline = time.monotonic() + 2
+            while marker not in seen_titles and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert marker in seen_titles, f"заголовок {marker} не наблюдался в meta.json"
             client.command("cd /tmp" if index % 2 else "cd .")
             subprocess.run(["xdotool", "windowsize", window_id, str(760 + index * 10), str(560 + index * 10)], check=True)
             time.sleep(0.25)
