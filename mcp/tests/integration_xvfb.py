@@ -51,6 +51,13 @@ def direct_checks(root: Path) -> None:
     tail = client.tail_lines("1", n=5)
     check(bool(tail["lines"]), f"tail_lines returned nothing: {tail}")
 
+    client.run_command("1", "seq 1 120; echo MCP_HISTORY_END", timeout_s=10)
+    history = client.tail_lines("1", n=100)
+    check(history["source"] == "history", f"tail_lines did not use scrollback history: {history}")
+    check("31" in history["lines"], f"history tail misses lines above the screen: {history}")
+    check("120" in history["lines"], f"history tail misses its end: {history}")
+    check(any("MCP_HISTORY_END" in line for line in history["lines"]), f"history marker is missing: {history}")
+
     try:
         client.send_key("1", "f13")
     except AgentSocketError as error:

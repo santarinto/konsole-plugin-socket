@@ -891,11 +891,30 @@ class AgentSockets:
 
     def tail_lines(self, session: str, n: int = 20, grace_s: float = 0.5) -> dict[str, Any]:
         try:
-            count = max(1, min(int(n), 500))
+            count = max(1, min(int(n), MAX_LINES))
             grace = max(0.0, min(float(grace_s), 5.0))
         except (TypeError, ValueError, OverflowError) as error:
             raise AgentSocketError("bad-request", f"invalid n or grace_s: {error}") from error
         target = self.resolve(session)
+        with self._in(target) as input_connection:
+            request_id = f"tail-{time.time_ns()}"
+            input_connection.send({"type": "snapshot", "id": request_id, "history": count})
+            reply = self._in_reply(input_connection, "snapshot")
+            history = reply.get("history")
+            if isinstance(history, dict) and isinstance(history.get("lines"), list):
+                items = history["lines"][-count:]
+                selected = [str(item.get("text", "")) for item in items]
+                text, truncated = _truncate_tail("\n".join(selected))
+                return {
+                    "session": target.name,
+                    "lines": text.split("\n") if text else [],
+                    "count": len(selected),
+                    "source": "history",
+                    "dropped": history.get("dropped"),
+                    "next": history.get("next"),
+                    "truncated": truncated,
+                }
+
         snapshot_lines: list[str] = []
         streamed: dict[int, str] = {}
         with FrameConnection(target.socket("out")) as connection:

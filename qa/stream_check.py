@@ -222,7 +222,10 @@ def vim_enter(root, alternate_file):
         client.command(f"vim -Nu NONE -n {alternate_file}")
         update = client.expect(lambda frame: frame["buffer"] == "alternate" and has_text(frame, "ALT_SCREEN_MARKER"))
         assert update["epoch"] > client.initial["epoch"]
-        print("STREAM QA vim alternate epoch OK")
+        snapshot = client.snapshot()
+        assert snapshot["buffer"] == "alternate", snapshot
+        assert isinstance(snapshot["bracketedPaste"], bool), snapshot
+        print("STREAM QA vim alternate epoch and in:snapshot buffer OK")
     finally:
         client.close()
 

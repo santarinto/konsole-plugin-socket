@@ -21,10 +21,24 @@
 #include <QJsonObject>
 #include <QLoggingCategory>
 #include <QSaveFile>
+#include <QStandardPaths>
 
 #include <limits>
 
 Q_LOGGING_CATEGORY(agentSessionBridgeLog, "org.kde.konsole.agentsockets")
+
+namespace
+{
+QString documentationPath(const QString &installedName, const QString &sourceName)
+{
+    const QString installed = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+                                                     QStringLiteral("doc/konsole-plugin-socket/") + installedName);
+    if (!installed.isEmpty()) {
+        return installed;
+    }
+    return QDir(QStringLiteral(AGENT_SOCKETS_SOURCE_DIR)).absoluteFilePath(sourceName);
+}
+}
 
 AgentSessionBridge::AgentSessionBridge(Konsole::SessionController *controller, const QString &runtimeRoot, QObject *parent)
     : QObject(parent)
@@ -57,6 +71,9 @@ AgentSessionBridge::AgentSessionBridge(Konsole::SessionController *controller, c
     _input.setLinesHandler([this](bool enabled) {
         return setLinesEnabled(enabled);
     });
+    _input.setHistoryHandler([this](int count) {
+        return historySnapshot(count);
+    });
     updateController(controller);
 }
 
@@ -86,8 +103,8 @@ bool AgentSessionBridge::start(QString *error)
         return failStart(QStringLiteral("Failed to set permissions 0700 on %1").arg(_directoryPath), error);
     }
 
-    _inServer.setSocketOptions(QLocalServer::UserAccessOption);
-    _outServer.setSocketOptions(QLocalServer::UserAccessOption);
+    _inServer.setSocketOptions(QLocalServer::NoOptions);
+    _outServer.setSocketOptions(QLocalServer::NoOptions);
     const QString inPath = _directoryPath + QStringLiteral("/in");
     const QString outPath = _directoryPath + QStringLiteral("/out");
     if (!_inServer.listen(inPath)) {
@@ -475,6 +492,23 @@ QString AgentSessionBridge::readLineText(quint64 absolute, bool *wrapped)
     return line;
 }
 
+QJsonObject AgentSessionBridge::historySnapshot(int count)
+{
+    const quint64 head = currentHead();
+    const quint64 available = head > _dropped ? head - _dropped : 0;
+    const quint64 selected = qMin(available, quint64(qMax(0, count)));
+    const quint64 first = head - selected;
+    QList<AgentProtocol::LineData> lines;
+    lines.reserve(qsizetype(selected));
+    for (quint64 index = first; index < head; ++index) {
+        AgentProtocol::LineData line;
+        line.index = index;
+        line.text = readLineText(index, &line.wrapped);
+        lines.append(line);
+    }
+    return AgentProtocol::historyObject(_dropped, head, lines);
+}
+
 QByteArray AgentSessionBridge::currentUpdateFrame()
 {
     AgentProtocol::UpdateData update;
@@ -638,6 +672,29 @@ bool AgentSessionBridge::writeMetadata(QString *error)
     }
     metadata.insert(QStringLiteral("channels"), QJsonArray{QStringLiteral("in"), QStringLiteral("out")});
     metadata.insert(QStringLiteral("reserved"), QJsonArray{QStringLiteral("err")});
+    metadata.insert(QStringLiteral("framing"), QStringLiteral("ndjson"));
+    metadata.insert(QStringLiteral("docs"),
+                    QJsonObject{
+                        {QStringLiteral("readme"), documentationPath(QStringLiteral("README.md"), QStringLiteral("README.md"))},
+                        {QStringLiteral("quickstart"),
+                         documentationPath(QStringLiteral("agent-quickstart.md"), QStringLiteral("docs/agent-quickstart.md"))},
+                        {QStringLiteral("url"),
+                         QStringLiteral("https://github.com/santarinto/konsole-plugin-socket/blob/main/README.md")},
+                        {QStringLiteral("quickstartUrl"),
+                         QStringLiteral("https://github.com/santarinto/konsole-plugin-socket/blob/main/docs/agent-quickstart.md")},
+                    });
+    metadata.insert(QStringLiteral("in"),
+                    QJsonObject{
+                        {QStringLiteral("frames"),
+                         QJsonArray{QStringLiteral("text"), QStringLiteral("key"), QStringLiteral("snapshot"), QStringLiteral("lines")}},
+                        {QStringLiteral("hints"),
+                         QJsonArray{
+                             QStringLiteral("Send Enter as a separate key frame; text never submits implicitly."),
+                             QStringLiteral("Send multiline text in one frame; it is accepted as one bracketed paste only when snapshot.bracketedPaste is true."),
+                             QStringLiteral("text/key succeed silently without id; with id the reply is {type:ok,id}."),
+                             QStringLiteral("Errors arrive as {type:error,code} on the in channel."),
+                         }},
+                    });
 
     QSaveFile file(_directoryPath + QStringLiteral("/meta.json"));
     file.setDirectWriteFallback(false);

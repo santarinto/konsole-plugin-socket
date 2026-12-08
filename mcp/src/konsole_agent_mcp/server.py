@@ -117,9 +117,11 @@ def wait_for(
 def tail_lines(session: str, n: int = 20) -> dict[str, Any]:
     """Return the last n lines of a session.
 
-    Enables the lines stream briefly, collects new completed lines, disables it
-    again, and falls back to the visible snapshot when no lines arrive. Output is
-    capped and marked as truncated when it exceeds the response limit.
+    Newer plugins return up to 2,000 existing completed lines, including
+    scrollback, through an in:snapshot history request. With an older plugin the
+    client enables the lines stream briefly, collects new completed lines and
+    falls back to the visible snapshot when no lines arrive. Output is capped
+    and marked as truncated when it exceeds the response limit.
     """
     return _call(_client.tail_lines, session, n)
 

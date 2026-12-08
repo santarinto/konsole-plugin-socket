@@ -50,6 +50,7 @@ class FakeSession:
         self.directory.mkdir(exist_ok=True)
         os.chmod(self.directory, 0o700)
         self.snapshot = snapshot or snapshot_frame()
+        self.history: dict[str, Any] | None = None
         self.head = head
         self.busy = busy
         self.out_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
@@ -183,6 +184,8 @@ class FakeSession:
                         reply = dict(self.snapshot)
                         if "id" in frame:
                             reply["id"] = frame["id"]
+                        if "history" in frame and self.history is not None:
+                            reply["history"] = self.history
                         connection.sendall(encode(reply))
         except OSError:
             pass

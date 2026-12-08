@@ -38,6 +38,8 @@ private Q_SLOTS:
     void prepareText();
     void unknownInput();
     void snapshotIdTypes();
+    void inputAckIds();
+    void historyInput();
     void snapshotSerialization();
     void emptySnapshot();
     void linesInput();
@@ -293,6 +295,49 @@ void AgentProtocolTest::snapshotIdTypes()
     QVERIFY(absent.message.id.isUndefined());
 }
 
+void AgentProtocolTest::inputAckIds()
+{
+    const auto text = parseInput(QByteArrayLiteral("{\"type\":\"text\",\"text\":\"hello\",\"id\":\"text-1\"}"));
+    QVERIFY(text.error == InputError::None);
+    QCOMPARE(text.message.id, QJsonValue(QStringLiteral("text-1")));
+
+    const auto key = parseInput(QByteArrayLiteral("{\"type\":\"key\",\"key\":\"enter\",\"id\":42}"));
+    QVERIFY(key.error == InputError::None);
+    QCOMPARE(key.message.id, QJsonValue(42));
+
+    QVERIFY(parseInput(QByteArrayLiteral("{\"type\":\"text\",\"text\":\"hello\"}")).message.id.isUndefined());
+    QVERIFY(parseInput(QByteArrayLiteral("{\"type\":\"key\",\"key\":\"enter\"}")).message.id.isUndefined());
+    QCOMPARE(okFrame(QStringLiteral("text-1")), QByteArrayLiteral("{\"id\":\"text-1\",\"type\":\"ok\"}\n"));
+}
+
+void AgentProtocolTest::historyInput()
+{
+    for (const int count : {1, MaxHistoryLines}) {
+        const QJsonObject request{{QStringLiteral("type"), QStringLiteral("snapshot")},
+                                  {QStringLiteral("id"), QStringLiteral("history")},
+                                  {QStringLiteral("history"), count}};
+        const auto result = parseInput(QJsonDocument(request).toJson(QJsonDocument::Compact));
+        QVERIFY(result.error == InputError::None);
+        QVERIFY(result.message.type == InputType::Snapshot);
+        QCOMPARE(result.message.history, count);
+        QCOMPARE(result.message.id, QJsonValue(QStringLiteral("history")));
+    }
+
+    const auto absent = parseInput(QByteArrayLiteral("{\"type\":\"snapshot\"}"));
+    QCOMPARE(absent.message.history, 0);
+    const QList<QByteArray> invalid{
+        QByteArrayLiteral("{\"type\":\"snapshot\",\"history\":0}"),
+        QByteArrayLiteral("{\"type\":\"snapshot\",\"history\":-1}"),
+        QByteArrayLiteral("{\"type\":\"snapshot\",\"history\":2001}"),
+        QByteArrayLiteral("{\"type\":\"snapshot\",\"history\":1.5}"),
+        QByteArrayLiteral("{\"type\":\"snapshot\",\"history\":\"10\"}"),
+        QByteArrayLiteral("{\"type\":\"snapshot\",\"history\":null}"),
+    };
+    for (const auto &frame : invalid) {
+        QVERIFY(parseInput(frame).error == InputError::BadRequest);
+    }
+}
+
 void AgentProtocolTest::snapshotSerialization()
 {
     const SnapshotData snapshot{
@@ -350,6 +395,11 @@ void AgentProtocolTest::linesSerialization()
     QCOMPARE(array.size(), 2);
     QCOMPARE(array[0].toObject().value(QStringLiteral("text")).toString(), QStringLiteral("abc  "));
     QVERIFY(array[1].toObject().value(QStringLiteral("wrapped")).toBool());
+
+    const auto history = historyObject(5, 12, rows);
+    QCOMPARE(history.value(QStringLiteral("dropped")).toVariant().toULongLong(), quint64(5));
+    QCOMPARE(history.value(QStringLiteral("next")).toVariant().toULongLong(), quint64(12));
+    QCOMPARE(history.value(QStringLiteral("lines")).toArray(), array);
 
     const auto gap = gapObject(4, QStringLiteral("resize"), 42);
     QCOMPARE(gap.value(QStringLiteral("type")).toString(), QStringLiteral("gap"));

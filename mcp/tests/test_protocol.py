@@ -369,6 +369,27 @@ def test_wait_for_requires_one_mode(client: AgentSockets, fake: FakeSession) -> 
         client.wait_for("1", pattern="x", silence=True)
 
 
+def test_tail_lines_history(client: AgentSockets, fake: FakeSession) -> None:
+    fake.history = {
+        "dropped": 0,
+        "next": 150,
+        "lines": [
+            {"index": index, "text": f"line {index}", "wrapped": False}
+            for index in range(150)
+        ],
+    }
+    result = client.tail_lines("1", n=100)
+    assert result["source"] == "history"
+    assert result["count"] == 100
+    assert result["lines"][0] == "line 50"
+    assert result["lines"][-1] == "line 149"
+    assert result["next"] == 150
+    assert fake.in_frames == [
+        {"type": "snapshot", "id": fake.in_frames[0]["id"], "history": 100}
+    ]
+    assert fake.in_frames[0]["id"].startswith("tail-")
+
+
 def test_tail_lines(client: AgentSockets, fake: FakeSession) -> None:
     fake.snapshot = snapshot_frame(["old", "visible"], rows=2)
 

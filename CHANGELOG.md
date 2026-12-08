@@ -9,6 +9,28 @@ built against; see README.
 
 ## [Unreleased]
 
+### Added
+
+- Self-describing `meta.json`: NDJSON framing, local and GitHub documentation
+  links, supported input frames and short usage hints. Added an agent quickstart
+  with MCP, socat and Python examples. The metadata version remains `1`.
+- Opt-in `ok` acknowledgements for `text` and `key` frames carrying an `id`.
+- `in:snapshot` now reports `bracketedPaste` and `buffer`, and accepts an
+  optional `history` count (up to 2,000) to return existing completed lines and
+  scrollback without changing the visible `lines`. MCP `tail_lines` uses it and
+  keeps a compatibility fallback for older plugins.
+
+### Fixed
+
+- The Russian MCP documentation now describes one bracketed paste for multiline
+  text instead of the obsolete line-by-line behavior.
+- The manual Arch plugin CI uses the actual `kcoreaddons`, `ki18n` and `kxmlgui`
+  package names. Metadata QA waits for persistent D-Bus title changes instead of
+  racing transient OSC titles.
+- Socket setup no longer creates Qt's transient hidden `.XXXXXX/s` entries;
+  final sockets retain their explicit `0600` permissions inside a `0700` session
+  directory.
+
 ## [1.1.0] - 2026-12-05
 
 ### Added

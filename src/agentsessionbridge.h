@@ -68,6 +68,7 @@ private:
     void invalidateLines(const QString &reason);
     quint64 currentHead() const;
     QString readLineText(quint64 absolute, bool *wrapped);
+    QJsonObject historySnapshot(int count);
     QByteArray currentUpdateFrame();
     AgentProtocol::UpdateState currentState();
     QJsonObject currentSnapshot();
