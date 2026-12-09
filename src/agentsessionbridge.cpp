@@ -51,6 +51,8 @@ AgentSessionBridge::AgentSessionBridge(Konsole::SessionController *controller, c
     _clock.start();
     _updateTimer.setSingleShot(true);
     connect(&_updateTimer, &QTimer::timeout, this, &AgentSessionBridge::emitUpdates);
+    _metadataTimer.setSingleShot(true);
+    connect(&_metadataTimer, &QTimer::timeout, this, &AgentSessionBridge::refreshMetadata);
     _silenceTimer.setSingleShot(true);
     connect(&_silenceTimer, &QTimer::timeout, this, [this]() {
         publishCommand(_commandState.silence());
@@ -144,6 +146,8 @@ void AgentSessionBridge::stop()
 {
     _started = false;
     _updateTimer.stop();
+    _metadataTimer.stop();
+    _lastMetadata.clear();
     _silenceTimer.stop();
     _readers.clear();
     _linesEnabled = false;
@@ -312,6 +316,7 @@ void AgentSessionBridge::updateSource(bool forceEpoch)
     }
     connect(_sourceScreenWindow, &Konsole::ScreenWindow::outputChanged, this, &AgentSessionBridge::scheduleUpdate);
     connect(_sourceScreenWindow, &Konsole::ScreenWindow::outputChanged, this, &AgentSessionBridge::handleOutputChanged);
+    connect(_sourceScreenWindow, &Konsole::ScreenWindow::outputChanged, this, &AgentSessionBridge::scheduleMetadataUpdate);
     connect(_sourceScreenWindow, &Konsole::ScreenWindow::scrolled, this, &AgentSessionBridge::scheduleUpdate);
     connect(_sourceScreenWindow, &Konsole::ScreenWindow::screenAboutToChange, this, [this]() {
         ++_epoch;
@@ -351,6 +356,21 @@ void AgentSessionBridge::scheduleUpdate()
 void AgentSessionBridge::emitUpdates()
 {
     handleResult(_coalescer.fire(_clock.elapsed()));
+}
+
+void AgentSessionBridge::scheduleMetadataUpdate()
+{
+    if (_started && !_metadataTimer.isActive()) {
+        _metadataTimer.start(500);
+    }
+}
+
+void AgentSessionBridge::refreshMetadata()
+{
+    if (!_started || !_controller || !_controller->session()) {
+        return;
+    }
+    updateMetadata();
 }
 
 void AgentSessionBridge::handleResult(const AgentUpdateCoalescer::Result &result)
@@ -658,7 +678,11 @@ bool AgentSessionBridge::writeMetadata(QString *error)
     metadata.insert(QStringLiteral("instanceId"), _instanceId);
     metadata.insert(QStringLiteral("startedAt"), _startedAt);
     metadata.insert(QStringLiteral("name"), _sessionName);
-    metadata.insert(QStringLiteral("title"), session->title(Konsole::Session::DisplayedTitleRole));
+    QString title = session->getDynamicTitle().simplified();
+    if (title.isEmpty()) {
+        title = session->title(Konsole::Session::NameRole);
+    }
+    metadata.insert(QStringLiteral("title"), title);
     const QString cwd = session->currentWorkingDirectory();
     if (!cwd.isEmpty()) {
         metadata.insert(QStringLiteral("cwd"), cwd);
@@ -696,13 +720,17 @@ bool AgentSessionBridge::writeMetadata(QString *error)
                          }},
                     });
 
-    QSaveFile file(_directoryPath + QStringLiteral("/meta.json"));
+    const QByteArray json = QJsonDocument(metadata).toJson(QJsonDocument::Compact);
+    const QString metadataPath = _directoryPath + QStringLiteral("/meta.json");
+    if (json == _lastMetadata && QFileInfo::exists(metadataPath)) {
+        return true;
+    }
+    QSaveFile file(metadataPath);
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly)) {
         *error = file.errorString();
         return false;
     }
-    const QByteArray json = QJsonDocument(metadata).toJson(QJsonDocument::Compact);
     if (file.write(json) != json.size()) {
         *error = file.errorString();
         return false;
@@ -711,6 +739,7 @@ bool AgentSessionBridge::writeMetadata(QString *error)
         *error = file.errorString();
         return false;
     }
+    _lastMetadata = json;
     return true;
 }
 

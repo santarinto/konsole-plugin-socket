@@ -146,7 +146,10 @@ def burst(root):
     client = StreamClient(root)
     try:
         client.command("yes | head -c 10000000; echo BURST_''END")
-        final = client.expect(lambda frame: has_text(frame, "BURST_END"), timeout=15)
+        final = client.expect(
+            lambda frame: has_text(frame, "BURST_END") and frame["lines"][-1].rstrip() == ">",
+            timeout=15,
+        )
         times = [timestamp for timestamp, _ in client.updates]
         duration = times[-1] - times[0]
         count = len(times)

@@ -30,6 +30,9 @@ built against; see README.
 - Socket setup no longer creates Qt's transient hidden `.XXXXXX/s` entries;
   final sockets retain their explicit `0600` permissions inside a `0700` session
   directory.
+- Session metadata refreshes the dynamic title and working directory after
+  terminal output even without shell integration; unchanged metadata is not
+  rewritten.
 
 ## [1.1.0] - 2026-12-05
 

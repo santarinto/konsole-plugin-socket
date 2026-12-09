@@ -56,6 +56,8 @@ private:
     void acceptInput();
     void updateSource(bool forceEpoch);
     void scheduleUpdate();
+    void scheduleMetadataUpdate();
+    void refreshMetadata();
     void emitUpdates();
     void handleResult(const AgentUpdateCoalescer::Result &result);
     void publishUpdate(const AgentProtocol::UpdateData &update);
@@ -90,6 +92,8 @@ private:
     AgentInputHandler _input;
     AgentUpdateCoalescer _coalescer;
     QTimer _updateTimer;
+    QTimer _metadataTimer;
+    QByteArray _lastMetadata;
     QElapsedTimer _clock;
     AgentCommandState _commandState;
     QTimer _silenceTimer;
