@@ -557,6 +557,10 @@ class AgentSockets:
                         "shellPid": _safe_int(meta.get("shellPid")),
                         "konsolePid": _meta_pid(meta),
                         "windowId": _safe_int(meta.get("windowId"), 1),
+                        "bracketedPaste": meta.get("bracketedPaste"),
+                        "framing": meta.get("framing"),
+                        "docs": meta.get("docs", {}),
+                        "in": meta.get("in", {}),
                     }
                 )
                 if not _pid_alive(_meta_pid(meta)):
@@ -725,6 +729,26 @@ class AgentSockets:
             if frame.get("type") == "bye":
                 raise AgentSocketError("closed", "sockets were disabled in the session")
 
+    @staticmethod
+    def _supports_ok(target: Session) -> bool:
+        input_meta = target.meta.get("in", {})
+        hints = input_meta.get("hints", []) if isinstance(input_meta, dict) else []
+        return isinstance(hints, list) and any("{type:ok,id}" in str(hint) for hint in hints)
+
+    @staticmethod
+    def _await_ok(connection: FrameConnection, request_id: str, deadline: float) -> None:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise AgentSocketError("timeout", f"the in socket did not acknowledge {request_id}")
+            frame = connection.read_frame(min(remaining, READ_TIMEOUT))
+            if frame is None:
+                continue
+            if frame.get("type") == "ok" and frame.get("id") == request_id:
+                return
+            if frame.get("type") == "bye":
+                raise AgentSocketError("closed", "sockets were disabled in the session")
+
     def send_text(self, session: str, text: str, enter: bool = False) -> dict[str, Any]:
         """Send text as one frame; multiline text becomes a bracketed paste.
 
@@ -736,14 +760,30 @@ class AgentSockets:
         text = text.replace("\r\n", "\n").replace("\r", "\n")
         _validate_text(text)
         target = self.resolve(session)
+        use_ok = self._supports_ok(target)
         with self._in(target) as connection:
             if text:
-                connection.send({"type": "text", "text": text})
-                self._await_text_accepted(connection, time.monotonic() + ACK_TIMEOUT)
+                if use_ok:
+                    request_id = f"text-{time.time_ns()}"
+                    connection.send({"type": "text", "text": text, "id": request_id})
+                    self._await_ok(connection, request_id, time.monotonic() + ACK_TIMEOUT)
+                else:
+                    connection.send({"type": "text", "text": text})
+                    self._await_text_accepted(connection, time.monotonic() + ACK_TIMEOUT)
             if enter:
-                connection.send({"type": "key", "key": "enter"})
+                if use_ok:
+                    request_id = f"key-{time.time_ns()}"
+                    connection.send({"type": "key", "key": "enter", "id": request_id})
+                    self._await_ok(connection, request_id, time.monotonic() + ACK_TIMEOUT)
+                else:
+                    connection.send({"type": "key", "key": "enter"})
             if not text and not enter:
-                connection.send({"type": "text", "text": ""})
+                if use_ok:
+                    request_id = f"text-{time.time_ns()}"
+                    connection.send({"type": "text", "text": "", "id": request_id})
+                    self._await_ok(connection, request_id, time.monotonic() + ACK_TIMEOUT)
+                else:
+                    connection.send({"type": "text", "text": ""})
             self._raise_input_error(connection, 0.15)
         return {
             "session": target.name,
@@ -760,7 +800,12 @@ class AgentSockets:
             )
         target = self.resolve(session)
         with self._in(target) as connection:
-            connection.send({"type": "key", "key": key})
+            if self._supports_ok(target):
+                request_id = f"key-{time.time_ns()}"
+                connection.send({"type": "key", "key": key, "id": request_id})
+                self._await_ok(connection, request_id, time.monotonic() + ACK_TIMEOUT)
+            else:
+                connection.send({"type": "key", "key": key})
             self._raise_input_error(connection, 0.15)
         return {"session": target.name, "key": key}
 
@@ -836,14 +881,22 @@ class AgentSockets:
                 head = _safe_int(reply.get("head"))
                 try:
                     # One text frame: a multiline command stays a single paste
-                    # instead of being submitted line by line.
-                    input_connection.send({"type": "text", "text": normalized})
-                    # Do not press Enter before the text was accepted: an error
-                    # (paste-unavailable) would otherwise submit whatever was
-                    # already typed in the terminal. The wait stays inside the
+                    # instead of being submitted line by line. Do not press Enter
+                    # before the text was accepted; the wait stays inside the
                     # caller's timeout.
-                    self._await_text_accepted(input_connection, deadline)
-                    input_connection.send({"type": "key", "key": "enter"})
+                    if self._supports_ok(target):
+                        request_id = f"text-{time.time_ns()}"
+                        input_connection.send({"type": "text", "text": normalized, "id": request_id})
+                        self._await_ok(input_connection, request_id, deadline)
+                    else:
+                        input_connection.send({"type": "text", "text": normalized})
+                        self._await_text_accepted(input_connection, deadline)
+                    if self._supports_ok(target):
+                        request_id = f"key-{time.time_ns()}"
+                        input_connection.send({"type": "key", "key": "enter", "id": request_id})
+                        self._await_ok(input_connection, request_id, deadline)
+                    else:
+                        input_connection.send({"type": "key", "key": "enter"})
                     self._raise_input_error(input_connection, 0.05)
                     sent_at = time.monotonic()
                     quiet_since = sent_at
@@ -1075,6 +1128,10 @@ def _screen_result(target: Session, frame: dict[str, Any]) -> dict[str, Any]:
         "columns": frame.get("columns"),
         "rows": frame.get("rows"),
         "buffer": frame.get("buffer", "primary"),
+        "bracketedPaste": target.meta.get("bracketedPaste"),
+        "framing": target.meta.get("framing"),
+        "docs": target.meta.get("docs", {}),
+        "in": target.meta.get("in", {}),
         "cursor": frame.get("cursor"),
         "seq": frame.get("seq"),
         "epoch": frame.get("epoch"),

@@ -22,6 +22,9 @@ built against; see README.
 - MCP `create_session` creates a tab in the parent session's Konsole window via
   D-Bus, enables its Agent sockets, optionally submits a command and returns the
   new session identity and discovery path. `meta.json` carries `windowId`.
+- MCP uses advertised `ok`/`id` acknowledgements with a compatibility fallback,
+  and exposes protocol docs, input hints and the dynamic `bracketedPaste` state
+  from `meta.json` in `list_sessions` and `read_screen`.
 
 ### Fixed
 

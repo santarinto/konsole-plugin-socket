@@ -688,6 +688,7 @@ bool AgentSessionBridge::writeMetadata(QString *error)
     if (!cwd.isEmpty()) {
         metadata.insert(QStringLiteral("cwd"), cwd);
     }
+    metadata.insert(QStringLiteral("bracketedPaste"), session->emulation() && session->emulation()->programBracketedPasteMode());
     metadata.insert(QStringLiteral("columns"), view->columns());
     metadata.insert(QStringLiteral("rows"), view->lines());
     metadata.insert(QStringLiteral("konsolePid"), QCoreApplication::applicationPid());

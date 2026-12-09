@@ -63,7 +63,7 @@ On Unix, Qt's `QLocalServer::UserAccessOption` briefly creates a hidden `.XXXXXX
 
 **Compatibility.** The socket frames and `meta.json` version are unchanged; the new fields are additive and older clients ignore them. The directory name is no longer the bare session id, so a client that hard-coded `<id>` must discover directories (for example `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json`) or use `list_sessions`. Legacy directories named with the bare session id are still discovered and read.
 
-`meta.json` is self-describing: `framing` is `ndjson`, `docs` contains absolute local paths to this README and the quickstart plus their GitHub URLs, and `in.frames` lists `text`, `key`, `snapshot` and `lines`. `in.hints` summarizes separate Enter frames, one-frame multiline paste, opt-in acknowledgements and error frames. The metadata `version` remains `1` because these fields and the protocol additions below are backward-compatible.
+`meta.json` is self-describing: `framing` is `ndjson`, `docs` contains absolute local paths to this README and the quickstart plus their GitHub URLs, and `in.frames` lists `text`, `key`, `snapshot` and `lines`. `in.hints` summarizes separate Enter frames, one-frame multiline paste, opt-in acknowledgements and error frames. `bracketedPaste` is refreshed with the other dynamic metadata. The metadata `version` remains `1` because these fields and the protocol additions below are backward-compatible.
 
 ### Session names
 
@@ -132,8 +132,8 @@ Tools:
 
 - `list_sessions` - walks `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` and returns the discovery directory, session id, `instanceId`, `startedAt`, the human-readable `name`, title, cwd, terminal size, `windowId` and whether the `out` socket answers; stale directories are marked with a reason.
 - `create_session(session, cwd, command="", profile="")` - creates a tab in the parent session's Konsole window through D-Bus, enables Agent sockets and waits for discovery. The optional command is submitted through the new `in` socket after it is ready; `commandSent` does not mean completion. Returns `sessionId`, `instanceId`, the discovery session/path, name and cwd. Requires `qdbus6`; the absolute cwd must already exist.
-- `read_screen(session)` - reads the current `snapshot` from `out`.
-- `send_text(session, text, enter=false)` - types text through `in` as one frame, multi-line text included (see "Text input" below). Control characters are rejected; a trailing newline is content, and `enter=true` submits with a separate key event.
+- `read_screen(session)` - reads the current `snapshot` from `out` and adds the dynamic `bracketedPaste`, protocol docs and input hints from `meta.json`; `list_sessions` exposes the same discovery metadata.
+- `send_text(session, text, enter=false)` - types text through `in` as one frame, multi-line text included (see "Text input" below). Control characters are rejected; a trailing newline is content, and `enter=true` submits with a separate key event. Advertised `ok`/`id` acknowledgements are used when available, with a snapshot-barrier fallback for older plugins.
 - `send_key(session, key)` - presses one named key through `in`; `ctrl-c`, `ctrl-d` and `ctrl-z` are never sent implicitly.
 - `run_command(session, command, timeout_s)` - sends a command plus Enter and enables the lines stream, then waits for a shell-integration `finished` event, a silence frame or a quiet period. The result names how completion was detected (`event`, `silence` or `timeout`) and includes the new output.
 - `wait_for(session, pattern|silence, timeout_s)` - waits for a regular expression on screen, or until output has been quiet for `quiet_s`.

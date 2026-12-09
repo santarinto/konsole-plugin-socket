@@ -51,6 +51,7 @@ class FakeSession:
         os.chmod(self.directory, 0o700)
         self.snapshot = snapshot or snapshot_frame()
         self.history: dict[str, Any] | None = None
+        self.ack = False
         self.head = head
         self.busy = busy
         self.out_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
@@ -170,6 +171,8 @@ class FakeSession:
                         connection.sendall(encode({"type": "error", "code": error}))
                     elif silent:
                         continue
+                    elif self.ack and frame.get("type") in ("text", "key") and "id" in frame:
+                        connection.sendall(encode({"type": "ok", "id": frame["id"]}))
                     elif frame.get("type") == "lines":
                         connection.sendall(
                             encode(

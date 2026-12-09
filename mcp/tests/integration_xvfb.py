@@ -33,6 +33,10 @@ def direct_checks(root: Path) -> None:
     check(bool(session.get("instanceId")), f"session 1 has no instanceId: {session}")
     check(bool(session.get("startedAt")), f"session 1 has no startedAt: {session}")
     check(bool(session.get("name")), f"session 1 has no name: {session}")
+    check(session.get("framing") == "ndjson", f"session 1 has no framing: {session}")
+    check(bool(session.get("docs", {}).get("quickstart")), f"session 1 has no docs: {session}")
+    check(len(session.get("in", {}).get("hints", [])) >= 3, f"session 1 has no hints: {session}")
+    check(isinstance(session.get("bracketedPaste"), bool), f"session 1 has no paste state: {session}")
     check(client.resolve(session["name"]).directory == root / session["session"], "name does not resolve to its session")
 
     screen = client.read_screen("1")

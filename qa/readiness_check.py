@@ -191,6 +191,8 @@ def meta_watch(root, window_id, service):
         assert "in" in document["channels"] and "out" in document["channels"], document
         assert document["reserved"] == ["err"], document
         assert document["framing"] == "ndjson", document
+        assert isinstance(document["bracketedPaste"], bool), document
+        assert isinstance(document["windowId"], int) and document["windowId"] > 0, document
         docs = document["docs"]
         assert os.path.isabs(docs["readme"]) and os.path.isfile(docs["readme"]), docs
         assert os.path.isabs(docs["quickstart"]) and os.path.isfile(docs["quickstart"]), docs

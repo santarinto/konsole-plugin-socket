@@ -35,8 +35,9 @@ def list_sessions() -> list[dict[str, Any]]:
     """List Konsole sessions with Agent sockets enabled.
 
     Each entry carries the discovery directory name, session id, instance id,
-    startedAt, the human-readable `name`, title, cwd, terminal size, whether the
-    out socket answers, and a stale marker with a reason for directories whose
+    startedAt, the human-readable `name`, title, cwd, terminal size, windowId,
+    bracketedPaste, framing, docs and in.frames/in.hints from meta.json, whether
+    the out socket answers, and a stale marker with a reason for directories whose
     Konsole process or sockets are gone. The directory name is
     `<konsolePid>-<sessionId>`; `instanceId` identifies one enabled-socket
     lifetime and changes when sockets are enabled again or Konsole restarts.
@@ -68,8 +69,9 @@ def read_screen(session: str) -> dict[str, Any]:
     `session` is the discovery directory name (for example "4242-1"), its full
     path, the session id from meta.json, the instanceId, or the human-readable
     name from list_sessions (an ambiguous name is refused with the candidate
-    directories). Returns columns, rows, buffer, cursor, seq, epoch and the
-    visible lines.
+    directories). Returns columns, rows, buffer, cursor, seq, epoch, visible
+    lines, the current bracketedPaste state, and the protocol docs/in hints read
+    from meta.json. Use bracketedPaste before sending multiline text to a TUI.
     """
     return _call(_client.read_screen, session)
 
@@ -86,7 +88,9 @@ def send_text(session: str, text: str, enter: bool = False) -> dict[str, Any]:
     `paste-unavailable`. A paste terminator inside the text is stripped.
 
     Other control characters are rejected; send them with send_key. A trailing
-    newline is content, not an implicit Enter: pass `enter` to submit.
+    newline is content, not an implicit Enter: pass `enter` to submit. Newer
+    plugins acknowledge text/key with matching ok/id replies; older plugins use
+    the compatible snapshot barrier.
     """
     return _call(_client.send_text, session, text, enter)
 

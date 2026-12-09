@@ -71,6 +71,37 @@ def test_read_screen_truncates(client: AgentSockets, fake: FakeSession) -> None:
     assert "truncated" in result["lines"][-1]
 
 
+def enable_ok(fake: FakeSession) -> None:
+    fake.ack = True
+    fake.update_meta(**{"in": {"hints": ["with id the reply is {type:ok,id}"]}})
+
+
+def test_send_text_and_key_use_ok(client: AgentSockets, fake: FakeSession) -> None:
+    enable_ok(fake)
+    client.send_text("1", "hello", enter=True)
+    client.send_key("1", "escape")
+    assert fake.wait_in(lambda frames: len(frames) >= 3)
+    assert [frame["type"] for frame in fake.in_frames] == ["text", "key", "key"]
+    assert all(isinstance(frame.get("id"), str) for frame in fake.in_frames)
+    assert not any(frame["type"] == "snapshot" for frame in fake.in_frames)
+
+
+def test_protocol_metadata_is_exposed(client: AgentSockets, fake: FakeSession) -> None:
+    hints = ["Send Enter separately", "with id the reply is {type:ok,id}"]
+    docs = {"readme": "/tmp/README.md", "url": "https://example.test/README.md"}
+    fake.update_meta(framing="ndjson", docs=docs, bracketedPaste=True, **{"in": {"hints": hints}})
+    listed = {entry["session"]: entry for entry in client.list_sessions()}["1"]
+    assert listed["framing"] == "ndjson"
+    assert listed["docs"] == docs
+    assert listed["in"]["hints"] == hints
+    assert listed["bracketedPaste"] is True
+    screen = client.read_screen("1")
+    assert screen["framing"] == "ndjson"
+    assert screen["docs"] == docs
+    assert screen["in"]["hints"] == hints
+    assert screen["bracketedPaste"] is True
+
+
 def test_send_text_multiline_is_one_frame(client: AgentSockets, fake: FakeSession) -> None:
     result = client.send_text("1", "echo one\necho two")
     assert result["enter"] is False
@@ -249,6 +280,31 @@ def test_run_command_event(client: AgentSockets, fake: FakeSession) -> None:
     assert result["output"] == "hello"
     assert result["commandId"] == 7
     assert any(frame.get("type") == "lines" for frame in fake.in_frames)
+
+
+def test_run_command_uses_ok(client: AgentSockets, fake: FakeSession) -> None:
+    enable_ok(fake)
+
+    def feed() -> None:
+        assert fake.wait_in(lambda frames: any(frame.get("type") == "key" for frame in frames))
+        fake.push_out(
+            {
+                "type": "command",
+                "source": "osc133",
+                "event": "finished",
+                "commandId": 8,
+                "status": "unknown",
+                "exitCode": None,
+            }
+        )
+
+    thread, errors = _start_feed(feed)
+    result = client.run_command("1", "echo hello", timeout_s=5)
+    _join_feed(thread, errors)
+    assert result["completion"] == "event"
+    kinds = [frame["type"] for frame in fake.in_frames]
+    assert kinds == ["lines", "text", "key", "lines"]
+    assert "id" in fake.in_frames[1] and "id" in fake.in_frames[2]
 
 
 def test_run_command_ignores_stale_silence(client: AgentSockets, fake: FakeSession) -> None:
