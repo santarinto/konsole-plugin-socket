@@ -8,6 +8,7 @@
 #include "ViewManager.h"
 #include "session/Session.h"
 #include "session/SessionController.h"
+#include "session/SessionManager.h"
 #include "terminalDisplay/TerminalDisplay.h"
 #include "widgets/ViewContainer.h"
 #include "widgets/ViewSplitter.h"
@@ -15,6 +16,7 @@
 #include <KPluginFactory>
 #include <QAction>
 #include <QClipboard>
+#include <QDBusConnection>
 #include <QGuiApplication>
 #include <QInputDialog>
 #include <QLineEdit>
@@ -38,6 +40,16 @@ AgentSocketsPlugin::AgentSocketsPlugin(QObject *parent, const QVariantList &args
     } else {
         qCDebug(agentSocketsLog) << _runtimeError;
     }
+    if (!QDBusConnection::sessionBus().registerObject(QStringLiteral("/AgentSockets"),
+                                                      this,
+                                                      QDBusConnection::ExportAllSlots)) {
+        qCWarning(agentSocketsLog) << "Failed to register the Agent Sockets D-Bus object";
+    }
+}
+
+AgentSocketsPlugin::~AgentSocketsPlugin()
+{
+    QDBusConnection::sessionBus().unregisterObject(QStringLiteral("/AgentSockets"));
 }
 
 void AgentSocketsPlugin::createWidgetsForMainWindow(Konsole::MainWindow *mainWindow)
@@ -311,6 +323,37 @@ void AgentSocketsPlugin::ensureRenameAction(Konsole::SessionController *controll
         }
     });
     updateActions(session);
+}
+
+QString AgentSocketsPlugin::enableSession(int sessionId)
+{
+    auto *session = Konsole::SessionManager::instance()->idToSession(sessionId);
+    if (!session) {
+        return QStringLiteral("Session %1 does not exist").arg(sessionId);
+    }
+
+    Konsole::SessionController *controller = nullptr;
+    const auto views = session->views();
+    for (auto *view : views) {
+        if (!view || !view->sessionController()) {
+            continue;
+        }
+        controller = view->sessionController();
+        if (view->hasFocus()) {
+            break;
+        }
+    }
+    if (!controller) {
+        return QStringLiteral("Session %1 has no ready view").arg(sessionId);
+    }
+
+    setBridgeEnabled(controller, true);
+    const auto *bridge = _bridges.value(session);
+    if (!bridge || !bridge->isStarted()) {
+        const QString detail = _runtimeError.isEmpty() ? QStringLiteral("unknown error") : _runtimeError;
+        return QStringLiteral("Failed to enable Agent sockets for session %1: %2").arg(sessionId).arg(detail);
+    }
+    return {};
 }
 
 void AgentSocketsPlugin::setBridgeEnabled(Konsole::SessionController *controller, bool enabled)

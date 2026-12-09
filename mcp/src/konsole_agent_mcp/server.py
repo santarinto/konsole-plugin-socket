@@ -16,7 +16,8 @@ server = MCPServer(
     version="0.1.0",
     instructions=(
         "Drive Konsole tabs that have Agent sockets enabled. Sessions are discovered "
-        "under $XDG_RUNTIME_DIR/konsole-agent. This server never creates tabs or sessions."
+        "under $XDG_RUNTIME_DIR/konsole-agent. New tabs are created only by an explicit "
+        "create_session call and always have Agent sockets enabled."
     ),
 )
 _client = AgentSockets()
@@ -41,6 +42,23 @@ def list_sessions() -> list[dict[str, Any]]:
     lifetime and changes when sockets are enabled again or Konsole restarts.
     """
     return _call(_client.list_sessions)
+
+
+@server.tool()
+def create_session(session: str, cwd: str, command: str = "", profile: str = "") -> dict[str, Any]:
+    """Create a Konsole tab in the parent session's window and enable Agent sockets.
+
+    `session` identifies an existing parent session and therefore the Konsole
+    process and window. `cwd` must be an absolute existing directory. `profile`
+    is optional; an empty value uses Konsole's default profile. The new tab is
+    created through Konsole's D-Bus API, so qdbus6 is required.
+
+    Waits until the new session's discovery directory and sockets are ready. If
+    `command` is non-empty, submits it as text plus Enter through the new in
+    socket; commandSent means input was accepted, not that the command finished.
+    Returns sessionId, instanceId, the discovery session/path, name and cwd.
+    """
+    return _call(_client.create_session, session, cwd, command, profile)
 
 
 @server.tool()

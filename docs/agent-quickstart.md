@@ -11,8 +11,10 @@ uv run --project /absolute/path/to/konsole-plugin-socket/mcp konsole-agent-mcp
 ```
 
 Use `list_sessions`, then `read_screen`, `send_text`, `send_key`, `run_command`,
-`wait_for` or `tail_lines`. The tools accept a discovery directory, session id,
-`instanceId` or human-readable session name. See the
+`wait_for` or `tail_lines`. `create_session` creates a tab with Agent sockets in
+an existing session's window, with an absolute cwd and an optional command. The
+tools accept a discovery directory, session id, `instanceId` or human-readable
+session name. See the
 [repository README](https://github.com/santarinto/konsole-plugin-socket#mcp-server)
 for client configuration.
 

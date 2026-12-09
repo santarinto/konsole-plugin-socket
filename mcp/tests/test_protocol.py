@@ -414,6 +414,80 @@ def test_tail_lines(client: AgentSockets, fake: FakeSession) -> None:
     assert result["source"] == "lines"
 
 
+def test_create_session(client: AgentSockets, fake: FakeSession, runtime_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    created = None
+    calls = []
+    sent = []
+
+    def dbus(service, path, method, *args):
+        nonlocal created
+        calls.append((service, path, method, args))
+        if method.endswith("newSession"):
+            assert args == ("", "/tmp")
+            return "2"
+        if method.endswith("enableSession"):
+            created = FakeSession(
+                runtime_dir,
+                f"{os.getpid()}-2",
+                meta={"id": 2, "sessionId": 2, "instanceId": "new-instance", "cwd": "/tmp"},
+            )
+            return ""
+        raise AssertionError(method)
+
+    monkeypatch.setattr(client, "_dbus_call", dbus)
+    monkeypatch.setattr(client, "send_text", lambda session, text, enter: sent.append((session, text, enter)))
+    try:
+        result = client.create_session("1", "/tmp", "echo created")
+        assert result == {
+            "session": f"{os.getpid()}-2",
+            "sessionId": 2,
+            "instanceId": "new-instance",
+            "path": str(runtime_dir / "konsole-agent" / f"{os.getpid()}-2"),
+            "name": None,
+            "cwd": "/tmp",
+            "commandSent": True,
+        }
+        assert sent == [(f"{os.getpid()}-2", "echo created", True)]
+        assert calls[0] == (
+            f"org.kde.konsole-{os.getpid()}",
+            "/Windows/1",
+            "org.kde.konsole.Window.newSession",
+            ("", "/tmp"),
+        )
+    finally:
+        if created is not None:
+            created.close()
+
+
+def test_create_session_rejects_relative_cwd(client: AgentSockets, fake: FakeSession) -> None:
+    with pytest.raises(AgentSocketError) as error:
+        client.create_session("1", "relative")
+    assert error.value.code == "bad-request"
+    assert "absolute" in error.value.message
+
+
+def test_create_session_reports_enable_failure(
+    client: AgentSockets, fake: FakeSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def dbus(service, path, method, *args):
+        return "2" if method.endswith("newSession") else "view is not ready"
+
+    monkeypatch.setattr(client, "_dbus_call", dbus)
+    with pytest.raises(AgentSocketError) as error:
+        client.create_session("1", "/tmp")
+    assert error.value.code == "create-failed"
+    assert "session 2 was created" in error.value.message
+    assert "view is not ready" in error.value.message
+
+
+def test_dbus_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("konsole_agent_mcp.protocol.shutil.which", lambda name: None)
+    with pytest.raises(AgentSocketError) as error:
+        AgentSockets._dbus_call("service", "/Windows/1", "method")
+    assert error.value.code == "dbus-unavailable"
+    assert "qdbus6" in error.value.message
+
+
 def test_resolve_by_id_and_path(client: AgentSockets, fake: FakeSession) -> None:
     assert client.resolve("session-1").name == "1"
     assert client.resolve(str(fake.directory)).name == "1"

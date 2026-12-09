@@ -44,4 +44,4 @@ qa_wait_process_exit
 wait "$KONSOLE_PID"
 KONSOLE_PID=
 
-printf 'MCP QA OK: discovery, screen, command, wait, tail, keys and MCP stdio on a live session\n'
+printf 'MCP QA OK: discovery, create, screen, command, wait, tail, keys and MCP stdio on a live session\n'

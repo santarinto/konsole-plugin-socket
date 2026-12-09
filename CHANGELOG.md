@@ -19,6 +19,9 @@ built against; see README.
   optional `history` count (up to 2,000) to return existing completed lines and
   scrollback without changing the visible `lines`. MCP `tail_lines` uses it and
   keeps a compatibility fallback for older plugins.
+- MCP `create_session` creates a tab in the parent session's Konsole window via
+  D-Bus, enables its Agent sockets, optionally submits a command and returns the
+  new session identity and discovery path. `meta.json` carries `windowId`.
 
 ### Fixed
 

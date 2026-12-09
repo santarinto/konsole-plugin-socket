@@ -8,6 +8,7 @@
 #include "ScreenWindow.h"
 #include "Screen.h"
 #include "Emulation.h"
+#include "ViewManager.h"
 #include "session/Session.h"
 #include "session/SessionController.h"
 #include "terminalDisplay/TerminalDisplay.h"
@@ -690,6 +691,9 @@ bool AgentSessionBridge::writeMetadata(QString *error)
     metadata.insert(QStringLiteral("columns"), view->columns());
     metadata.insert(QStringLiteral("rows"), view->lines());
     metadata.insert(QStringLiteral("konsolePid"), QCoreApplication::applicationPid());
+    if (auto *manager = qobject_cast<Konsole::ViewManager *>(_controller->parent())) {
+        metadata.insert(QStringLiteral("windowId"), manager->managerId());
+    }
     const int shellPid = session->processId();
     if (shellPid > 0) {
         metadata.insert(QStringLiteral("shellPid"), shellPid);

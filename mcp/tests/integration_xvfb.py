@@ -84,6 +84,23 @@ def direct_checks(root: Path) -> None:
     after = client.run_command("1", "echo AFTER-CTRL-C", timeout_s=10)
     check("AFTER-CTRL-C" in after["output"], f"ctrl-c did not return the shell: {after}")
 
+    created_marker = f"MCP-CREATE-{time.time_ns()}"
+    created = client.create_session("1", "/tmp", f"echo {created_marker}")
+    check(created["sessionId"] != 1, f"create_session reused session 1: {created}")
+    check(bool(created["instanceId"]), f"created session has no instanceId: {created}")
+    check(created["cwd"] == "/tmp", f"created session has the wrong cwd: {created}")
+    check(created["commandSent"] is True, f"created session command was not sent: {created}")
+    created_wait = client.wait_for(created["session"], pattern=created_marker, timeout_s=5)
+    check(created_wait["matched"] is True, f"created session did not run its command: {created_wait}")
+    try:
+        client.send_text(created["session"], "exit", enter=True)
+    except AgentSocketError as error:
+        check(error.code == "closed", f"closing the created session failed: {error}")
+    deadline = time.monotonic() + 5
+    while (root / created["session"]).exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    check(not (root / created["session"]).exists(), "created session did not close cleanly")
+
     after_dirs = {entry.name for entry in root.iterdir()}
     check(before == after_dirs, f"the MCP client created or removed sessions: {before} -> {after_dirs}")
 
@@ -104,6 +121,7 @@ async def mcp_checks(root: Path) -> None:
             names = {tool.name for tool in tools.tools}
             expected = {
                 "list_sessions",
+                "create_session",
                 "read_screen",
                 "send_text",
                 "send_key",
@@ -131,7 +149,7 @@ def main() -> None:
     root = Path(sys.argv[1])
     direct_checks(root)
     asyncio.run(mcp_checks(root))
-    print("MCP XVFB OK: discovery, screen, command, wait, tail, keys and MCP stdio")
+    print("MCP XVFB OK: discovery, create, screen, command, wait, tail, keys and MCP stdio")
 
 
 if __name__ == "__main__":

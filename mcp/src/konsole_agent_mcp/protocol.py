@@ -14,8 +14,10 @@ import math
 import os
 import re
 import select
+import shutil
 import socket
 import stat
+import subprocess
 import time
 import unicodedata
 from dataclasses import dataclass
@@ -180,6 +182,10 @@ class Session:
     @property
     def rows(self) -> int:
         return _safe_int(self.meta.get("rows"))
+
+    @property
+    def window_id(self) -> int:
+        return _safe_int(self.meta.get("windowId"), 1)
 
     def socket(self, channel: str) -> Path:
         return self.directory / channel
@@ -550,6 +556,7 @@ class AgentSockets:
                         "rows": _safe_int(meta.get("rows")),
                         "shellPid": _safe_int(meta.get("shellPid")),
                         "konsolePid": _meta_pid(meta),
+                        "windowId": _safe_int(meta.get("windowId"), 1),
                     }
                 )
                 if not _pid_alive(_meta_pid(meta)):
@@ -579,6 +586,97 @@ class AgentSockets:
             return False
         finally:
             connection.close()
+
+    # -- session creation ----------------------------------------------
+
+    @staticmethod
+    def _dbus_call(service: str, path: str, method: str, *args: str) -> str:
+        executable = shutil.which("qdbus6")
+        if executable is None:
+            raise AgentSocketError(
+                "dbus-unavailable",
+                "qdbus6 is required to create a Konsole tab; install Qt 6 D-Bus tools",
+            )
+        try:
+            result = subprocess.run(
+                [executable, service, path, method, *args],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise AgentSocketError("dbus-error", f"D-Bus call {method} failed: {error}") from error
+        if result.returncode != 0:
+            detail = result.stderr.strip() or result.stdout.strip() or f"exit status {result.returncode}"
+            raise AgentSocketError("dbus-error", f"D-Bus call {method} failed: {detail}")
+        return result.stdout.strip()
+
+    def create_session(self, session: str, cwd: str, command: str = "", profile: str = "") -> dict[str, Any]:
+        parent = self.resolve(session)
+        directory = Path(cwd).expanduser()
+        if not directory.is_absolute():
+            raise AgentSocketError("bad-request", f"cwd must be an absolute existing directory: {cwd!r}")
+        try:
+            directory = directory.resolve(strict=True)
+        except OSError as error:
+            raise AgentSocketError("bad-request", f"cwd is not accessible: {error}") from error
+        if not directory.is_dir():
+            raise AgentSocketError("bad-request", f"cwd is not a directory: {directory}")
+
+        pid = _meta_pid(parent.meta)
+        if pid <= 0 or parent.window_id <= 0:
+            raise AgentSocketError("protocol", "the parent session has no valid Konsole pid or windowId")
+        service = f"org.kde.konsole-{pid}"
+        window_path = f"/Windows/{parent.window_id}"
+        raw_id = self._dbus_call(service, window_path, "org.kde.konsole.Window.newSession", profile, str(directory))
+        try:
+            session_id = int(raw_id)
+        except ValueError as error:
+            raise AgentSocketError("protocol", f"newSession returned an invalid session id: {raw_id!r}") from error
+
+        enable_error = self._dbus_call(
+            service,
+            "/AgentSockets",
+            "org.kde.konsole.AgentSockets.enableSession",
+            str(session_id),
+        )
+        if enable_error:
+            raise AgentSocketError("create-failed", f"session {session_id} was created, but Agent sockets: {enable_error}")
+
+        target_name = f"{pid}-{session_id}"
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                target = self.resolve(target_name)
+                break
+            except AgentSocketError as error:
+                if error.code != "not-found":
+                    raise
+                if time.monotonic() >= deadline:
+                    raise AgentSocketError(
+                        "timeout",
+                        f"session {target_name} was created, but its Agent sockets did not become ready",
+                    ) from error
+                time.sleep(0.05)
+
+        if command:
+            try:
+                self.send_text(target.name, command, enter=True)
+            except AgentSocketError as error:
+                raise AgentSocketError(
+                    error.code,
+                    f"session {target.name} was created, but the command was not sent: {error.message}",
+                ) from error
+        return {
+            "session": target.name,
+            "sessionId": _safe_int(target.meta.get("sessionId", target.meta.get("id")), session_id),
+            "instanceId": target.instance_id,
+            "path": str(target.directory),
+            "name": target.session_name,
+            "cwd": target.cwd,
+            "commandSent": bool(command),
+        }
 
     # -- input ---------------------------------------------------------
 

@@ -75,6 +75,7 @@ class FakeSession:
             "columns": 80,
             "rows": 24,
             "konsolePid": os.getpid(),
+            "windowId": 1,
             "shellPid": os.getpid(),
             "channels": ["in", "out"],
             "reserved": ["err"],
