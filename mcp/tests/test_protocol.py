@@ -309,6 +309,7 @@ def test_run_command_uses_ok(client: AgentSockets, fake: FakeSession) -> None:
     result = client.run_command("1", "echo hello", timeout_s=5)
     _join_feed(thread, errors)
     assert result["completion"] == "event"
+    assert fake.wait_in(lambda frames: len(frames) >= 4 and frames[-1] == {"type": "lines", "enabled": False})
     kinds = [frame["type"] for frame in fake.in_frames]
     assert kinds == ["lines", "text", "key", "lines"]
     assert "id" in fake.in_frames[1] and "id" in fake.in_frames[2]
