@@ -217,6 +217,13 @@ def test_busy_in_socket(runtime_dir: Path) -> None:
         session.close()
 
 
+def test_transient_busy_is_retried(client: AgentSockets, fake: FakeSession) -> None:
+    fake.busy_errors = 2
+    result = client.send_text("1", "hello")
+    assert result["session"] == "1"
+    assert [frame["type"] for frame in fake.in_frames] == ["text", "snapshot"]
+
+
 def test_bad_request_from_plugin(client: AgentSockets, fake: FakeSession) -> None:
     fake.error_frames.append("bad-request")
     with pytest.raises(AgentSocketError) as error:

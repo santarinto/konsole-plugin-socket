@@ -32,6 +32,8 @@ CONNECT_TIMEOUT = 2.0
 READ_TIMEOUT = 2.0
 # How long send_text waits for the plugin to accept the text before Enter.
 ACK_TIMEOUT = 2.0
+BUSY_RETRY_TIMEOUT = 0.5
+BUSY_RETRY_DELAY = 0.05
 
 KNOWN_KEYS = (
     "enter",
@@ -684,6 +686,17 @@ class AgentSockets:
 
     # -- input ---------------------------------------------------------
 
+    @staticmethod
+    def _with_busy_retry(function: Callable[[], Any]) -> Any:
+        deadline = time.monotonic() + BUSY_RETRY_TIMEOUT
+        while True:
+            try:
+                return function()
+            except AgentSocketError as error:
+                if error.code != "busy" or time.monotonic() >= deadline:
+                    raise
+                time.sleep(BUSY_RETRY_DELAY)
+
     def _in(self, session: Session) -> FrameConnection:
         return FrameConnection(session.socket("in"))
 
@@ -750,6 +763,9 @@ class AgentSockets:
                 raise AgentSocketError("closed", "sockets were disabled in the session")
 
     def send_text(self, session: str, text: str, enter: bool = False) -> dict[str, Any]:
+        return self._with_busy_retry(lambda: self._send_text(session, text, enter))
+
+    def _send_text(self, session: str, text: str, enter: bool = False) -> dict[str, Any]:
         """Send text as one frame; multiline text becomes a bracketed paste.
 
         A trailing newline is content, not an implicit Enter. Every non-empty
@@ -793,6 +809,9 @@ class AgentSockets:
         }
 
     def send_key(self, session: str, key: str) -> dict[str, Any]:
+        return self._with_busy_retry(lambda: self._send_key(session, key))
+
+    def _send_key(self, session: str, key: str) -> dict[str, Any]:
         if key not in _KNOWN_KEYS:
             raise AgentSocketError(
                 "unknown-key",
@@ -832,6 +851,14 @@ class AgentSockets:
             return _screen_result(target, frame)
 
     def run_command(
+        self,
+        session: str,
+        command: str,
+        timeout_s: float = 30.0,
+    ) -> dict[str, Any]:
+        return self._with_busy_retry(lambda: self._run_command(session, command, timeout_s))
+
+    def _run_command(
         self,
         session: str,
         command: str,
@@ -1041,6 +1068,9 @@ class AgentSockets:
         return _wait_result(target, False, "timeout", None, started)
 
     def tail_lines(self, session: str, n: int = 20, grace_s: float = 0.5) -> dict[str, Any]:
+        return self._with_busy_retry(lambda: self._tail_lines(session, n, grace_s))
+
+    def _tail_lines(self, session: str, n: int = 20, grace_s: float = 0.5) -> dict[str, Any]:
         try:
             count = max(1, min(int(n), MAX_LINES))
             grace = max(0.0, min(float(grace_s), 5.0))

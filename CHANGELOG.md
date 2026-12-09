@@ -39,6 +39,8 @@ built against; see README.
 - Session metadata refreshes the dynamic title and working directory after
   terminal output even without shell integration; unchanged metadata is not
   rewritten.
+- MCP retries a transient `busy` left by the previous connection's asynchronous
+  disconnect for up to 500 ms; a real concurrent writer is still rejected.
 
 ## [1.1.0] - 2026-12-05
 

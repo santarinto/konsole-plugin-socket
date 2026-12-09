@@ -141,7 +141,7 @@ Tools:
 
 `session` is the discovery directory name (for example `4242-1`), its full path, the session id from `meta.json`, the `instanceId`, or the human-readable `name`. If a bare session id or a name matches several Konsole processes the server refuses with `ambiguous-session` and lists the directories. When a remembered name now resolves to another instance (Konsole restarted, sockets re-enabled), the server answers `session-changed` instead of silently driving the new session.
 
-The server only opens sessions of the current uid under the runtime root and validates that no path escapes it. It creates tabs only when `create_session` is explicitly called, always in the parent session's window and with Agent sockets enabled. Responses are capped (200 000 characters, 2 000 lines) and marked when truncated.
+The server only opens sessions of the current uid under the runtime root and validates that no path escapes it. It creates tabs only when `create_session` is explicitly called, always in the parent session's window and with Agent sockets enabled. Responses are capped (200 000 characters, 2 000 lines) and marked when truncated. A transient `busy` while the plugin processes the previous connection's disconnect is retried for up to 500 ms; an actual concurrent writer is still refused.
 
 Client configuration (use an absolute path to `mcp/`; clients start the server from their own working directory):
 

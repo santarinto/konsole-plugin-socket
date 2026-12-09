@@ -54,6 +54,7 @@ class FakeSession:
         self.ack = False
         self.head = head
         self.busy = busy
+        self.busy_errors = 0
         self.out_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self.in_frames: list[dict[str, Any]] = []
         # error_frames: one error for the next received frame, whatever it is.
@@ -139,7 +140,10 @@ class FakeSession:
 
     def _serve_in(self, connection: socket.socket) -> None:
         with self._lock:
-            if self.busy:
+            transient_busy = self.busy_errors > 0
+            if transient_busy:
+                self.busy_errors -= 1
+            if self.busy or transient_busy:
                 try:
                     connection.sendall(encode({"type": "error", "code": "busy"}))
                 except OSError:
