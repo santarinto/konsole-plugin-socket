@@ -145,17 +145,29 @@ InputResult parseInput(const QByteArray &frame)
         if (!validText(text)) {
             return {.message = {}, .error = InputError::BadRequest};
         }
-        return {.message = {.type = InputType::Text, .value = text, .id = {}}, .error = InputError::None};
+        return {.message = {.type = InputType::Text, .value = text, .id = object.value(QStringLiteral("id"))},
+                .error = InputError::None};
     }
     if (type == QLatin1String("key")) {
         const QString key = object.value(QStringLiteral("key")).toString();
         if (!knownKey(key)) {
             return {.message = {}, .error = InputError::UnknownKey};
         }
-        return {.message = {.type = InputType::Key, .value = key, .id = {}}, .error = InputError::None};
+        return {.message = {.type = InputType::Key, .value = key, .id = object.value(QStringLiteral("id"))},
+                .error = InputError::None};
     }
     if (type == QLatin1String("snapshot")) {
-        return {.message = {.type = InputType::Snapshot, .value = {}, .id = object.value(QStringLiteral("id"))}, .error = InputError::None};
+        int history = 0;
+        const auto requested = object.value(QStringLiteral("history"));
+        if (!requested.isUndefined()) {
+            const qint64 count = requested.toInteger(-1);
+            if (count < 1 || count > MaxHistoryLines) {
+                return {.message = {}, .error = InputError::BadRequest};
+            }
+            history = int(count);
+        }
+        return {.message = {.type = InputType::Snapshot, .value = {}, .id = object.value(QStringLiteral("id")), .history = history},
+                .error = InputError::None};
     }
     if (type == QLatin1String("lines")) {
         const auto enabled = object.value(QStringLiteral("enabled"));
@@ -240,6 +252,19 @@ QJsonObject linesObject(quint64 epoch, const QList<LineData> &lines)
             {QStringLiteral("lines"), array}};
 }
 
+QJsonObject historyObject(quint64 dropped, quint64 next, const QList<LineData> &lines)
+{
+    QJsonArray array;
+    for (const auto &line : lines) {
+        array.append(QJsonObject{{QStringLiteral("index"), QJsonValue::fromVariant(line.index)},
+                                 {QStringLiteral("text"), line.text},
+                                 {QStringLiteral("wrapped"), line.wrapped}});
+    }
+    return {{QStringLiteral("dropped"), QJsonValue::fromVariant(dropped)},
+            {QStringLiteral("next"), QJsonValue::fromVariant(next)},
+            {QStringLiteral("lines"), array}};
+}
+
 QJsonObject gapObject(quint64 epoch, const QString &reason, quint64 next)
 {
     return {{QStringLiteral("type"), QStringLiteral("gap")},
@@ -256,6 +281,12 @@ QByteArray encodeFrame(const QJsonObject &object)
 QByteArray byeFrame()
 {
     return encodeFrame({{QStringLiteral("type"), QStringLiteral("bye")}});
+}
+
+QByteArray okFrame(const QJsonValue &id)
+{
+    return encodeFrame({{QStringLiteral("type"), QStringLiteral("ok")},
+                        {QStringLiteral("id"), id}});
 }
 
 QByteArray errorFrame(const QByteArray &code)

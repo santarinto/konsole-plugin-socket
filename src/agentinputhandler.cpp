@@ -36,6 +36,11 @@ void AgentInputHandler::setLinesHandler(std::function<QJsonObject(bool)> handler
     _linesHandler = std::move(handler);
 }
 
+void AgentInputHandler::setHistoryHandler(std::function<QJsonObject(int)> handler)
+{
+    _historyHandler = std::move(handler);
+}
+
 bool AgentInputHandler::hasWriter() const
 {
     return _writer != nullptr;
@@ -119,13 +124,15 @@ void AgentInputHandler::processFrame(const QByteArray &frame)
             return;
         }
         emulation->sendText(prepared.value);
+        sendOk(result.message.id);
         return;
     }
     case AgentProtocol::InputType::Key:
         sendKey(result.message.value);
+        sendOk(result.message.id);
         return;
     case AgentProtocol::InputType::Snapshot:
-        sendSnapshot(result.message.id);
+        sendSnapshot(result.message.id, result.message.history);
         return;
     case AgentProtocol::InputType::Lines:
         if (_linesHandler && _writer) {
@@ -192,7 +199,7 @@ void AgentInputHandler::sendKey(const QString &name)
     }
 }
 
-void AgentInputHandler::sendSnapshot(const QJsonValue &id)
+void AgentInputHandler::sendSnapshot(const QJsonValue &id, int history)
 {
     if (!_writer) {
         return;
@@ -203,11 +210,27 @@ void AgentInputHandler::sendSnapshot(const QJsonValue &id)
         snapshot.insert(QStringLiteral("seq"), QJsonValue::fromVariant(_sequence()));
         snapshot.insert(QStringLiteral("epoch"), QJsonValue::fromVariant(_epoch()));
     }
+    auto *session = _controller ? _controller->session().data() : nullptr;
+    const auto *emulation = session ? session->emulation() : nullptr;
+    snapshot.insert(QStringLiteral("bracketedPaste"), emulation && emulation->programBracketedPasteMode());
+    snapshot.insert(QStringLiteral("buffer"),
+                    session && !session->isPrimaryScreen() ? QStringLiteral("alternate") : QStringLiteral("primary"));
+    if (history > 0 && _historyHandler) {
+        snapshot.insert(QStringLiteral("history"), _historyHandler(history));
+    }
     if (!id.isUndefined()) {
         snapshot.insert(QStringLiteral("id"), id);
     }
     _writer->write(AgentProtocol::encodeFrame(snapshot));
     _writer->flush();
+}
+
+void AgentInputHandler::sendOk(const QJsonValue &id)
+{
+    if (_writer && !id.isUndefined()) {
+        _writer->write(AgentProtocol::okFrame(id));
+        _writer->flush();
+    }
 }
 
 void AgentInputHandler::sendError(const QByteArray &code, QLocalSocket *client)

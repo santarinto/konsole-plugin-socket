@@ -71,6 +71,37 @@ def test_read_screen_truncates(client: AgentSockets, fake: FakeSession) -> None:
     assert "truncated" in result["lines"][-1]
 
 
+def enable_ok(fake: FakeSession) -> None:
+    fake.ack = True
+    fake.update_meta(**{"in": {"hints": ["with id the reply is {type:ok,id}"]}})
+
+
+def test_send_text_and_key_use_ok(client: AgentSockets, fake: FakeSession) -> None:
+    enable_ok(fake)
+    client.send_text("1", "hello", enter=True)
+    client.send_key("1", "escape")
+    assert fake.wait_in(lambda frames: len(frames) >= 3)
+    assert [frame["type"] for frame in fake.in_frames] == ["text", "key", "key"]
+    assert all(isinstance(frame.get("id"), str) for frame in fake.in_frames)
+    assert not any(frame["type"] == "snapshot" for frame in fake.in_frames)
+
+
+def test_protocol_metadata_is_exposed(client: AgentSockets, fake: FakeSession) -> None:
+    hints = ["Send Enter separately", "with id the reply is {type:ok,id}"]
+    docs = {"readme": "/tmp/README.md", "url": "https://example.test/README.md"}
+    fake.update_meta(framing="ndjson", docs=docs, bracketedPaste=True, **{"in": {"hints": hints}})
+    listed = {entry["session"]: entry for entry in client.list_sessions()}["1"]
+    assert listed["framing"] == "ndjson"
+    assert listed["docs"] == docs
+    assert listed["in"]["hints"] == hints
+    assert listed["bracketedPaste"] is True
+    screen = client.read_screen("1")
+    assert screen["framing"] == "ndjson"
+    assert screen["docs"] == docs
+    assert screen["in"]["hints"] == hints
+    assert screen["bracketedPaste"] is True
+
+
 def test_send_text_multiline_is_one_frame(client: AgentSockets, fake: FakeSession) -> None:
     result = client.send_text("1", "echo one\necho two")
     assert result["enter"] is False
@@ -186,6 +217,13 @@ def test_busy_in_socket(runtime_dir: Path) -> None:
         session.close()
 
 
+def test_transient_busy_is_retried(client: AgentSockets, fake: FakeSession) -> None:
+    fake.busy_errors = 2
+    result = client.send_text("1", "hello")
+    assert result["session"] == "1"
+    assert [frame["type"] for frame in fake.in_frames] == ["text", "snapshot"]
+
+
 def test_bad_request_from_plugin(client: AgentSockets, fake: FakeSession) -> None:
     fake.error_frames.append("bad-request")
     with pytest.raises(AgentSocketError) as error:
@@ -249,6 +287,32 @@ def test_run_command_event(client: AgentSockets, fake: FakeSession) -> None:
     assert result["output"] == "hello"
     assert result["commandId"] == 7
     assert any(frame.get("type") == "lines" for frame in fake.in_frames)
+
+
+def test_run_command_uses_ok(client: AgentSockets, fake: FakeSession) -> None:
+    enable_ok(fake)
+
+    def feed() -> None:
+        assert fake.wait_in(lambda frames: any(frame.get("type") == "key" for frame in frames))
+        fake.push_out(
+            {
+                "type": "command",
+                "source": "osc133",
+                "event": "finished",
+                "commandId": 8,
+                "status": "unknown",
+                "exitCode": None,
+            }
+        )
+
+    thread, errors = _start_feed(feed)
+    result = client.run_command("1", "echo hello", timeout_s=5)
+    _join_feed(thread, errors)
+    assert result["completion"] == "event"
+    assert fake.wait_in(lambda frames: len(frames) >= 4 and frames[-1] == {"type": "lines", "enabled": False})
+    kinds = [frame["type"] for frame in fake.in_frames]
+    assert kinds == ["lines", "text", "key", "lines"]
+    assert "id" in fake.in_frames[1] and "id" in fake.in_frames[2]
 
 
 def test_run_command_ignores_stale_silence(client: AgentSockets, fake: FakeSession) -> None:
@@ -369,6 +433,27 @@ def test_wait_for_requires_one_mode(client: AgentSockets, fake: FakeSession) -> 
         client.wait_for("1", pattern="x", silence=True)
 
 
+def test_tail_lines_history(client: AgentSockets, fake: FakeSession) -> None:
+    fake.history = {
+        "dropped": 0,
+        "next": 150,
+        "lines": [
+            {"index": index, "text": f"line {index}", "wrapped": False}
+            for index in range(150)
+        ],
+    }
+    result = client.tail_lines("1", n=100)
+    assert result["source"] == "history"
+    assert result["count"] == 100
+    assert result["lines"][0] == "line 50"
+    assert result["lines"][-1] == "line 149"
+    assert result["next"] == 150
+    assert fake.in_frames == [
+        {"type": "snapshot", "id": fake.in_frames[0]["id"], "history": 100}
+    ]
+    assert fake.in_frames[0]["id"].startswith("tail-")
+
+
 def test_tail_lines(client: AgentSockets, fake: FakeSession) -> None:
     fake.snapshot = snapshot_frame(["old", "visible"], rows=2)
 
@@ -391,6 +476,80 @@ def test_tail_lines(client: AgentSockets, fake: FakeSession) -> None:
     _join_feed(thread, errors)
     assert result["lines"] == ["fresh one", "fresh one", "fresh two"]
     assert result["source"] == "lines"
+
+
+def test_create_session(client: AgentSockets, fake: FakeSession, runtime_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    created = None
+    calls = []
+    sent = []
+
+    def dbus(service, path, method, *args):
+        nonlocal created
+        calls.append((service, path, method, args))
+        if method.endswith("newSession"):
+            assert args == ("", "/tmp")
+            return "2"
+        if method.endswith("enableSession"):
+            created = FakeSession(
+                runtime_dir,
+                f"{os.getpid()}-2",
+                meta={"id": 2, "sessionId": 2, "instanceId": "new-instance", "cwd": "/tmp"},
+            )
+            return ""
+        raise AssertionError(method)
+
+    monkeypatch.setattr(client, "_dbus_call", dbus)
+    monkeypatch.setattr(client, "send_text", lambda session, text, enter: sent.append((session, text, enter)))
+    try:
+        result = client.create_session("1", "/tmp", "echo created")
+        assert result == {
+            "session": f"{os.getpid()}-2",
+            "sessionId": 2,
+            "instanceId": "new-instance",
+            "path": str(runtime_dir / "konsole-agent" / f"{os.getpid()}-2"),
+            "name": None,
+            "cwd": "/tmp",
+            "commandSent": True,
+        }
+        assert sent == [(f"{os.getpid()}-2", "echo created", True)]
+        assert calls[0] == (
+            f"org.kde.konsole-{os.getpid()}",
+            "/Windows/1",
+            "org.kde.konsole.Window.newSession",
+            ("", "/tmp"),
+        )
+    finally:
+        if created is not None:
+            created.close()
+
+
+def test_create_session_rejects_relative_cwd(client: AgentSockets, fake: FakeSession) -> None:
+    with pytest.raises(AgentSocketError) as error:
+        client.create_session("1", "relative")
+    assert error.value.code == "bad-request"
+    assert "absolute" in error.value.message
+
+
+def test_create_session_reports_enable_failure(
+    client: AgentSockets, fake: FakeSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def dbus(service, path, method, *args):
+        return "2" if method.endswith("newSession") else "view is not ready"
+
+    monkeypatch.setattr(client, "_dbus_call", dbus)
+    with pytest.raises(AgentSocketError) as error:
+        client.create_session("1", "/tmp")
+    assert error.value.code == "create-failed"
+    assert "session 2 was created" in error.value.message
+    assert "view is not ready" in error.value.message
+
+
+def test_dbus_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("konsole_agent_mcp.protocol.shutil.which", lambda name: None)
+    with pytest.raises(AgentSocketError) as error:
+        AgentSockets._dbus_call("service", "/Windows/1", "method")
+    assert error.value.code == "dbus-unavailable"
+    assert "qdbus6" in error.value.message
 
 
 def test_resolve_by_id_and_path(client: AgentSockets, fake: FakeSession) -> None:

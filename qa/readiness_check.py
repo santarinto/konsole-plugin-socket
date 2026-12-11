@@ -15,7 +15,7 @@ if "QA_DISPLAY" in os.environ:
     os.environ["DISPLAY"] = os.environ["QA_DISPLAY"]
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from stream_check import StreamClient, has_text  # noqa: E402
+from stream_check import StreamClient, has_text, send_json  # noqa: E402
 
 
 def read_line(client, timeout=3):
@@ -96,6 +96,7 @@ def paste(root):
         # be refused instead of being typed line by line.
         client.command("cat")
         client.expect(lambda frame: True)
+        assert client.snapshot()["bracketedPaste"] is False
         client.input.sendall(json.dumps({"type": "text", "text": "PASTE_ONE\nPASTE_TWO"}).encode() + b"\n")
         error = read_line(client.input)
         assert error == {"type": "error", "code": "paste-unavailable"}, error
@@ -129,7 +130,50 @@ def busy(root, marker):
         second.close()
 
 
-def meta_watch(root, window_id):
+def protocol_extensions(root):
+    client = StreamClient(root)
+    try:
+        client.command("seq 1 200; echo HISTORY_END")
+        client.expect(lambda frame: has_text(frame, "HISTORY_END"))
+
+        send_json(client.input, {"type": "snapshot", "id": "history", "history": 150})
+        snapshot = read_line(client.input)
+        assert snapshot["id"] == "history"
+        assert snapshot["buffer"] == "primary", snapshot
+        assert isinstance(snapshot["bracketedPaste"], bool), snapshot
+        history = snapshot["history"]
+        rows = history["lines"]
+        assert len(rows) == 150, history
+        assert rows[0]["index"] + len(rows) == history["next"], history
+        assert [row["index"] for row in rows] == list(range(rows[0]["index"], history["next"])), history
+        assert all(isinstance(row["wrapped"], bool) for row in rows), history
+        assert any(row["text"].strip() == "52" for row in rows), history
+        assert any(row["text"].strip() == "200" for row in rows), history
+        assert any("HISTORY_END" in row["text"] for row in rows), history
+
+        send_json(client.input, {"type": "text", "text": ""})
+        assert not select.select([client.input], [], [], 0.15)[0], "text без id получил ответ"
+        send_json(client.input, {"type": "text", "text": "", "id": "text-ack"})
+        assert read_line(client.input) == {"type": "ok", "id": "text-ack"}
+        send_json(client.input, {"type": "key", "key": "enter", "id": "key-ack"})
+        assert read_line(client.input) == {"type": "ok", "id": "key-ack"}
+
+        client.command("printf '\\033[?2004h'")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            send_json(client.input, {"type": "snapshot", "id": "paste-mode"})
+            current = read_line(client.input)
+            if current["bracketedPaste"] is True:
+                break
+            time.sleep(0.05)
+        assert current["bracketedPaste"] is True, current
+        client.command("printf '\\033[?2004l'")
+        print("READINESS QA metadata/input ack/paste state/scrollback history OK")
+    finally:
+        client.close()
+
+
+def meta_watch(root, window_id, service):
     path = os.path.join(root, "meta.json")
     stop = threading.Event()
     problems = []
@@ -146,6 +190,16 @@ def meta_watch(root, window_id):
         assert document["konsolePid"] > 0, document
         assert "in" in document["channels"] and "out" in document["channels"], document
         assert document["reserved"] == ["err"], document
+        assert document["framing"] == "ndjson", document
+        assert isinstance(document["bracketedPaste"], bool), document
+        assert isinstance(document["windowId"], int) and document["windowId"] > 0, document
+        docs = document["docs"]
+        assert os.path.isabs(docs["readme"]) and os.path.isfile(docs["readme"]), docs
+        assert os.path.isabs(docs["quickstart"]) and os.path.isfile(docs["quickstart"]), docs
+        assert docs["url"].startswith("https://github.com/santarinto/konsole-plugin-socket/"), docs
+        assert docs["quickstartUrl"].endswith("/docs/agent-quickstart.md"), docs
+        assert document["in"]["frames"] == ["text", "key", "snapshot", "lines"], document
+        assert len(document["in"]["hints"]) >= 3, document
 
     def reader():
         while not stop.is_set():
@@ -171,7 +225,15 @@ def meta_watch(root, window_id):
     original = (values["WIDTH"], values["HEIGHT"])
     try:
         for index in range(8):
-            client.command(f"echo -ne '\\033]0;META_TITLE_{index}\\007'")
+            marker = f"META_TITLE_{index}"
+            subprocess.run(
+                ["qdbus6", service, "/Sessions/1", "org.kde.konsole.Session.setTitle", "1", marker],
+                check=True,
+            )
+            deadline = time.monotonic() + 2
+            while marker not in seen_titles and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert marker in seen_titles, f"заголовок {marker} не наблюдался в meta.json"
             client.command("cd /tmp" if index % 2 else "cd .")
             subprocess.run(["xdotool", "windowsize", window_id, str(760 + index * 10), str(560 + index * 10)], check=True)
             time.sleep(0.25)
@@ -198,8 +260,10 @@ def main():
         paste(sys.argv[2])
     elif mode == "busy":
         busy(sys.argv[2], sys.argv[3])
+    elif mode == "protocol-extensions":
+        protocol_extensions(sys.argv[2])
     elif mode == "meta-watch":
-        meta_watch(sys.argv[2], sys.argv[3])
+        meta_watch(sys.argv[2], sys.argv[3], sys.argv[4])
     else:
         raise SystemExit(f"unknown mode {mode}")
 

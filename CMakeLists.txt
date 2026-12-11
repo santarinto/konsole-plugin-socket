@@ -174,6 +174,9 @@ kcoreaddons_add_plugin(konsole_agentsocketsplugin
         src/agentsocketsplugin.h
     INSTALL_NAMESPACE "konsoleplugins"
 )
+target_compile_definitions(konsole_agentsocketsplugin PRIVATE
+    AGENT_SOCKETS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+)
 target_include_directories(konsole_agentsocketsplugin PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}"
     "${CMAKE_CURRENT_BINARY_DIR}/generated"
@@ -203,7 +206,13 @@ set_target_properties(konsole_agentsocketsplugin PROPERTIES
 # find_package(Qt6): первый include в начале файла проходит до Qt.
 include(KDEInstallDirs)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/konsole_agentsockets.json" DESTINATION "${KDE_INSTALL_PLUGINDIR}/konsoleplugins")
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/README.md" "${CMAKE_CURRENT_SOURCE_DIR}/readme_ru.md" "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" DESTINATION "${KDE_INSTALL_DATADIR}/doc/konsole-plugin-socket")
+install(FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/readme_ru.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/agent-quickstart.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+    DESTINATION "${KDE_INSTALL_DATADIR}/doc/konsole-plugin-socket"
+)
 
 message(STATUS "Agent Sockets product version: ${AGENT_SOCKETS_PRODUCT_VERSION}")
 

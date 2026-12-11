@@ -13,6 +13,8 @@ An external `IKonsolePlugin` for Konsole written in C++20 and Qt 6. The "Agent s
 
 The plugin uses the stock `SessionController::setContextMenuAdditionalActions` and works with the installed Konsole without patching. Neither configuration nor the build modifies the Konsole source tree.
 
+Agents given only a session directory should start with [the agent quickstart](docs/agent-quickstart.md). Prefer the MCP server when available; the quickstart also shows correct NDJSON framing for direct `socat` and Python clients.
+
 **Versioning.** There are two versions. The product version (`1.1.0`, the `AGENT_SOCKETS_PRODUCT_VERSION` CMake variable and the release tag) describes this project. The `Version` field in the plugin metadata is intentionally the Konsole version (`@KONSOLE_PLUGIN_VERSION@`): Konsole's plugin loader compares the first five characters of the plugin version with its own release version and silently ignores a plugin that does not match. A plugin built for another Konsole release therefore has to be rebuilt (see below), and the product version is never put into that field.
 
 **Plugin id.** The id is derived from the metadata file name: `konsole_agentsockets`. Earlier builds used `org.santarinto.konsole.agentsockets`; configuration that references the old id has to be updated.
@@ -55,9 +57,13 @@ QT_PLUGIN_PATH="$PWD/build" konsole
 
 No installation into `/usr`, no `sudo` and no patched Konsole build are needed. Runtime directories are created under `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<konsolePid>-<sessionId>`.
 
-Each enabled session has its own discovery directory, named after the Konsole process and the session id (for example `4242-1`). The pid makes the path unique across Konsole processes, so a path remembered by a client never silently points at a session of a restarted Konsole. `meta.json` additionally carries `sessionId`, `instanceId` (a UUID of this enabled-socket lifetime) and `startedAt`. The legacy `id` field keeps the Konsole session id for older clients; new clients should use `instanceId` when they need an unambiguous identity. At plugin start, discovery directories whose `konsolePid` is no longer running are removed.
+Each enabled session has its own discovery directory, named after the Konsole process and the session id (for example `4242-1`). The pid makes the path unique across Konsole processes, so a path remembered by a client never silently points at a session of a restarted Konsole. `meta.json` additionally carries `sessionId`, `instanceId` (a UUID of this enabled-socket lifetime), `startedAt` and `windowId` (the Konsole `/Windows/N` D-Bus object). The legacy `id` field keeps the Konsole session id for older clients; new clients should use `instanceId` when they need an unambiguous identity. At plugin start, discovery directories whose `konsolePid` is no longer running are removed.
+
+On Unix, Qt's `QLocalServer::UserAccessOption` briefly creates a hidden `.XXXXXX/s` temporary socket and renames it into place. This plugin instead uses `NoOptions` inside the session directory (`0700`) and explicitly sets each final socket to `0600`, so those temporary discovery entries are not created. MCP discovery also ignores hidden entries.
 
 **Compatibility.** The socket frames and `meta.json` version are unchanged; the new fields are additive and older clients ignore them. The directory name is no longer the bare session id, so a client that hard-coded `<id>` must discover directories (for example `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json`) or use `list_sessions`. Legacy directories named with the bare session id are still discovered and read.
+
+`meta.json` is self-describing: `framing` is `ndjson`, `docs` contains absolute local paths to this README and the quickstart plus their GitHub URLs, and `in.frames` lists `text`, `key`, `snapshot` and `lines`. `in.hints` summarizes separate Enter frames, one-frame multiline paste, opt-in acknowledgements and error frames. `bracketedPaste` is refreshed with the other dynamic metadata. The metadata `version` remains `1` because these fields and the protocol additions below are backward-compatible.
 
 ### Session names
 
@@ -124,17 +130,18 @@ uv run --project mcp konsole-agent-mcp
 
 Tools:
 
-- `list_sessions` - walks `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` and returns the discovery directory, session id, `instanceId`, `startedAt`, the human-readable `name`, title, cwd, terminal size and whether the `out` socket answers; stale directories are marked with a reason.
-- `read_screen(session)` - reads the current `snapshot` from `out`.
-- `send_text(session, text, enter=false)` - types text through `in` as one frame, multi-line text included (see "Text input" below). Control characters are rejected; a trailing newline is content, and `enter=true` submits with a separate key event.
+- `list_sessions` - walks `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` and returns the discovery directory, session id, `instanceId`, `startedAt`, the human-readable `name`, title, cwd, terminal size, `windowId` and whether the `out` socket answers; stale directories are marked with a reason.
+- `create_session(session, cwd, command="", profile="")` - creates a tab in the parent session's Konsole window through D-Bus, enables Agent sockets and waits for discovery. The optional command is submitted through the new `in` socket after it is ready; `commandSent` does not mean completion. Returns `sessionId`, `instanceId`, the discovery session/path, name and cwd. Requires `qdbus6`; the absolute cwd must already exist.
+- `read_screen(session)` - reads the current `snapshot` from `out` and adds the dynamic `bracketedPaste`, protocol docs and input hints from `meta.json`; `list_sessions` exposes the same discovery metadata.
+- `send_text(session, text, enter=false)` - types text through `in` as one frame, multi-line text included (see "Text input" below). Control characters are rejected; a trailing newline is content, and `enter=true` submits with a separate key event. Advertised `ok`/`id` acknowledgements are used when available, with a snapshot-barrier fallback for older plugins.
 - `send_key(session, key)` - presses one named key through `in`; `ctrl-c`, `ctrl-d` and `ctrl-z` are never sent implicitly.
 - `run_command(session, command, timeout_s)` - sends a command plus Enter and enables the lines stream, then waits for a shell-integration `finished` event, a silence frame or a quiet period. The result names how completion was detected (`event`, `silence` or `timeout`) and includes the new output.
 - `wait_for(session, pattern|silence, timeout_s)` - waits for a regular expression on screen, or until output has been quiet for `quiet_s`.
-- `tail_lines(session, n)` - enables the lines stream briefly and returns the last `n` lines, falling back to the visible snapshot.
+- `tail_lines(session, n)` - returns up to 2,000 existing completed lines, including scrollback, through `in:snapshot` history. With an older plugin it briefly enables the lines stream for new lines and falls back to the visible snapshot.
 
 `session` is the discovery directory name (for example `4242-1`), its full path, the session id from `meta.json`, the `instanceId`, or the human-readable `name`. If a bare session id or a name matches several Konsole processes the server refuses with `ambiguous-session` and lists the directories. When a remembered name now resolves to another instance (Konsole restarted, sockets re-enabled), the server answers `session-changed` instead of silently driving the new session.
 
-The server only opens sessions of the current uid under the runtime root, validates that no path escapes it, and never creates sessions or tabs. Responses are capped (200 000 characters, 2 000 lines) and marked when truncated.
+The server only opens sessions of the current uid under the runtime root and validates that no path escapes it. It creates tabs only when `create_session` is explicitly called, always in the parent session's window and with Agent sockets enabled. Responses are capped (200 000 characters, 2 000 lines) and marked when truncated. A transient `busy` while the plugin processes the previous connection's disconnect is retried for up to 500 ms; an actual concurrent writer is still refused.
 
 Client configuration (use an absolute path to `mcp/`; clients start the server from their own working directory):
 
@@ -181,7 +188,7 @@ ZCode (`~/.zcode/cli/config.json`, or `.zcode/config.json` for one workspace):
 }
 ```
 
-`uv` must be on `PATH`. When `XDG_RUNTIME_DIR` is unset, the server and the plugin both use `/run/user/<uid>`.
+`uv` must be on `PATH`; `create_session` also needs `qdbus6` on `PATH`. When `XDG_RUNTIME_DIR` is unset, the server and the plugin both use `/run/user/<uid>`.
 
 ## Security
 
@@ -199,13 +206,15 @@ Without sockets the same menu has no "Agent sockets" item. The sources are in `d
 
 ## Snapshot
 
-Every new `out` reader immediately receives a `snapshot` frame; when the screen changes, full `update` frames follow with the same screen fields and `buffer` (`primary` or `alternate`). While the screen does not change, no further frames are sent. `seq` grows with every sent `update`, and `epoch` changes when the source changes and on primary/alternate switches. `snapshot` frames of the `out` channel and of `in:snapshot` also carry `seq` and `epoch` of the current bridge state. A `{"type":"snapshot","id":"..."}` request on `in` copies the optional request `id` into the reply.
+Every new `out` reader immediately receives a `snapshot` frame; when the screen changes, full `update` frames follow with the same screen fields and `buffer` (`primary` or `alternate`). While the screen does not change, no further frames are sent. `seq` grows with every sent `update`, and `epoch` changes when the source changes and on primary/alternate switches. `snapshot` frames of the `out` channel and of `in:snapshot` also carry `seq` and `epoch` of the current bridge state. A `{"type":"snapshot","id":"..."}` request on `in` copies the optional request `id` into the reply. The `in:snapshot` reply additionally carries `buffer` (`primary`/`alternate`, matching `out`) and `bracketedPaste` (a boolean showing whether multiline text can currently be delivered as one paste).
 
 Updates are coalesced to at most 20 per second without starvation under continuous output; an unchanged state is not sent again. Each reader may have one active and one pending frame: a pending frame that has not started writing is replaced by a newer one, while a partially written frame is completed in full. A slow reader does not block the UI, input or other readers.
 
 The snapshot shows the visible area of the current primary or alternate buffer. The source is the last focused view of the session, tracked through `TerminalDisplay::compositeFocusChanged`; it is kept when focus moves to another window or application. If no view has been focused yet, the first existing view of the session is used.
 
 The `columns` and `rows` fields are the size of the visible area, and `lines` holds exactly `rows` lines, including empty ones. Trailing spaces are preserved and colors are not sent; a line's length may differ from `columns`. `cursor` holds zero-based `{row,column}` coordinates in terminal cells, not in characters of the line, or `null` when the cursor is outside the visible area.
+
+To read output above the visible screen, send `{"type":"snapshot","history":N}` on `in`, where `N` is 1–2000. The reply keeps the visible `lines` unchanged and adds `history`: `{"dropped":D,"next":H,"lines":[{"index":N,"text":"...","wrapped":bool}]}`. It contains up to `N` completed lines immediately before absolute head `H`, including scrollback; the current incomplete line is excluded. Indices and `dropped` have the same meaning as in the lines stream. The optional `lines` stream itself still starts at the current head and never replays old history. MCP `tail_lines` uses this field when available and retains its old fallback for older plugins.
 
 ## Text input
 
@@ -214,6 +223,8 @@ The `in` frame `{"type":"text","text":"..."}` accepts newlines (LF, CR and CRLF;
 A text with newlines is delivered as one bracketed paste: `ESC[200~`, the text, `ESC[201~`. This is what a TUI input field expects, so a multi-line prompt arrives whole instead of being submitted line by line. The plugin only does this when the application in the terminal enabled bracketed paste (DECSET 2004, `Emulation::programBracketedPasteMode()`). Otherwise a multi-line text is refused with the wire error `paste-unavailable` and nothing is typed: splitting it into lines would press Enter between them and submit a half-written prompt, and typing it raw would run each line as a command. Single-line text is sent directly in both modes. A `ESC[201~` sequence inside the text is stripped (repeatedly, until none is left) so a client cannot close the paste early.
 
 The plugin never adds an Enter: the text is inserted as-is, and `{"type":"key","key":"enter"}` submits it.
+
+Successful `text` and `key` frames stay silent by default for compatibility. Add a client-chosen `id` to either frame to opt into `{"type":"ok","id":...}` after the plugin accepts it. The acknowledgement covers input delivery to the terminal emulation, not shell command completion. Errors are `{"type":"error","code":"..."}` on `in`: `bad-request`, `unknown-key`, `paste-unavailable`, or `busy` for a second writer. Clients should correlate `ok`/`error` and then watch the screen or command events; a TUI may display a multiline paste as `[Pasted ~N lines]` instead of its literal text.
 
 ## Command events
 
@@ -241,7 +252,7 @@ ctest --test-dir build-tests --output-on-failure
 
 ## QA
 
-`qa/stock-konsole-xvfb.sh` starts stock Konsole on a separate Xvfb and checks a new tab, split-session isolation, detach, `in:text/key/snapshot`, the initial `out:snapshot` (two readers, trailing spaces, Unicode, combining characters, scrollback, alternate-screen vim and the last focused view), `bye` and runtime directory cleanup. `qa/repro-drag-close.sh` checks closing a split through the GUI button, cross-window tab drag with split view, and sequential session closing. `qa/readiness-xvfb.sh` checks that the runtime directory and the `err` socket are absent before and after enable, `xdotool` input, an update on scroll with a second session staying isolated, wire errors `bad-request`/`unknown-key`, a `busy` second writer, concurrent reads of a whole `meta.json` during title/cwd/resize, stale-PID sweeping after `kill -9`, and a loader refusal on a plugin version mismatch. `qa/command-xvfb.sh` checks command frames: the OSC 777 lifecycle, the OSC 133 fallback without an invented exit code, `silence` instead of `finished`, no invented state for a new reader, and unchanged monitor settings. `qa/copy-path-xvfb.sh` checks the "Copy socket path" menu item: it is available while sockets are enabled, pasting with `ctrl+shift+v` yields the exact path without extra whitespace, the item disappears after disabling, and `in`/`out` keep working. `qa/lines-xvfb.sh` checks the lines stream: ordered lines without duplicates, a new reader without old history, `gap`+`update` on resize/clear/alternate screen, and slow-client resync without blocking the GUI. `qa/examples-xvfb.sh` runs the clients from `examples/` against a live session. `qa/mcp-xvfb.sh` runs the MCP server from `mcp/` against a live session: discovery, screen snapshot, `run_command`, `wait_for`, `tail_lines`, explicit `ctrl-c`, an unknown key, MCP stdio, and the absence of a KPlugin id warning.
+`qa/stock-konsole-xvfb.sh` starts stock Konsole on a separate Xvfb and checks a new tab, split-session isolation, detach, `in:text/key/snapshot`, the initial `out:snapshot` (two readers, trailing spaces, Unicode, combining characters, scrollback, alternate-screen vim and the last focused view), `bye` and runtime directory cleanup. `qa/repro-drag-close.sh` checks closing a split through the GUI button, cross-window tab drag with split view, and sequential session closing. `qa/readiness-xvfb.sh` checks that the runtime directory and the `err` socket are absent before and after enable, `xdotool` input, an update on scroll with a second session staying isolated, wire errors `bad-request`/`unknown-key`, a `busy` second writer, opt-in acknowledgements, paste state and scrollback history, concurrent reads of a whole `meta.json` during title/cwd/resize, stale-PID sweeping after `kill -9`, and a loader refusal on a plugin version mismatch. `qa/command-xvfb.sh` checks command frames: the OSC 777 lifecycle, the OSC 133 fallback without an invented exit code, `silence` instead of `finished`, no invented state for a new reader, and unchanged monitor settings. `qa/copy-path-xvfb.sh` checks the "Copy socket path" menu item: it is available while sockets are enabled, pasting with `ctrl+shift+v` yields the exact path without extra whitespace, the item disappears after disabling, and `in`/`out` keep working. `qa/lines-xvfb.sh` checks the lines stream: ordered lines without duplicates, a new reader without old history, `gap`+`update` on resize/clear/alternate screen, and slow-client resync without blocking the GUI. `qa/examples-xvfb.sh` runs the clients from `examples/` against a live session. `qa/mcp-xvfb.sh` runs the MCP server from `mcp/` against a live session: discovery, tab creation with enabled sockets, screen snapshot, `run_command`, `wait_for`, `tail_lines`, explicit `ctrl-c`, an unknown key, MCP stdio, and the absence of a KPlugin id warning.
 
 You need Xvfb, xdotool, xwininfo, socat, qdbus6, dbus-run-session, python3, vim, ImageMagick and tesseract with the `rus` and `eng` languages. The "Agent sockets" item is selected by text in the context menu: the harness screenshots the menu, scales it up and finds the item with OCR, so the menu composition does not affect the choice. `QA_BUILD_DIR` is mandatory in plugin mode; the harness prints the path, mtime and SHA-256 of the loaded plugin and rejects a `.so` built before the latest commit under `src/`.
 

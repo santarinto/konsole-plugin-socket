@@ -50,8 +50,11 @@ class FakeSession:
         self.directory.mkdir(exist_ok=True)
         os.chmod(self.directory, 0o700)
         self.snapshot = snapshot or snapshot_frame()
+        self.history: dict[str, Any] | None = None
+        self.ack = False
         self.head = head
         self.busy = busy
+        self.busy_errors = 0
         self.out_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self.in_frames: list[dict[str, Any]] = []
         # error_frames: one error for the next received frame, whatever it is.
@@ -74,6 +77,7 @@ class FakeSession:
             "columns": 80,
             "rows": 24,
             "konsolePid": os.getpid(),
+            "windowId": 1,
             "shellPid": os.getpid(),
             "channels": ["in", "out"],
             "reserved": ["err"],
@@ -136,7 +140,10 @@ class FakeSession:
 
     def _serve_in(self, connection: socket.socket) -> None:
         with self._lock:
-            if self.busy:
+            transient_busy = self.busy_errors > 0
+            if transient_busy:
+                self.busy_errors -= 1
+            if self.busy or transient_busy:
                 try:
                     connection.sendall(encode({"type": "error", "code": "busy"}))
                 except OSError:
@@ -168,6 +175,8 @@ class FakeSession:
                         connection.sendall(encode({"type": "error", "code": error}))
                     elif silent:
                         continue
+                    elif self.ack and frame.get("type") in ("text", "key") and "id" in frame:
+                        connection.sendall(encode({"type": "ok", "id": frame["id"]}))
                     elif frame.get("type") == "lines":
                         connection.sendall(
                             encode(
@@ -183,6 +192,8 @@ class FakeSession:
                         reply = dict(self.snapshot)
                         if "id" in frame:
                             reply["id"] = frame["id"]
+                        if "history" in frame and self.history is not None:
+                            reply["history"] = self.history
                         connection.sendall(encode(reply))
         except OSError:
             pass

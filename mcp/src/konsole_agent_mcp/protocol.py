@@ -14,8 +14,10 @@ import math
 import os
 import re
 import select
+import shutil
 import socket
 import stat
+import subprocess
 import time
 import unicodedata
 from dataclasses import dataclass
@@ -30,6 +32,8 @@ CONNECT_TIMEOUT = 2.0
 READ_TIMEOUT = 2.0
 # How long send_text waits for the plugin to accept the text before Enter.
 ACK_TIMEOUT = 2.0
+BUSY_RETRY_TIMEOUT = 0.5
+BUSY_RETRY_DELAY = 0.05
 
 KNOWN_KEYS = (
     "enter",
@@ -180,6 +184,10 @@ class Session:
     @property
     def rows(self) -> int:
         return _safe_int(self.meta.get("rows"))
+
+    @property
+    def window_id(self) -> int:
+        return _safe_int(self.meta.get("windowId"), 1)
 
     def socket(self, channel: str) -> Path:
         return self.directory / channel
@@ -550,6 +558,11 @@ class AgentSockets:
                         "rows": _safe_int(meta.get("rows")),
                         "shellPid": _safe_int(meta.get("shellPid")),
                         "konsolePid": _meta_pid(meta),
+                        "windowId": _safe_int(meta.get("windowId"), 1),
+                        "bracketedPaste": meta.get("bracketedPaste"),
+                        "framing": meta.get("framing"),
+                        "docs": meta.get("docs", {}),
+                        "in": meta.get("in", {}),
                     }
                 )
                 if not _pid_alive(_meta_pid(meta)):
@@ -580,7 +593,109 @@ class AgentSockets:
         finally:
             connection.close()
 
+    # -- session creation ----------------------------------------------
+
+    @staticmethod
+    def _dbus_call(service: str, path: str, method: str, *args: str) -> str:
+        executable = shutil.which("qdbus6")
+        if executable is None:
+            raise AgentSocketError(
+                "dbus-unavailable",
+                "qdbus6 is required to create a Konsole tab; install Qt 6 D-Bus tools",
+            )
+        try:
+            result = subprocess.run(
+                [executable, service, path, method, *args],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise AgentSocketError("dbus-error", f"D-Bus call {method} failed: {error}") from error
+        if result.returncode != 0:
+            detail = result.stderr.strip() or result.stdout.strip() or f"exit status {result.returncode}"
+            raise AgentSocketError("dbus-error", f"D-Bus call {method} failed: {detail}")
+        return result.stdout.strip()
+
+    def create_session(self, session: str, cwd: str, command: str = "", profile: str = "") -> dict[str, Any]:
+        parent = self.resolve(session)
+        directory = Path(cwd).expanduser()
+        if not directory.is_absolute():
+            raise AgentSocketError("bad-request", f"cwd must be an absolute existing directory: {cwd!r}")
+        try:
+            directory = directory.resolve(strict=True)
+        except OSError as error:
+            raise AgentSocketError("bad-request", f"cwd is not accessible: {error}") from error
+        if not directory.is_dir():
+            raise AgentSocketError("bad-request", f"cwd is not a directory: {directory}")
+
+        pid = _meta_pid(parent.meta)
+        if pid <= 0 or parent.window_id <= 0:
+            raise AgentSocketError("protocol", "the parent session has no valid Konsole pid or windowId")
+        service = f"org.kde.konsole-{pid}"
+        window_path = f"/Windows/{parent.window_id}"
+        raw_id = self._dbus_call(service, window_path, "org.kde.konsole.Window.newSession", profile, str(directory))
+        try:
+            session_id = int(raw_id)
+        except ValueError as error:
+            raise AgentSocketError("protocol", f"newSession returned an invalid session id: {raw_id!r}") from error
+
+        enable_error = self._dbus_call(
+            service,
+            "/AgentSockets",
+            "org.kde.konsole.AgentSockets.enableSession",
+            str(session_id),
+        )
+        if enable_error:
+            raise AgentSocketError("create-failed", f"session {session_id} was created, but Agent sockets: {enable_error}")
+
+        target_name = f"{pid}-{session_id}"
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                target = self.resolve(target_name)
+                break
+            except AgentSocketError as error:
+                if error.code != "not-found":
+                    raise
+                if time.monotonic() >= deadline:
+                    raise AgentSocketError(
+                        "timeout",
+                        f"session {target_name} was created, but its Agent sockets did not become ready",
+                    ) from error
+                time.sleep(0.05)
+
+        if command:
+            try:
+                self.send_text(target.name, command, enter=True)
+            except AgentSocketError as error:
+                raise AgentSocketError(
+                    error.code,
+                    f"session {target.name} was created, but the command was not sent: {error.message}",
+                ) from error
+        return {
+            "session": target.name,
+            "sessionId": _safe_int(target.meta.get("sessionId", target.meta.get("id")), session_id),
+            "instanceId": target.instance_id,
+            "path": str(target.directory),
+            "name": target.session_name,
+            "cwd": target.cwd,
+            "commandSent": bool(command),
+        }
+
     # -- input ---------------------------------------------------------
+
+    @staticmethod
+    def _with_busy_retry(function: Callable[[], Any]) -> Any:
+        deadline = time.monotonic() + BUSY_RETRY_TIMEOUT
+        while True:
+            try:
+                return function()
+            except AgentSocketError as error:
+                if error.code != "busy" or time.monotonic() >= deadline:
+                    raise
+                time.sleep(BUSY_RETRY_DELAY)
 
     def _in(self, session: Session) -> FrameConnection:
         return FrameConnection(session.socket("in"))
@@ -627,7 +742,30 @@ class AgentSockets:
             if frame.get("type") == "bye":
                 raise AgentSocketError("closed", "sockets were disabled in the session")
 
+    @staticmethod
+    def _supports_ok(target: Session) -> bool:
+        input_meta = target.meta.get("in", {})
+        hints = input_meta.get("hints", []) if isinstance(input_meta, dict) else []
+        return isinstance(hints, list) and any("{type:ok,id}" in str(hint) for hint in hints)
+
+    @staticmethod
+    def _await_ok(connection: FrameConnection, request_id: str, deadline: float) -> None:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise AgentSocketError("timeout", f"the in socket did not acknowledge {request_id}")
+            frame = connection.read_frame(min(remaining, READ_TIMEOUT))
+            if frame is None:
+                continue
+            if frame.get("type") == "ok" and frame.get("id") == request_id:
+                return
+            if frame.get("type") == "bye":
+                raise AgentSocketError("closed", "sockets were disabled in the session")
+
     def send_text(self, session: str, text: str, enter: bool = False) -> dict[str, Any]:
+        return self._with_busy_retry(lambda: self._send_text(session, text, enter))
+
+    def _send_text(self, session: str, text: str, enter: bool = False) -> dict[str, Any]:
         """Send text as one frame; multiline text becomes a bracketed paste.
 
         A trailing newline is content, not an implicit Enter. Every non-empty
@@ -638,14 +776,30 @@ class AgentSockets:
         text = text.replace("\r\n", "\n").replace("\r", "\n")
         _validate_text(text)
         target = self.resolve(session)
+        use_ok = self._supports_ok(target)
         with self._in(target) as connection:
             if text:
-                connection.send({"type": "text", "text": text})
-                self._await_text_accepted(connection, time.monotonic() + ACK_TIMEOUT)
+                if use_ok:
+                    request_id = f"text-{time.time_ns()}"
+                    connection.send({"type": "text", "text": text, "id": request_id})
+                    self._await_ok(connection, request_id, time.monotonic() + ACK_TIMEOUT)
+                else:
+                    connection.send({"type": "text", "text": text})
+                    self._await_text_accepted(connection, time.monotonic() + ACK_TIMEOUT)
             if enter:
-                connection.send({"type": "key", "key": "enter"})
+                if use_ok:
+                    request_id = f"key-{time.time_ns()}"
+                    connection.send({"type": "key", "key": "enter", "id": request_id})
+                    self._await_ok(connection, request_id, time.monotonic() + ACK_TIMEOUT)
+                else:
+                    connection.send({"type": "key", "key": "enter"})
             if not text and not enter:
-                connection.send({"type": "text", "text": ""})
+                if use_ok:
+                    request_id = f"text-{time.time_ns()}"
+                    connection.send({"type": "text", "text": "", "id": request_id})
+                    self._await_ok(connection, request_id, time.monotonic() + ACK_TIMEOUT)
+                else:
+                    connection.send({"type": "text", "text": ""})
             self._raise_input_error(connection, 0.15)
         return {
             "session": target.name,
@@ -655,6 +809,9 @@ class AgentSockets:
         }
 
     def send_key(self, session: str, key: str) -> dict[str, Any]:
+        return self._with_busy_retry(lambda: self._send_key(session, key))
+
+    def _send_key(self, session: str, key: str) -> dict[str, Any]:
         if key not in _KNOWN_KEYS:
             raise AgentSocketError(
                 "unknown-key",
@@ -662,7 +819,12 @@ class AgentSockets:
             )
         target = self.resolve(session)
         with self._in(target) as connection:
-            connection.send({"type": "key", "key": key})
+            if self._supports_ok(target):
+                request_id = f"key-{time.time_ns()}"
+                connection.send({"type": "key", "key": key, "id": request_id})
+                self._await_ok(connection, request_id, time.monotonic() + ACK_TIMEOUT)
+            else:
+                connection.send({"type": "key", "key": key})
             self._raise_input_error(connection, 0.15)
         return {"session": target.name, "key": key}
 
@@ -689,6 +851,14 @@ class AgentSockets:
             return _screen_result(target, frame)
 
     def run_command(
+        self,
+        session: str,
+        command: str,
+        timeout_s: float = 30.0,
+    ) -> dict[str, Any]:
+        return self._with_busy_retry(lambda: self._run_command(session, command, timeout_s))
+
+    def _run_command(
         self,
         session: str,
         command: str,
@@ -738,14 +908,22 @@ class AgentSockets:
                 head = _safe_int(reply.get("head"))
                 try:
                     # One text frame: a multiline command stays a single paste
-                    # instead of being submitted line by line.
-                    input_connection.send({"type": "text", "text": normalized})
-                    # Do not press Enter before the text was accepted: an error
-                    # (paste-unavailable) would otherwise submit whatever was
-                    # already typed in the terminal. The wait stays inside the
+                    # instead of being submitted line by line. Do not press Enter
+                    # before the text was accepted; the wait stays inside the
                     # caller's timeout.
-                    self._await_text_accepted(input_connection, deadline)
-                    input_connection.send({"type": "key", "key": "enter"})
+                    if self._supports_ok(target):
+                        request_id = f"text-{time.time_ns()}"
+                        input_connection.send({"type": "text", "text": normalized, "id": request_id})
+                        self._await_ok(input_connection, request_id, deadline)
+                    else:
+                        input_connection.send({"type": "text", "text": normalized})
+                        self._await_text_accepted(input_connection, deadline)
+                    if self._supports_ok(target):
+                        request_id = f"key-{time.time_ns()}"
+                        input_connection.send({"type": "key", "key": "enter", "id": request_id})
+                        self._await_ok(input_connection, request_id, deadline)
+                    else:
+                        input_connection.send({"type": "key", "key": "enter"})
                     self._raise_input_error(input_connection, 0.05)
                     sent_at = time.monotonic()
                     quiet_since = sent_at
@@ -890,12 +1068,34 @@ class AgentSockets:
         return _wait_result(target, False, "timeout", None, started)
 
     def tail_lines(self, session: str, n: int = 20, grace_s: float = 0.5) -> dict[str, Any]:
+        return self._with_busy_retry(lambda: self._tail_lines(session, n, grace_s))
+
+    def _tail_lines(self, session: str, n: int = 20, grace_s: float = 0.5) -> dict[str, Any]:
         try:
-            count = max(1, min(int(n), 500))
+            count = max(1, min(int(n), MAX_LINES))
             grace = max(0.0, min(float(grace_s), 5.0))
         except (TypeError, ValueError, OverflowError) as error:
             raise AgentSocketError("bad-request", f"invalid n or grace_s: {error}") from error
         target = self.resolve(session)
+        with self._in(target) as input_connection:
+            request_id = f"tail-{time.time_ns()}"
+            input_connection.send({"type": "snapshot", "id": request_id, "history": count})
+            reply = self._in_reply(input_connection, "snapshot")
+            history = reply.get("history")
+            if isinstance(history, dict) and isinstance(history.get("lines"), list):
+                items = history["lines"][-count:]
+                selected = [str(item.get("text", "")) for item in items]
+                text, truncated = _truncate_tail("\n".join(selected))
+                return {
+                    "session": target.name,
+                    "lines": text.split("\n") if text else [],
+                    "count": len(selected),
+                    "source": "history",
+                    "dropped": history.get("dropped"),
+                    "next": history.get("next"),
+                    "truncated": truncated,
+                }
+
         snapshot_lines: list[str] = []
         streamed: dict[int, str] = {}
         with FrameConnection(target.socket("out")) as connection:
@@ -958,6 +1158,10 @@ def _screen_result(target: Session, frame: dict[str, Any]) -> dict[str, Any]:
         "columns": frame.get("columns"),
         "rows": frame.get("rows"),
         "buffer": frame.get("buffer", "primary"),
+        "bracketedPaste": target.meta.get("bracketedPaste"),
+        "framing": target.meta.get("framing"),
+        "docs": target.meta.get("docs", {}),
+        "in": target.meta.get("in", {}),
         "cursor": frame.get("cursor"),
         "seq": frame.get("seq"),
         "epoch": frame.get("epoch"),

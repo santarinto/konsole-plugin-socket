@@ -16,7 +16,8 @@ server = MCPServer(
     version="0.1.0",
     instructions=(
         "Drive Konsole tabs that have Agent sockets enabled. Sessions are discovered "
-        "under $XDG_RUNTIME_DIR/konsole-agent. This server never creates tabs or sessions."
+        "under $XDG_RUNTIME_DIR/konsole-agent. New tabs are created only by an explicit "
+        "create_session call and always have Agent sockets enabled."
     ),
 )
 _client = AgentSockets()
@@ -34,13 +35,31 @@ def list_sessions() -> list[dict[str, Any]]:
     """List Konsole sessions with Agent sockets enabled.
 
     Each entry carries the discovery directory name, session id, instance id,
-    startedAt, the human-readable `name`, title, cwd, terminal size, whether the
-    out socket answers, and a stale marker with a reason for directories whose
+    startedAt, the human-readable `name`, title, cwd, terminal size, windowId,
+    bracketedPaste, framing, docs and in.frames/in.hints from meta.json, whether
+    the out socket answers, and a stale marker with a reason for directories whose
     Konsole process or sockets are gone. The directory name is
     `<konsolePid>-<sessionId>`; `instanceId` identifies one enabled-socket
     lifetime and changes when sockets are enabled again or Konsole restarts.
     """
     return _call(_client.list_sessions)
+
+
+@server.tool()
+def create_session(session: str, cwd: str, command: str = "", profile: str = "") -> dict[str, Any]:
+    """Create a Konsole tab in the parent session's window and enable Agent sockets.
+
+    `session` identifies an existing parent session and therefore the Konsole
+    process and window. `cwd` must be an absolute existing directory. `profile`
+    is optional; an empty value uses Konsole's default profile. The new tab is
+    created through Konsole's D-Bus API, so qdbus6 is required.
+
+    Waits until the new session's discovery directory and sockets are ready. If
+    `command` is non-empty, submits it as text plus Enter through the new in
+    socket; commandSent means input was accepted, not that the command finished.
+    Returns sessionId, instanceId, the discovery session/path, name and cwd.
+    """
+    return _call(_client.create_session, session, cwd, command, profile)
 
 
 @server.tool()
@@ -50,8 +69,9 @@ def read_screen(session: str) -> dict[str, Any]:
     `session` is the discovery directory name (for example "4242-1"), its full
     path, the session id from meta.json, the instanceId, or the human-readable
     name from list_sessions (an ambiguous name is refused with the candidate
-    directories). Returns columns, rows, buffer, cursor, seq, epoch and the
-    visible lines.
+    directories). Returns columns, rows, buffer, cursor, seq, epoch, visible
+    lines, the current bracketedPaste state, and the protocol docs/in hints read
+    from meta.json. Use bracketedPaste before sending multiline text to a TUI.
     """
     return _call(_client.read_screen, session)
 
@@ -68,7 +88,9 @@ def send_text(session: str, text: str, enter: bool = False) -> dict[str, Any]:
     `paste-unavailable`. A paste terminator inside the text is stripped.
 
     Other control characters are rejected; send them with send_key. A trailing
-    newline is content, not an implicit Enter: pass `enter` to submit.
+    newline is content, not an implicit Enter: pass `enter` to submit. Newer
+    plugins acknowledge text/key with matching ok/id replies; older plugins use
+    the compatible snapshot barrier.
     """
     return _call(_client.send_text, session, text, enter)
 
@@ -117,9 +139,11 @@ def wait_for(
 def tail_lines(session: str, n: int = 20) -> dict[str, Any]:
     """Return the last n lines of a session.
 
-    Enables the lines stream briefly, collects new completed lines, disables it
-    again, and falls back to the visible snapshot when no lines arrive. Output is
-    capped and marked as truncated when it exceeds the response limit.
+    Newer plugins return up to 2,000 existing completed lines, including
+    scrollback, through an in:snapshot history request. With an older plugin the
+    client enables the lines stream briefly, collects new completed lines and
+    falls back to the visible snapshot when no lines arrive. Output is capped
+    and marked as truncated when it exceeds the response limit.
     """
     return _call(_client.tail_lines, session, n)
 

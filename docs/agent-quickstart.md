@@ -1,0 +1,157 @@
+<!-- SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com> -->
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+# Agent quickstart
+
+Prefer the MCP server when it is available. It already implements session
+discovery, NDJSON framing, bounded reads, input errors, command completion and
+scrollback tails:
+
+```sh
+uv run --project /absolute/path/to/konsole-plugin-socket/mcp konsole-agent-mcp
+```
+
+Use `list_sessions`, then `read_screen`, `send_text`, `send_key`, `run_command`,
+`wait_for` or `tail_lines`. `create_session` creates a tab with Agent sockets in
+an existing session's window, with an absolute cwd and an optional command. The
+tools accept a discovery directory, session id, `instanceId` or human-readable
+session name. `list_sessions` and `read_screen` expose the protocol docs,
+input hints and current `bracketedPaste` state from `meta.json`; MCP uses
+`ok`/`id` acknowledgements when the plugin advertises them. See the
+[repository README](https://github.com/santarinto/konsole-plugin-socket#mcp-server)
+for client configuration.
+
+## Find a session
+
+Enable **Agent sockets** in the session context menu. Its discovery directory is
+`${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<konsolePid>-<sessionId>`.
+Set it once:
+
+```sh
+ROOT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/1234-1"  # replace 1234-1
+test -f "$ROOT/meta.json" && python3 -m json.tool "$ROOT/meta.json"
+```
+
+`meta.json` describes the protocol and contains local and GitHub documentation
+paths under `docs`. The `in` and `out` files are Unix stream sockets carrying
+**NDJSON**: one complete JSON object per line, not raw terminal bytes. `in`
+accepts `text`, `key`, `snapshot` and `lines`; `out` first sends `snapshot`, then
+updates and other enabled events.
+
+## socat
+
+Read the initial visible snapshot (one NDJSON frame):
+
+```sh
+timeout 2 socat -u UNIX-CONNECT:"$ROOT/out" - | head -n 1 | python3 -m json.tool
+```
+
+Request a snapshot with up to 200 completed lines before the current incomplete
+line. The optional `history` response contains absolute line indices and does
+not change the visible `lines` array:
+
+```sh
+printf '%s\n' '{"type":"snapshot","id":"snap-1","history":200}' \
+    | socat - UNIX-CONNECT:"$ROOT/in"
+```
+
+Send text and Enter as separate frames. An `id` opts into an `ok` response;
+without it, successful `text` and `key` frames remain silent:
+
+```sh
+python3 - <<'PY' | socat - UNIX-CONNECT:"$ROOT/in"
+import json
+
+frames = (
+    {"type": "text", "text": "echo hello", "id": "text-1"},
+    {"type": "key", "key": "enter", "id": "key-1"},
+)
+for frame in frames:
+    print(json.dumps(frame))
+PY
+```
+
+The expected replies are `{"type":"ok","id":"text-1"}` and
+`{"type":"ok","id":"key-1"}`. Multiline text is sent in one `text` frame. It is
+accepted as one bracketed paste only when `in:snapshot` reports
+`"bracketedPaste":true`; otherwise the plugin returns `paste-unavailable` and
+types nothing.
+
+## Python
+
+```python
+import json
+import os
+import socket
+
+root = os.path.join(
+    os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"),
+    "konsole-agent",
+    "1234-1",  # replace with the discovery directory name
+)
+
+
+def connect(channel):
+    connection = socket.socket(socket.AF_UNIX)
+    connection.settimeout(3)
+    connection.connect(os.path.join(root, channel))
+    return connection
+
+
+buffers = {}
+
+
+def read_frame(connection):
+    data = buffers.setdefault(connection, bytearray())
+    while b"\n" not in data:
+        chunk = connection.recv(65536)
+        if not chunk:
+            raise RuntimeError("socket closed before an NDJSON frame")
+        data.extend(chunk)
+    frame, _, remainder = bytes(data).partition(b"\n")
+    buffers[connection] = bytearray(remainder)
+    return json.loads(frame)
+
+
+def send_frame(connection, frame):
+    connection.sendall(json.dumps(frame).encode() + b"\n")
+
+
+out = connect("out")
+snapshot = read_frame(out)
+print("visible:", snapshot["lines"])
+
+in_socket = connect("in")
+send_frame(in_socket, {"type": "text", "text": "echo hello", "id": "text-1"})
+print(read_frame(in_socket))  # ok for text-1
+send_frame(in_socket, {"type": "key", "key": "enter", "id": "key-1"})
+print(read_frame(in_socket))  # ok for key-1
+print("next output:", read_frame(out))
+
+in_socket.close()
+out.close()
+```
+
+For a tail that is already above the visible screen, request
+`{"type":"snapshot","history":200}` on `in`, or call MCP `tail_lines`. The
+`lines` stream is for **new** completed lines after it is enabled; it does not
+replay old scrollback.
+
+## Errors and verification
+
+Errors arrive on `in` as `{"type":"error","code":"..."}`:
+
+- `bad-request`: malformed NDJSON/JSON, invalid fields or rejected control
+  characters;
+- `unknown-key`: unsupported key name;
+- `paste-unavailable`: multiline text while the terminal application has not
+  enabled bracketed paste;
+- `busy`: another client already owns the single `in` writer.
+
+`bye` means sockets were disabled. An `ok` confirms that the plugin accepted the
+input frame, not that the shell command finished.
+
+Verify the result by correlating `ok`/`error` replies and watching the screen or
+command events, not by looking for the literal inserted text. TUI applications
+such as opencode may collapse a multiline paste to `[Pasted ~N lines]`, so the
+original text never appears verbatim. Use `run_command`/`wait_for` through MCP
+when you need command completion rather than only input acceptance.

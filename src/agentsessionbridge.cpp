@@ -8,6 +8,7 @@
 #include "ScreenWindow.h"
 #include "Screen.h"
 #include "Emulation.h"
+#include "ViewManager.h"
 #include "session/Session.h"
 #include "session/SessionController.h"
 #include "terminalDisplay/TerminalDisplay.h"
@@ -21,10 +22,24 @@
 #include <QJsonObject>
 #include <QLoggingCategory>
 #include <QSaveFile>
+#include <QStandardPaths>
 
 #include <limits>
 
 Q_LOGGING_CATEGORY(agentSessionBridgeLog, "org.kde.konsole.agentsockets")
+
+namespace
+{
+QString documentationPath(const QString &installedName, const QString &sourceName)
+{
+    const QString installed = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+                                                     QStringLiteral("doc/konsole-plugin-socket/") + installedName);
+    if (!installed.isEmpty()) {
+        return installed;
+    }
+    return QDir(QStringLiteral(AGENT_SOCKETS_SOURCE_DIR)).absoluteFilePath(sourceName);
+}
+}
 
 AgentSessionBridge::AgentSessionBridge(Konsole::SessionController *controller, const QString &runtimeRoot, QObject *parent)
     : QObject(parent)
@@ -37,6 +52,8 @@ AgentSessionBridge::AgentSessionBridge(Konsole::SessionController *controller, c
     _clock.start();
     _updateTimer.setSingleShot(true);
     connect(&_updateTimer, &QTimer::timeout, this, &AgentSessionBridge::emitUpdates);
+    _metadataTimer.setSingleShot(true);
+    connect(&_metadataTimer, &QTimer::timeout, this, &AgentSessionBridge::refreshMetadata);
     _silenceTimer.setSingleShot(true);
     connect(&_silenceTimer, &QTimer::timeout, this, [this]() {
         publishCommand(_commandState.silence());
@@ -56,6 +73,9 @@ AgentSessionBridge::AgentSessionBridge(Konsole::SessionController *controller, c
     });
     _input.setLinesHandler([this](bool enabled) {
         return setLinesEnabled(enabled);
+    });
+    _input.setHistoryHandler([this](int count) {
+        return historySnapshot(count);
     });
     updateController(controller);
 }
@@ -86,8 +106,8 @@ bool AgentSessionBridge::start(QString *error)
         return failStart(QStringLiteral("Failed to set permissions 0700 on %1").arg(_directoryPath), error);
     }
 
-    _inServer.setSocketOptions(QLocalServer::UserAccessOption);
-    _outServer.setSocketOptions(QLocalServer::UserAccessOption);
+    _inServer.setSocketOptions(QLocalServer::NoOptions);
+    _outServer.setSocketOptions(QLocalServer::NoOptions);
     const QString inPath = _directoryPath + QStringLiteral("/in");
     const QString outPath = _directoryPath + QStringLiteral("/out");
     if (!_inServer.listen(inPath)) {
@@ -127,6 +147,8 @@ void AgentSessionBridge::stop()
 {
     _started = false;
     _updateTimer.stop();
+    _metadataTimer.stop();
+    _lastMetadata.clear();
     _silenceTimer.stop();
     _readers.clear();
     _linesEnabled = false;
@@ -295,6 +317,7 @@ void AgentSessionBridge::updateSource(bool forceEpoch)
     }
     connect(_sourceScreenWindow, &Konsole::ScreenWindow::outputChanged, this, &AgentSessionBridge::scheduleUpdate);
     connect(_sourceScreenWindow, &Konsole::ScreenWindow::outputChanged, this, &AgentSessionBridge::handleOutputChanged);
+    connect(_sourceScreenWindow, &Konsole::ScreenWindow::outputChanged, this, &AgentSessionBridge::scheduleMetadataUpdate);
     connect(_sourceScreenWindow, &Konsole::ScreenWindow::scrolled, this, &AgentSessionBridge::scheduleUpdate);
     connect(_sourceScreenWindow, &Konsole::ScreenWindow::screenAboutToChange, this, [this]() {
         ++_epoch;
@@ -334,6 +357,21 @@ void AgentSessionBridge::scheduleUpdate()
 void AgentSessionBridge::emitUpdates()
 {
     handleResult(_coalescer.fire(_clock.elapsed()));
+}
+
+void AgentSessionBridge::scheduleMetadataUpdate()
+{
+    if (_started && !_metadataTimer.isActive()) {
+        _metadataTimer.start(500);
+    }
+}
+
+void AgentSessionBridge::refreshMetadata()
+{
+    if (!_started || !_controller || !_controller->session()) {
+        return;
+    }
+    updateMetadata();
 }
 
 void AgentSessionBridge::handleResult(const AgentUpdateCoalescer::Result &result)
@@ -473,6 +511,23 @@ QString AgentSessionBridge::readLineText(quint64 absolute, bool *wrapped)
         *wrapped = properties.constFirst().flags.f.wrapped;
     }
     return line;
+}
+
+QJsonObject AgentSessionBridge::historySnapshot(int count)
+{
+    const quint64 head = currentHead();
+    const quint64 available = head > _dropped ? head - _dropped : 0;
+    const quint64 selected = qMin(available, quint64(qMax(0, count)));
+    const quint64 first = head - selected;
+    QList<AgentProtocol::LineData> lines;
+    lines.reserve(qsizetype(selected));
+    for (quint64 index = first; index < head; ++index) {
+        AgentProtocol::LineData line;
+        line.index = index;
+        line.text = readLineText(index, &line.wrapped);
+        lines.append(line);
+    }
+    return AgentProtocol::historyObject(_dropped, head, lines);
 }
 
 QByteArray AgentSessionBridge::currentUpdateFrame()
@@ -624,28 +679,63 @@ bool AgentSessionBridge::writeMetadata(QString *error)
     metadata.insert(QStringLiteral("instanceId"), _instanceId);
     metadata.insert(QStringLiteral("startedAt"), _startedAt);
     metadata.insert(QStringLiteral("name"), _sessionName);
-    metadata.insert(QStringLiteral("title"), session->title(Konsole::Session::DisplayedTitleRole));
+    QString title = session->getDynamicTitle().simplified();
+    if (title.isEmpty()) {
+        title = session->title(Konsole::Session::NameRole);
+    }
+    metadata.insert(QStringLiteral("title"), title);
     const QString cwd = session->currentWorkingDirectory();
     if (!cwd.isEmpty()) {
         metadata.insert(QStringLiteral("cwd"), cwd);
     }
+    metadata.insert(QStringLiteral("bracketedPaste"), session->emulation() && session->emulation()->programBracketedPasteMode());
     metadata.insert(QStringLiteral("columns"), view->columns());
     metadata.insert(QStringLiteral("rows"), view->lines());
     metadata.insert(QStringLiteral("konsolePid"), QCoreApplication::applicationPid());
+    if (auto *manager = qobject_cast<Konsole::ViewManager *>(_controller->parent())) {
+        metadata.insert(QStringLiteral("windowId"), manager->managerId());
+    }
     const int shellPid = session->processId();
     if (shellPid > 0) {
         metadata.insert(QStringLiteral("shellPid"), shellPid);
     }
     metadata.insert(QStringLiteral("channels"), QJsonArray{QStringLiteral("in"), QStringLiteral("out")});
     metadata.insert(QStringLiteral("reserved"), QJsonArray{QStringLiteral("err")});
+    metadata.insert(QStringLiteral("framing"), QStringLiteral("ndjson"));
+    metadata.insert(QStringLiteral("docs"),
+                    QJsonObject{
+                        {QStringLiteral("readme"), documentationPath(QStringLiteral("README.md"), QStringLiteral("README.md"))},
+                        {QStringLiteral("quickstart"),
+                         documentationPath(QStringLiteral("agent-quickstart.md"), QStringLiteral("docs/agent-quickstart.md"))},
+                        {QStringLiteral("url"),
+                         QStringLiteral("https://github.com/santarinto/konsole-plugin-socket/blob/main/README.md")},
+                        {QStringLiteral("quickstartUrl"),
+                         QStringLiteral("https://github.com/santarinto/konsole-plugin-socket/blob/main/docs/agent-quickstart.md")},
+                    });
+    metadata.insert(QStringLiteral("in"),
+                    QJsonObject{
+                        {QStringLiteral("frames"),
+                         QJsonArray{QStringLiteral("text"), QStringLiteral("key"), QStringLiteral("snapshot"), QStringLiteral("lines")}},
+                        {QStringLiteral("hints"),
+                         QJsonArray{
+                             QStringLiteral("Send Enter as a separate key frame; text never submits implicitly."),
+                             QStringLiteral("Send multiline text in one frame; it is accepted as one bracketed paste only when snapshot.bracketedPaste is true."),
+                             QStringLiteral("text/key succeed silently without id; with id the reply is {type:ok,id}."),
+                             QStringLiteral("Errors arrive as {type:error,code} on the in channel."),
+                         }},
+                    });
 
-    QSaveFile file(_directoryPath + QStringLiteral("/meta.json"));
+    const QByteArray json = QJsonDocument(metadata).toJson(QJsonDocument::Compact);
+    const QString metadataPath = _directoryPath + QStringLiteral("/meta.json");
+    if (json == _lastMetadata && QFileInfo::exists(metadataPath)) {
+        return true;
+    }
+    QSaveFile file(metadataPath);
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly)) {
         *error = file.errorString();
         return false;
     }
-    const QByteArray json = QJsonDocument(metadata).toJson(QJsonDocument::Compact);
     if (file.write(json) != json.size()) {
         *error = file.errorString();
         return false;
@@ -654,6 +744,7 @@ bool AgentSessionBridge::writeMetadata(QString *error)
         *error = file.errorString();
         return false;
     }
+    _lastMetadata = json;
     return true;
 }
 

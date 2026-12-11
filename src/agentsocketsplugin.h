@@ -21,12 +21,17 @@ class ViewManager;
 class AgentSocketsPlugin final : public Konsole::IKonsolePlugin
 {
     Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.kde.konsole.AgentSockets")
 
 public:
     AgentSocketsPlugin(QObject *parent, const QVariantList &args);
+    ~AgentSocketsPlugin() override;
 
     void createWidgetsForMainWindow(Konsole::MainWindow *mainWindow) override;
     void activeViewChanged(Konsole::SessionController *controller, Konsole::MainWindow *mainWindow) override;
+
+public Q_SLOTS:
+    QString enableSession(int sessionId);
 
 private:
     void registerViewManager(Konsole::ViewManager *manager);
