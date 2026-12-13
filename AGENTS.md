@@ -35,4 +35,6 @@ Konsole installation.
 
 - Do not commit build directories, crash dumps, core files, logs or generated
   artifacts; `build-*/` is ignored.
+- Investigations (notes, probes, scripts, screenshots) live in `research/` at
+  the repository root. That directory is gitignored and must not be committed.
 - Keep user-facing messages in English.
