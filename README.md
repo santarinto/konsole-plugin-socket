@@ -45,12 +45,17 @@ sequenceDiagram
   OutSock-->>MCP: snapshot or update
   MCP-->>Agent: screen
   Agent->>MCP: send_text or send_key
-  MCP->>InSock: NDJSON text or key
-  InSock-->>MCP: ok or error
+  alt plugin advertises ok
+    MCP->>InSock: NDJSON text or key
+    InSock-->>MCP: ok or error
+  else no advertised ok
+    MCP->>InSock: text or key without id
+    InSock-->>MCP: snapshot, error, or silence
+  end
   MCP-->>Agent: tool result
 ```
 
-`read_screen` reads one `snapshot` or `update` from `out` and does not write `in`. `send_text` and `send_key` write `in` and read `ok` or an error from that socket. On a plugin that does not advertise `ok`, `send_text` confirms the write with an `in:snapshot` barrier and only then sends Enter when asked. Later screen updates are a separate `out` stream, not the tool reply.
+`read_screen` reads one `snapshot` or `update` from `out` and does not write `in`. On a plugin that advertises `ok`, `send_text` and `send_key` write `in` and wait for `ok` or an error from that socket. On a plugin that does not advertise `ok`, `send_text` confirms only the text with an `in:snapshot` barrier, then sends Enter, if requested, without confirming it, under the same 150 ms check. `send_key` sends the key and returns after 150 ms of silence without confirming delivery; an immediate error is still reported. Later screen updates are a separate `out` stream, not the tool reply.
 
 ## Quick start
 
