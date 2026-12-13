@@ -5,19 +5,100 @@
 <p align="center"><a href="https://github.com/santarinto/konsole-plugin-socket/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/santarinto/konsole-plugin-socket/ci.yml?branch=main&label=CI" alt="CI"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue" alt="License: GPL-2.0-or-later"></a> <a href="https://github.com/santarinto/konsole-plugin-socket/releases"><img src="https://img.shields.io/github/v/release/santarinto/konsole-plugin-socket" alt="Latest release"></a> <a href="https://www.opendesktop.org/p/2383462/"><img src="https://img.shields.io/badge/KDE%20Store-opendesktop-1d99f3" alt="KDE Store"></a> <img src="https://img.shields.io/badge/Qt%206-KF6-green" alt="Qt 6 / KF6"> <img src="https://img.shields.io/badge/Linux-KDE%20Plasma-1d99f3" alt="Linux / KDE Plasma"> <a href="mcp/README.md"><img src="https://img.shields.io/badge/MCP-server-purple" alt="MCP server"></a></p>
 <!-- CodeRabbit badge: add it here when the app is enabled for the repository. -->
 
-**Version 1.1.0.** This is the English version; the Russian one is [readme_ru.md](readme_ru.md).
+**Version 1.1.0.** This is the English version; the Russian one is [readme_ru.md](readme_ru.md). Get it on the [KDE Store](https://www.opendesktop.org/p/2383462/).
 
-Get it on the [KDE Store](https://www.opendesktop.org/p/2383462/).
+## What it is
 
-An external `IKonsolePlugin` for Konsole written in C++20 and Qt 6. The "Agent sockets" menu item enables a discovery directory, the `in` and `out` sockets and `meta.json` for a session; the "Copy socket path" item puts that directory on the clipboard and is only visible while sockets are enabled. The `in` channel accepts `text`, `key`, `snapshot` and the control frame `lines`; the `out` channel publishes an initial `snapshot` to every new reader. When sockets are disabled, clients receive `bye`.
+Konsole Agent Sockets is an external plugin that lets a program read one Konsole session and type into it. Each enabled session gets a discovery directory with two Unix sockets and `meta.json`. An agent uses those sockets instead of scraping the window.
 
-The plugin uses the stock `SessionController::setContextMenuAdditionalActions` and works with the installed Konsole without patching. Neither configuration nor the build modifies the Konsole source tree.
+The plugin is written in C++20 and Qt 6. It subclasses the stock `IKonsolePlugin` and adds the menu through `SessionController::setContextMenuAdditionalActions`. It works with the installed Konsole. The build does not modify the Konsole source tree.
 
-Agents given only a session directory should start with [the agent quickstart](docs/agent-quickstart.md). Prefer the MCP server when available; the quickstart also shows correct NDJSON framing for direct `socat` and Python clients.
+**Agent sockets** in the session context menu creates the directory, the `in` and `out` sockets and `meta.json`. **Copy socket path** copies that directory and is shown only while sockets are enabled. `in` accepts `text`, `key`, `snapshot` and the control frame `lines`. Every new `out` reader receives a `snapshot`. Disabling the sockets sends `bye`.
 
-**Versioning.** There are two versions. The product version (`1.1.0`, the `AGENT_SOCKETS_PRODUCT_VERSION` CMake variable and the release tag) describes this project. The `Version` field in the plugin metadata is intentionally the Konsole version (`@KONSOLE_PLUGIN_VERSION@`): Konsole's plugin loader compares the first five characters of the plugin version with its own release version and silently ignores a plugin that does not match. A plugin built for another Konsole release therefore has to be rebuilt (see below), and the product version is never put into that field.
+Prefer the MCP server. With only a session directory, start from [the agent quickstart](docs/agent-quickstart.md).
 
-**Plugin id.** The id is derived from the metadata file name: `konsole_agentsockets`. Earlier builds used `org.santarinto.konsole.agentsockets`; configuration that references the old id has to be updated.
+## How the pieces connect
+
+```mermaid
+flowchart LR
+  agent[Agent]
+  mcp[MCP server]
+  sockets[Unix sockets in and out]
+  session[Konsole session]
+  agent <-->|stdio| mcp
+  mcp <-->|NDJSON| sockets
+  sockets <-->|screen and input| session
+```
+
+The agent speaks MCP over stdio. The server speaks NDJSON to the session. A direct `socat` or Python client uses the same sockets and skips the MCP server.
+
+```mermaid
+sequenceDiagram
+  participant Agent
+  participant MCP as MCP server
+  participant InSock as in
+  participant OutSock as out
+  Agent->>MCP: list_sessions
+  MCP-->>Agent: discovery directories
+  Agent->>MCP: read_screen
+  MCP->>OutSock: read one frame
+  OutSock-->>MCP: snapshot or update
+  MCP-->>Agent: screen
+  Agent->>MCP: send_text or send_key
+  alt plugin advertises ok
+    MCP->>InSock: NDJSON text or key
+    InSock-->>MCP: ok or error
+  else no advertised ok
+    MCP->>InSock: text or key without id
+    InSock-->>MCP: snapshot, error, or silence
+  end
+  MCP-->>Agent: tool result
+```
+
+`read_screen` reads one `snapshot` or `update` from `out` and does not write `in`. On a plugin that advertises `ok`, `send_text` and `send_key` write `in` and wait for `ok` or an error from that socket. On a plugin that does not advertise `ok`, `send_text` confirms only the text with an `in:snapshot` barrier, then sends Enter, if requested, without confirming it, under the same 150 ms check. An empty `send_text` skips that barrier (`if text:`), so nothing is confirmed: only the 150 ms check, which covers Enter when it was requested. `send_key` sends the key and returns after 150 ms of silence without confirming delivery; an immediate error is still reported. Later screen updates are a separate `out` stream, not the tool reply.
+
+## Quick start
+
+Build the plugin for the Konsole that is installed, then start Konsole with that build on `QT_PLUGIN_PATH`. For Konsole 26.08.3:
+
+```sh
+git clone --depth 1 --branch v26.08.3 \
+    https://invent.kde.org/utilities/konsole.git \
+    "$HOME/.cache/konsole-plugin-socket/konsole-26.08.3"
+cmake -S . -B build -G Ninja \
+    -DKONSOLE_SOURCE_DIR="$HOME/.cache/konsole-plugin-socket/konsole-26.08.3"
+cmake --build build
+QT_PLUGIN_PATH="$PWD/build" konsole
+```
+
+Before building, confirm the cache `HEAD` is `5665f691b34991adf3edb1ef503b8cf36bac834e`. Another installed Konsole needs its own cache; see [Source cache](#source-cache). The Konsole tree must stay unmodified; that check is in [Build](#build). This path does not install the plugin and does not need root. User-prefix and system install are under [Installation](#installation).
+
+In the new Konsole, open the session context menu and enable **Agent sockets**.
+
+Connect an MCP client. `uv` must be on `PATH`. The path to `mcp/` has to be absolute, because the client starts the server from its own directory:
+
+```json
+{
+  "mcpServers": {
+    "konsole": {
+      "command": "uv",
+      "args": ["run", "--project", "/absolute/path/to/konsole-plugin-socket/mcp", "konsole-agent-mcp"]
+    }
+  }
+}
+```
+
+Call `list_sessions`, then `read_screen`, `send_text` or `send_key` on the session you enabled. `create_session` opens a tab in that window with sockets already on. The other tools and the opencode and ZCode configs are under [MCP server](#mcp-server).
+
+The directory is `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<konsolePid>-<sessionId>`. Any process of the same user can read the screen and type. These sockets are not a sandbox. See [Security](#security).
+
+## Versions and plugin id
+
+There are two versions. The product version (`1.1.0`, the `AGENT_SOCKETS_PRODUCT_VERSION` CMake variable and the release tag) describes this project. The `Version` field in the plugin metadata is the Konsole version (`@KONSOLE_PLUGIN_VERSION@`): Konsole's plugin loader compares the first five characters with its own release and silently ignores a mismatch. A plugin built for another Konsole release has to be rebuilt, and the product version is never written into that field.
+
+The plugin id comes from the metadata file name: `konsole_agentsockets`. Earlier builds used `org.santarinto.konsole.agentsockets`. Configuration that names the old id has to be updated.
+
+The sections below are the reference: how to build and install, what the sockets send, and how the checks are run.
 
 ## Source cache
 

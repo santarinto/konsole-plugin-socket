@@ -5,19 +5,100 @@
 <p align="center"><a href="https://github.com/santarinto/konsole-plugin-socket/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/santarinto/konsole-plugin-socket/ci.yml?branch=main&label=CI" alt="CI"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue" alt="License: GPL-2.0-or-later"></a> <a href="https://github.com/santarinto/konsole-plugin-socket/releases"><img src="https://img.shields.io/github/v/release/santarinto/konsole-plugin-socket" alt="Latest release"></a> <a href="https://www.opendesktop.org/p/2383462/"><img src="https://img.shields.io/badge/KDE%20Store-opendesktop-1d99f3" alt="KDE Store"></a> <img src="https://img.shields.io/badge/Qt%206-KF6-green" alt="Qt 6 / KF6"> <img src="https://img.shields.io/badge/Linux-KDE%20Plasma-1d99f3" alt="Linux / KDE Plasma"> <a href="mcp/README.md"><img src="https://img.shields.io/badge/MCP-server-purple" alt="MCP server"></a></p>
 <!-- CodeRabbit badge: add it here when the app is enabled for the repository. -->
 
-**Версия 1.1.0.** Это русская версия документа; английская — [README.md](README.md).
+**Версия 1.1.0.** Это русская версия документа; английская — [README.md](README.md). Сборки лежат в [KDE Store](https://www.opendesktop.org/p/2383462/).
 
-Проект есть в [KDE Store](https://www.opendesktop.org/p/2383462/).
+## Что это
 
-Внешний плагин `IKonsolePlugin` на C++20 и Qt 6. Пункт «Agent sockets» включает для сессии каталог обнаружения, сокеты `in` и `out` и `meta.json`; пункт «Copy socket path» кладёт этот каталог в буфер обмена и виден только при включённых сокетах. Канал `in` принимает кадры `text`, `key`, `snapshot` и управляющий `lines`; канал `out` публикует начальный `snapshot` каждому новому читателю. При выключении клиенты получают `bye`.
+Konsole Agent Sockets — внешний плагин: программа читает одну сессию Konsole и печатает в неё. У включённой сессии появляется каталог обнаружения с двумя Unix-сокетами и `meta.json`. Агент работает через эти сокеты, а не через снимок окна.
 
-Плагин использует штатный `SessionController::setContextMenuAdditionalActions` и работает с установленным Konsole без патча. Настройка и сборка не изменяют дерево исходников Konsole.
+Плагин написан на C++20 и Qt 6. Он наследует штатный `IKonsolePlugin` и добавляет меню через `SessionController::setContextMenuAdditionalActions`. Он работает с установленным Konsole. Сборка не меняет дерево исходников Konsole.
 
-Агенту, у которого есть только каталог сессии, следует начать со [шпаргалки](docs/agent-quickstart.md). По возможности используйте MCP-сервер; в шпаргалке также показан правильный NDJSON-протокол для прямых клиентов на `socat` и Python.
+Пункт **Agent sockets** в контекстном меню сессии создаёт каталог, сокеты `in` и `out` и `meta.json`. **Copy socket path** копирует этот каталог и виден только пока сокеты включены. `in` принимает `text`, `key`, `snapshot` и управляющий кадр `lines`. Каждый новый читатель `out` получает `snapshot`. Выключение сокетов отправляет `bye`.
 
-**Версии.** Их две. Версия продукта (`1.1.0`, переменная CMake `AGENT_SOCKETS_PRODUCT_VERSION` и тег релиза) описывает этот проект. Поле `Version` в метаданных плагина намеренно равно версии Konsole (`@KONSOLE_PLUGIN_VERSION@`): загрузчик плагинов Konsole сравнивает первые пять символов версии плагина со своей release-версией и молча игнорирует несовпавший плагин. Поэтому плагин под другой релиз Konsole надо пересобрать (см. ниже), а версия продукта в это поле не попадает никогда.
+Предпочитайте MCP-сервер. Если есть только каталог сессии, начните со [шпаргалки](docs/agent-quickstart.md).
 
-**Id плагина.** Id берётся из имени файла метаданных: `konsole_agentsockets`. В прежних сборках был `org.santarinto.konsole.agentsockets`; конфигурацию, которая ссылается на старый id, нужно обновить.
+## Как это соединено
+
+```mermaid
+flowchart LR
+  agent[Агент]
+  mcp[MCP-сервер]
+  sockets[Unix-сокеты in и out]
+  session[Сессия Konsole]
+  agent <-->|stdio| mcp
+  mcp <-->|NDJSON| sockets
+  sockets <-->|экран и ввод| session
+```
+
+Агент говорит с MCP по stdio. Сервер говорит с сессией на NDJSON. Прямой клиент на `socat` или Python использует те же сокеты и обходится без MCP-сервера.
+
+```mermaid
+sequenceDiagram
+  participant Agent as Агент
+  participant MCP as MCP-сервер
+  participant InSock as in
+  participant OutSock as out
+  Agent->>MCP: list_sessions
+  MCP-->>Agent: каталоги обнаружения
+  Agent->>MCP: read_screen
+  MCP->>OutSock: один кадр
+  OutSock-->>MCP: snapshot или update
+  MCP-->>Agent: экран
+  Agent->>MCP: send_text или send_key
+  alt плагин объявляет ok
+    MCP->>InSock: NDJSON text или key
+    InSock-->>MCP: ok или ошибка
+  else плагин не объявляет ok
+    MCP->>InSock: text или key без id
+    InSock-->>MCP: snapshot, ошибка или тишина
+  end
+  MCP-->>Agent: результат
+```
+
+`read_screen` читает один `snapshot` или `update` из `out` и в `in` не пишет. Если плагин объявляет `ok`, `send_text` и `send_key` пишут в `in` и ждут оттуда `ok` или ошибку. Если плагин не объявляет `ok`, `send_text` подтверждает только текст барьером `in:snapshot`, а запрошенный Enter уходит без подтверждения, с той же проверкой 150 мс. Пустой `send_text` этот барьер не ставит (`if text:`): подтверждения нет совсем, остаётся только проверка 150 мс, и ею же покрыт Enter, если его запросили. `send_key` отправляет клавишу и возвращается после 150 мс тишины, не подтверждая доставку; немедленная ошибка при этом видна. Дальнейшие обновления экрана идут отдельным потоком `out` и не являются ответом инструмента.
+
+## Быстрый старт
+
+Соберите плагин под тот Konsole, который установлен, и запустите Konsole с этим билдом в `QT_PLUGIN_PATH`. Для Konsole 26.08.3:
+
+```sh
+git clone --depth 1 --branch v26.08.3 \
+    https://invent.kde.org/utilities/konsole.git \
+    "$HOME/.cache/konsole-plugin-socket/konsole-26.08.3"
+cmake -S . -B build -G Ninja \
+    -DKONSOLE_SOURCE_DIR="$HOME/.cache/konsole-plugin-socket/konsole-26.08.3"
+cmake --build build
+QT_PLUGIN_PATH="$PWD/build" konsole
+```
+
+Перед сборкой проверьте, что `HEAD` кэша — `5665f691b34991adf3edb1ef503b8cf36bac834e`. Другая установленная версия Konsole требует свой кэш; см. [Source cache](#source-cache). Дерево Konsole должно остаться нетронутым; проверка — в разделе [Сборка](#сборка). Этот путь ничего не устанавливает и не требует root. Установка в домашний префикс и в систему — в разделе [Установка](#установка).
+
+В новом Konsole откройте контекстное меню сессии и включите **Agent sockets**.
+
+Подключите MCP-клиент. `uv` должен быть в `PATH`. Путь к `mcp/` абсолютный: клиент запускает сервер из своего каталога.
+
+```json
+{
+  "mcpServers": {
+    "konsole": {
+      "command": "uv",
+      "args": ["run", "--project", "/absolute/path/to/konsole-plugin-socket/mcp", "konsole-agent-mcp"]
+    }
+  }
+}
+```
+
+Вызовите `list_sessions`, затем `read_screen`, `send_text` или `send_key` для включённой сессии. `create_session` открывает вкладку в том же окне, сокеты уже включены. Остальные инструменты и конфиги opencode и ZCode — в разделе [MCP-сервер](#mcp-сервер).
+
+Каталог: `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<konsolePid>-<sessionId>`. Любой процесс того же пользователя может прочитать экран и напечатать. Эти сокеты — не песочница. См. [Безопасность](#безопасность).
+
+## Версии и id плагина
+
+Версий две. Версия продукта (`1.1.0`, переменная CMake `AGENT_SOCKETS_PRODUCT_VERSION` и тег релиза) описывает этот проект. Поле `Version` в метаданных плагина — это версия Konsole (`@KONSOLE_PLUGIN_VERSION@`): загрузчик сравнивает первые пять символов со своей release-версией и молча игнорирует несовпадение. Плагин под другой релиз Konsole надо пересобрать, и версия продукта в это поле не записывается.
+
+Id плагина берётся из имени файла метаданных: `konsole_agentsockets`. В прежних сборках был `org.santarinto.konsole.agentsockets`. Конфигурацию со старым id надо обновить.
+
+Ниже справочник: сборка и установка, что передают сокеты, и как устроены проверки.
 
 ## Source cache
 
