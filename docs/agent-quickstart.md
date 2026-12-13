@@ -55,26 +55,20 @@ printf '%s\n' '{"type":"snapshot","id":"snap-1","history":200}' \
 ```
 
 Send text and Enter as separate frames. An `id` opts into an `ok` response;
-without it, successful `text` and `key` frames remain silent:
+without it, successful `text` and `key` frames remain silent. Send the text
+first and read the reply before Enter:
 
 ```sh
-python3 - <<'PY' | socat - UNIX-CONNECT:"$ROOT/in"
-import json
-
-frames = (
-    {"type": "text", "text": "echo hello", "id": "text-1"},
-    {"type": "key", "key": "enter", "id": "key-1"},
-)
-for frame in frames:
-    print(json.dumps(frame))
-PY
+printf '%s\n' '{"type":"text","text":"echo hello","id":"text-1"}' \
+    | socat - UNIX-CONNECT:"$ROOT/in"
 ```
 
-The expected replies are `{"type":"ok","id":"text-1"}` and
-`{"type":"ok","id":"key-1"}`. Multiline text is sent in one `text` frame. It is
-accepted as one bracketed paste only when `in:snapshot` reports
-`"bracketedPaste":true`; otherwise the plugin returns `paste-unavailable` and
-types nothing.
+Send `{"type":"key","key":"enter","id":"key-1"}` only when that reply is
+`{"type":"ok","id":"text-1"}`. If the reply is an error, including
+`paste-unavailable`, stop: Enter would submit text already in the terminal.
+Multiline text is one `text` frame. It is accepted as one bracketed paste only
+when `in:snapshot` reports `"bracketedPaste":true`; otherwise the plugin
+returns `paste-unavailable` and types nothing.
 
 ## Python
 
@@ -122,7 +116,10 @@ print("visible:", snapshot["lines"])
 
 in_socket = connect("in")
 send_frame(in_socket, {"type": "text", "text": "echo hello", "id": "text-1"})
-print(read_frame(in_socket))  # ok for text-1
+text_reply = read_frame(in_socket)
+if text_reply.get("type") != "ok" or text_reply.get("id") != "text-1":
+    raise SystemExit(f"text was not delivered, Enter was not sent: {text_reply}")
+print(text_reply)
 send_frame(in_socket, {"type": "key", "key": "enter", "id": "key-1"})
 print(read_frame(in_socket))  # ok for key-1
 print("next output:", read_frame(out))
@@ -145,6 +142,8 @@ Errors arrive on `in` as `{"type":"error","code":"..."}`:
 - `unknown-key`: unsupported key name;
 - `paste-unavailable`: multiline text while the terminal application has not
   enabled bracketed paste;
+- `not-ready`: a `key` frame arrived while the session has no terminal
+  emulation, so nothing was typed;
 - `busy`: another client already owns the single `in` writer.
 
 `bye` means sockets were disabled. An `ok` confirms that the plugin accepted the

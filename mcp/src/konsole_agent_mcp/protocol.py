@@ -9,6 +9,7 @@ JSON frames on the ``in`` and ``out`` channels.
 
 from __future__ import annotations
 
+import errno
 import json
 import math
 import os
@@ -187,7 +188,9 @@ class Session:
 
     @property
     def window_id(self) -> int:
-        return _safe_int(self.meta.get("windowId"), 1)
+        # Missing or malformed metadata must not become window 1: create_session
+        # would open the tab in the wrong Konsole window and leave it there.
+        return _safe_int(self.meta.get("windowId"))
 
     def socket(self, channel: str) -> Path:
         return self.directory / channel
@@ -236,7 +239,58 @@ class FrameConnection:
         try:
             self.socket.sendall(payload)
         except OSError as error:
+            # A busy peer writes the error and disconnects without reading, so
+            # this write fails with EPIPE while the busy frame is already
+            # queued. Only that frame becomes busy. Any other failure stays
+            # closed, and closed is not retried: an accepted write must not be
+            # sent twice.
+            if error.errno in (errno.EPIPE, errno.ECONNRESET, errno.ECONNABORTED):
+                pending = self._take_pending_busy()
+                if pending is not None:
+                    raise pending from error
             raise AgentSocketError("closed", f"cannot write to {self.path}: {error.strerror or error}") from error
+
+    def _take_pending_busy(self) -> AgentSocketError | None:
+        """Return busy when that error frame is already readable, else None.
+
+        Bytes that are not a complete busy frame stay in the buffer. The
+        caller then reports closed.
+        """
+        self._pull_available(0.05)
+        if b"\n" not in self._buffer:
+            return None
+        raw = bytes(self._buffer)
+        line, _, rest = raw.partition(b"\n")
+        if line.endswith(b"\r"):
+            line = line[:-1]
+        try:
+            frame = json.loads(line)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        if not isinstance(frame, dict) or frame.get("type") != "error" or frame.get("code") != "busy":
+            return None
+        self._buffer = bytearray(rest)
+        return AgentSocketError("busy", _error_message("busy"))
+
+    def _pull_available(self, timeout: float) -> None:
+        deadline = time.monotonic() + max(0.0, timeout)
+        while b"\n" not in self._buffer:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            try:
+                ready, _, _ = select.select([self.socket], [], [], remaining)
+            except OSError:
+                return
+            if not ready:
+                return
+            try:
+                chunk = self.socket.recv(65536)
+            except OSError:
+                return
+            if not chunk:
+                return
+            self._buffer.extend(chunk)
 
     def read_frame(self, timeout: float) -> dict[str, Any] | None:
         """Return the next frame, or None when the timeout expires."""
@@ -287,6 +341,7 @@ def _error_message(code: str) -> str:
             "has not enabled it (DECSET 2004); enable it or send lines separately"
         ),
         "unknown-key": "the plugin does not know this key name",
+        "not-ready": "the session has no terminal emulation to receive input",
     }.get(code, f"the plugin answered with error {code!r}")
 
 
@@ -558,7 +613,7 @@ class AgentSockets:
                         "rows": _safe_int(meta.get("rows")),
                         "shellPid": _safe_int(meta.get("shellPid")),
                         "konsolePid": _meta_pid(meta),
-                        "windowId": _safe_int(meta.get("windowId"), 1),
+                        "windowId": _safe_int(meta.get("windowId")),
                         "bracketedPaste": meta.get("bracketedPaste"),
                         "framing": meta.get("framing"),
                         "docs": meta.get("docs", {}),
@@ -1158,7 +1213,9 @@ def _screen_result(target: Session, frame: dict[str, Any]) -> dict[str, Any]:
         "columns": frame.get("columns"),
         "rows": frame.get("rows"),
         "buffer": frame.get("buffer", "primary"),
-        "bracketedPaste": target.meta.get("bracketedPaste"),
+        # The out snapshot carries the live flag. meta.json is refreshed on a
+        # 500 ms timer and can still say the previous DECSET 2004 state.
+        "bracketedPaste": frame["bracketedPaste"] if "bracketedPaste" in frame else target.meta.get("bracketedPaste"),
         "framing": target.meta.get("framing"),
         "docs": target.meta.get("docs", {}),
         "in": target.meta.get("in", {}),

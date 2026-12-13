@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import threading
 import time
 from pathlib import Path
@@ -14,6 +15,7 @@ from konsole_agent_mcp.protocol import (
     MAX_RESPONSE_CHARS,
     AgentSocketError,
     AgentSockets,
+    FrameConnection,
 )
 
 from fake_session import FakeSession, snapshot_frame
@@ -62,6 +64,12 @@ def test_read_screen(client: AgentSockets, fake: FakeSession) -> None:
     assert result["rows"] == 2
     assert result["lines"] == ["one", "two"]
     assert result["cursor"] == {"row": 1, "column": 0}
+
+
+def test_read_screen_prefers_snapshot_bracketed_paste(client: AgentSockets, fake: FakeSession) -> None:
+    fake.update_meta(bracketedPaste=True)
+    fake.snapshot = snapshot_frame(["$ "], rows=1, bracketedPaste=False)
+    assert client.read_screen("1")["bracketedPaste"] is False
 
 
 def test_read_screen_truncates(client: AgentSockets, fake: FakeSession) -> None:
@@ -215,6 +223,88 @@ def test_busy_in_socket(runtime_dir: Path) -> None:
         assert error.value.code == "busy"
     finally:
         session.close()
+
+
+def _serve_then_signal(
+    path: Path,
+    payload: bytes | None,
+    listening: threading.Event,
+    closed: threading.Event,
+) -> None:
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(path))
+    server.listen(1)
+    server.settimeout(2)
+    listening.set()
+    try:
+        connection, _ = server.accept()
+        try:
+            if payload is not None:
+                connection.sendall(payload)
+        finally:
+            connection.close()
+            closed.set()
+    finally:
+        server.close()
+
+
+def test_failed_write_reports_pending_busy(tmp_path: Path) -> None:
+    # The plugin writes busy and closes without reading. The client's write
+    # then fails with EPIPE while that frame is already queued. It must surface
+    # busy, not closed, or the retry guard never runs.
+    path = tmp_path / "in"
+    listening = threading.Event()
+    closed = threading.Event()
+    thread = threading.Thread(
+        target=_serve_then_signal,
+        args=(path, b'{"type":"error","code":"busy"}\n', listening, closed),
+    )
+    thread.start()
+    assert listening.wait(2)
+    connection = FrameConnection(path)
+    try:
+        connection.connect()
+        assert closed.wait(2)
+        with pytest.raises(AgentSocketError) as error:
+            connection.send({"type": "text", "text": "hello"})
+        assert error.value.code == "busy"
+    finally:
+        connection.close()
+        thread.join(timeout=2)
+
+
+def test_failed_write_without_busy_stays_closed(tmp_path: Path) -> None:
+    path = tmp_path / "in"
+    listening = threading.Event()
+    closed = threading.Event()
+    thread = threading.Thread(target=_serve_then_signal, args=(path, None, listening, closed))
+    thread.start()
+    assert listening.wait(2)
+    connection = FrameConnection(path)
+    try:
+        connection.connect()
+        assert closed.wait(2)
+        with pytest.raises(AgentSocketError) as error:
+            connection.send({"type": "text", "text": "hello"})
+        assert error.value.code == "closed"
+    finally:
+        connection.close()
+        thread.join(timeout=2)
+
+
+def test_closed_write_is_not_retried(client: AgentSockets, fake: FakeSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+
+    def fail_closed(self, frame):
+        nonlocal calls
+        calls += 1
+        raise AgentSocketError("closed", "peer closed the socket")
+
+    monkeypatch.setattr(FrameConnection, "send", fail_closed)
+    with pytest.raises(AgentSocketError) as error:
+        client.send_text("1", "hello")
+    assert error.value.code == "closed"
+    assert calls == 1
 
 
 def test_transient_busy_is_retried(client: AgentSockets, fake: FakeSession) -> None:
@@ -521,6 +611,29 @@ def test_create_session(client: AgentSockets, fake: FakeSession, runtime_dir: Pa
     finally:
         if created is not None:
             created.close()
+
+
+def test_create_session_rejects_missing_window_id(
+    client: AgentSockets, fake: FakeSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake._metadata.pop("windowId")
+    fake.write_meta()
+
+    def dbus(*_args):
+        raise AssertionError("D-Bus must not be called without a window id")
+
+    monkeypatch.setattr(client, "_dbus_call", dbus)
+    listed = {entry["session"]: entry for entry in client.list_sessions()}["1"]
+    assert listed["windowId"] == 0
+    with pytest.raises(AgentSocketError) as error:
+        client.create_session("1", "/tmp")
+    assert error.value.code == "protocol"
+    assert "windowId" in error.value.message
+
+    fake.update_meta(windowId="not-a-window")
+    with pytest.raises(AgentSocketError) as malformed:
+        client.create_session("1", "/tmp")
+    assert malformed.value.code == "protocol"
 
 
 def test_create_session_rejects_relative_cwd(client: AgentSockets, fake: FakeSession) -> None:

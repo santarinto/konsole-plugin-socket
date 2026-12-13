@@ -70,8 +70,9 @@ def read_screen(session: str) -> dict[str, Any]:
     path, the session id from meta.json, the instanceId, or the human-readable
     name from list_sessions (an ambiguous name is refused with the candidate
     directories). Returns columns, rows, buffer, cursor, seq, epoch, visible
-    lines, the current bracketedPaste state, and the protocol docs/in hints read
-    from meta.json. Use bracketedPaste before sending multiline text to a TUI.
+    lines, the current bracketedPaste state (from the out snapshot when the
+    plugin sends it, otherwise from meta.json), and the protocol docs/in hints
+    read from meta.json. Use bracketedPaste before sending multiline text to a TUI.
     """
     return _call(_client.read_screen, session)
 

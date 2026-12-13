@@ -133,7 +133,9 @@ def busy(root, marker):
 def protocol_extensions(root):
     client = StreamClient(root)
     try:
-        client.command("seq 1 200; echo HISTORY_END")
+        # The typed command must not contain HISTORY_END, or the echo of the
+        # command line satisfies expect() before seq finishes.
+        client.command("seq 1 200; echo HISTORY_''END")
         client.expect(lambda frame: has_text(frame, "HISTORY_END"))
 
         send_json(client.input, {"type": "snapshot", "id": "history", "history": 150})
@@ -152,7 +154,7 @@ def protocol_extensions(root):
         assert any("HISTORY_END" in row["text"] for row in rows), history
 
         send_json(client.input, {"type": "text", "text": ""})
-        assert not select.select([client.input], [], [], 0.15)[0], "text без id получил ответ"
+        assert not select.select([client.input], [], [], 0.15)[0], "text without an id received a reply"
         send_json(client.input, {"type": "text", "text": "", "id": "text-ack"})
         assert read_line(client.input) == {"type": "ok", "id": "text-ack"}
         send_json(client.input, {"type": "key", "key": "enter", "id": "key-ack"})
@@ -233,7 +235,7 @@ def meta_watch(root, window_id, service):
             deadline = time.monotonic() + 2
             while marker not in seen_titles and time.monotonic() < deadline:
                 time.sleep(0.01)
-            assert marker in seen_titles, f"заголовок {marker} не наблюдался в meta.json"
+            assert marker in seen_titles, f"title {marker} was not observed in meta.json"
             client.command("cd /tmp" if index % 2 else "cd .")
             subprocess.run(["xdotool", "windowsize", window_id, str(760 + index * 10), str(560 + index * 10)], check=True)
             time.sleep(0.25)

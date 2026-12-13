@@ -41,7 +41,9 @@ private:
     void ensureControllerAction(Konsole::SessionController *controller);
     void ensureCopyAction(Konsole::SessionController *controller);
     void ensureRenameAction(Konsole::SessionController *controller);
-    void setBridgeEnabled(Konsole::SessionController *controller, bool enabled);
+    // Empty string on success. The failure text is for the caller: the context
+    // menu shows it, and enableSession returns it on D-Bus without a dialog.
+    QString setBridgeEnabled(Konsole::SessionController *controller, bool enabled);
     void removeBridge(Konsole::Session *session);
     void updateActions(Konsole::Session *session);
 

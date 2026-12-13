@@ -205,8 +205,12 @@ void AgentSocketsPlugin::ensureControllerAction(Konsole::SessionController *cont
     }
     const QPointer<Konsole::SessionController> guardedController(controller);
     connect(action, &QAction::toggled, this, [this, guardedController](bool checked) {
-        if (guardedController) {
-            setBridgeEnabled(guardedController, checked);
+        if (!guardedController) {
+            return;
+        }
+        const QString error = setBridgeEnabled(guardedController, checked);
+        if (!error.isEmpty() && guardedController) {
+            QMessageBox::warning(guardedController->view(), QStringLiteral("Agent sockets"), error);
         }
     });
     connect(action, &QObject::destroyed, this, [this, session, action]() {
@@ -347,36 +351,36 @@ QString AgentSocketsPlugin::enableSession(int sessionId)
         return QStringLiteral("Session %1 has no ready view").arg(sessionId);
     }
 
-    setBridgeEnabled(controller, true);
+    const QString error = setBridgeEnabled(controller, true);
+    if (!error.isEmpty()) {
+        return QStringLiteral("Failed to enable Agent sockets for session %1: %2").arg(sessionId).arg(error);
+    }
     const auto *bridge = _bridges.value(session);
     if (!bridge || !bridge->isStarted()) {
-        const QString detail = _runtimeError.isEmpty() ? QStringLiteral("unknown error") : _runtimeError;
-        return QStringLiteral("Failed to enable Agent sockets for session %1: %2").arg(sessionId).arg(detail);
+        return QStringLiteral("Failed to enable Agent sockets for session %1: unknown error").arg(sessionId);
     }
     return {};
 }
 
-void AgentSocketsPlugin::setBridgeEnabled(Konsole::SessionController *controller, bool enabled)
+QString AgentSocketsPlugin::setBridgeEnabled(Konsole::SessionController *controller, bool enabled)
 {
     if (!controller || !controller->session()) {
-        return;
+        return QStringLiteral("Session has no ready view");
     }
 
     auto *session = controller->session().data();
     if (enabled && !_bridges.contains(session)) {
         if (_runtimeRoot.isEmpty() && !AgentRuntime::ensureRoot(&_runtimeRoot, &_runtimeError)) {
-            QMessageBox::warning(controller->view(), QStringLiteral("Agent sockets"), _runtimeError);
             updateActions(session);
-            return;
+            return _runtimeError;
         }
 
         auto *bridge = new AgentSessionBridge(controller, _runtimeRoot, this);
         QString error;
         if (!bridge->start(&error)) {
             bridge->deleteLater();
-            QMessageBox::warning(controller->view(), QStringLiteral("Agent sockets"), error);
             updateActions(session);
-            return;
+            return error;
         }
         _bridges.insert(session, bridge);
     } else if (enabled) {
@@ -386,6 +390,7 @@ void AgentSocketsPlugin::setBridgeEnabled(Konsole::SessionController *controller
         bridge->deleteLater();
     }
     updateActions(session);
+    return {};
 }
 
 void AgentSocketsPlugin::removeBridge(Konsole::Session *session)

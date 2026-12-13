@@ -35,9 +35,11 @@ public:
     void stop();
 
 private:
+    enum class KeyDelivery { Delivered, Unknown, Unavailable };
+
     void readInput();
     void processFrame(const QByteArray &frame);
-    void sendKey(const QString &name);
+    KeyDelivery sendKey(const QString &name);
     void sendSnapshot(const QJsonValue &id, int history);
     void sendOk(const QJsonValue &id);
     void sendError(const QByteArray &code, QLocalSocket *client);

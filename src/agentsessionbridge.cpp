@@ -343,7 +343,13 @@ AgentProtocol::UpdateState AgentSessionBridge::currentState()
 QJsonObject AgentSessionBridge::currentSnapshot()
 {
     const auto snapshot = _snapshot.snapshotData();
-    return AgentProtocol::snapshotObject(snapshot, _coalescer.sequence(), _epoch);
+    auto object = AgentProtocol::snapshotObject(snapshot, _coalescer.sequence(), _epoch);
+    // meta.json lags this by up to 500 ms. A new out reader, including MCP
+    // read_screen, must see the paste mode that a text frame would use now.
+    const auto *session = _controller ? _controller->session().data() : nullptr;
+    const auto *emulation = session ? session->emulation() : nullptr;
+    object.insert(QStringLiteral("bracketedPaste"), emulation && emulation->programBracketedPasteMode());
+    return object;
 }
 
 void AgentSessionBridge::scheduleUpdate()
@@ -706,7 +712,7 @@ bool AgentSessionBridge::writeMetadata(QString *error)
                     QJsonObject{
                         {QStringLiteral("readme"), documentationPath(QStringLiteral("README.md"), QStringLiteral("README.md"))},
                         {QStringLiteral("quickstart"),
-                         documentationPath(QStringLiteral("agent-quickstart.md"), QStringLiteral("docs/agent-quickstart.md"))},
+                         documentationPath(QStringLiteral("docs/agent-quickstart.md"), QStringLiteral("docs/agent-quickstart.md"))},
                         {QStringLiteral("url"),
                          QStringLiteral("https://github.com/santarinto/konsole-plugin-socket/blob/main/README.md")},
                         {QStringLiteral("quickstartUrl"),

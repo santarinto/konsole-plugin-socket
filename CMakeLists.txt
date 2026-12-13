@@ -209,9 +209,14 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/konsole_agentsockets.json" DESTINATIO
 install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/readme_ru.md"
-    "${CMAKE_CURRENT_SOURCE_DIR}/docs/agent-quickstart.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
     DESTINATION "${KDE_INSTALL_DATADIR}/doc/konsole-plugin-socket"
+)
+# The README links to docs/agent-quickstart.md. Installing the file beside
+# README.md breaks that relative link in the installed tree.
+install(FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/agent-quickstart.md"
+    DESTINATION "${KDE_INSTALL_DATADIR}/doc/konsole-plugin-socket/docs"
 )
 
 message(STATUS "Agent Sockets product version: ${AGENT_SOCKETS_PRODUCT_VERSION}")

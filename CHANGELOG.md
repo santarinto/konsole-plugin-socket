@@ -23,8 +23,9 @@ built against; see README.
   D-Bus, enables its Agent sockets, optionally submits a command and returns the
   new session identity and discovery path. `meta.json` carries `windowId`.
 - MCP uses advertised `ok`/`id` acknowledgements with a compatibility fallback,
-  and exposes protocol docs, input hints and the dynamic `bracketedPaste` state
-  from `meta.json` in `list_sessions` and `read_screen`.
+  and exposes protocol docs, input hints and `bracketedPaste`. `read_screen`
+  takes that flag from the `out` snapshot when the plugin sends it, and from
+  `meta.json` otherwise. `list_sessions` still reads discovery metadata.
 
 ### Fixed
 
@@ -41,6 +42,16 @@ built against; see README.
   rewritten.
 - MCP retries a transient `busy` left by the previous connection's asynchronous
   disconnect for up to 500 ms; a real concurrent writer is still rejected.
+- A failed `in` write that already has a queued `busy` frame is reported as
+  `busy` and retried. A write that fails without that frame stays `closed` and
+  is not sent again.
+- `create_session` rejects a parent session with a missing or malformed
+  `windowId` before calling D-Bus, instead of opening the tab in `/Windows/1`.
+- The initial `out` snapshot includes the live `bracketedPaste` state. A `key`
+  frame is `ok` only after it reaches the terminal emulation; with no emulation
+  the plugin returns `not-ready`. Enabling sockets over D-Bus returns the
+  startup error without a modal dialog. The installed quickstart stays at
+  `docs/agent-quickstart.md`, matching the README link.
 
 ## [1.1.0] - 2026-12-05
 
