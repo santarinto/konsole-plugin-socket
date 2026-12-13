@@ -11,7 +11,7 @@
 
 Konsole Agent Sockets is an external plugin that lets a program read one Konsole session and type into it. Each enabled session gets a discovery directory with two Unix sockets and `meta.json`. An agent uses those sockets instead of scraping the window.
 
-The plugin is written in C++20 and Qt 6. It uses only the stock `IKonsolePlugin` API (`SessionController::setContextMenuAdditionalActions`) and works with the installed Konsole. The build does not modify the Konsole source tree.
+The plugin is written in C++20 and Qt 6. It subclasses the stock `IKonsolePlugin` and adds the menu through `SessionController::setContextMenuAdditionalActions`. It works with the installed Konsole. The build does not modify the Konsole source tree.
 
 **Agent sockets** in the session context menu creates the directory, the `in` and `out` sockets and `meta.json`. **Copy socket path** copies that directory and is shown only while sockets are enabled. `in` accepts `text`, `key`, `snapshot` and the control frame `lines`. Every new `out` reader receives a `snapshot`. Disabling the sockets sends `bye`.
 
@@ -36,14 +36,21 @@ The agent speaks MCP over stdio. The server speaks NDJSON to the session. A dire
 sequenceDiagram
   participant Agent
   participant MCP as MCP server
-  participant Session as Konsole session
+  participant InSock as in
+  participant OutSock as out
   Agent->>MCP: list_sessions
   MCP-->>Agent: discovery directories
-  Agent->>MCP: read_screen, send_text or send_key
-  MCP->>Session: NDJSON on in
-  Session-->>MCP: snapshot and updates on out
+  Agent->>MCP: read_screen
+  MCP->>OutSock: read one frame
+  OutSock-->>MCP: snapshot or update
+  MCP-->>Agent: screen
+  Agent->>MCP: send_text or send_key
+  MCP->>InSock: NDJSON text or key
+  InSock-->>MCP: ok or error
   MCP-->>Agent: tool result
 ```
+
+`read_screen` reads one `snapshot` or `update` from `out` and does not write `in`. `send_text` and `send_key` write `in` and read `ok` or an error from that socket. On a plugin that does not advertise `ok`, `send_text` confirms the write with an `in:snapshot` barrier and only then sends Enter when asked. Later screen updates are a separate `out` stream, not the tool reply.
 
 ## Quick start
 

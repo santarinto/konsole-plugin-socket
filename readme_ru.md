@@ -11,7 +11,7 @@
 
 Konsole Agent Sockets — внешний плагин: программа читает одну сессию Konsole и печатает в неё. У включённой сессии появляется каталог обнаружения с двумя Unix-сокетами и `meta.json`. Агент работает через эти сокеты, а не через снимок окна.
 
-Плагин написан на C++20 и Qt 6. Он использует только штатный API `IKonsolePlugin` (`SessionController::setContextMenuAdditionalActions`) и работает с установленным Konsole. Сборка не меняет дерево исходников Konsole.
+Плагин написан на C++20 и Qt 6. Он наследует штатный `IKonsolePlugin` и добавляет меню через `SessionController::setContextMenuAdditionalActions`. Он работает с установленным Konsole. Сборка не меняет дерево исходников Konsole.
 
 Пункт **Agent sockets** в контекстном меню сессии создаёт каталог, сокеты `in` и `out` и `meta.json`. **Copy socket path** копирует этот каталог и виден только пока сокеты включены. `in` принимает `text`, `key`, `snapshot` и управляющий кадр `lines`. Каждый новый читатель `out` получает `snapshot`. Выключение сокетов отправляет `bye`.
 
@@ -36,14 +36,21 @@ flowchart LR
 sequenceDiagram
   participant Agent as Агент
   participant MCP as MCP-сервер
-  participant Session as Сессия Konsole
+  participant InSock as in
+  participant OutSock as out
   Agent->>MCP: list_sessions
   MCP-->>Agent: каталоги обнаружения
-  Agent->>MCP: read_screen, send_text или send_key
-  MCP->>Session: NDJSON в in
-  Session-->>MCP: snapshot и update из out
-  MCP-->>Agent: результат инструмента
+  Agent->>MCP: read_screen
+  MCP->>OutSock: один кадр
+  OutSock-->>MCP: snapshot или update
+  MCP-->>Agent: экран
+  Agent->>MCP: send_text или send_key
+  MCP->>InSock: NDJSON text или key
+  InSock-->>MCP: ok или ошибка
+  MCP-->>Agent: результат
 ```
+
+`read_screen` читает один `snapshot` или `update` из `out` и в `in` не пишет. `send_text` и `send_key` пишут в `in` и читают оттуда `ok` или ошибку. Если плагин не объявляет `ok`, `send_text` подтверждает запись барьером `in:snapshot` и только потом, если его просили, шлёт Enter. Дальнейшие обновления экрана идут отдельным потоком `out` и не являются ответом инструмента.
 
 ## Быстрый старт
 
