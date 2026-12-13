@@ -55,7 +55,7 @@ sequenceDiagram
   MCP-->>Agent: tool result
 ```
 
-`read_screen` reads one `snapshot` or `update` from `out` and does not write `in`. On a plugin that advertises `ok`, `send_text` and `send_key` write `in` and wait for `ok` or an error from that socket. On a plugin that does not advertise `ok`, `send_text` confirms only the text with an `in:snapshot` barrier, then sends Enter, if requested, without confirming it, under the same 150 ms check. `send_key` sends the key and returns after 150 ms of silence without confirming delivery; an immediate error is still reported. Later screen updates are a separate `out` stream, not the tool reply.
+`read_screen` reads one `snapshot` or `update` from `out` and does not write `in`. On a plugin that advertises `ok`, `send_text` and `send_key` write `in` and wait for `ok` or an error from that socket. On a plugin that does not advertise `ok`, `send_text` confirms only the text with an `in:snapshot` barrier, then sends Enter, if requested, without confirming it, under the same 150 ms check. An empty `send_text` skips that barrier (`if text:`), so nothing is confirmed: only the 150 ms check, which covers Enter when it was requested. `send_key` sends the key and returns after 150 ms of silence without confirming delivery; an immediate error is still reported. Later screen updates are a separate `out` stream, not the tool reply.
 
 ## Quick start
 
