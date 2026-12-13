@@ -146,7 +146,10 @@ def burst(root):
     client = StreamClient(root)
     try:
         client.command("yes | head -c 10000000; echo BURST_''END")
-        final = client.expect(lambda frame: has_text(frame, "BURST_END"), timeout=15)
+        final = client.expect(
+            lambda frame: has_text(frame, "BURST_END") and frame["lines"][-1].rstrip() == ">",
+            timeout=15,
+        )
         times = [timestamp for timestamp, _ in client.updates]
         duration = times[-1] - times[0]
         count = len(times)
@@ -222,7 +225,10 @@ def vim_enter(root, alternate_file):
         client.command(f"vim -Nu NONE -n {alternate_file}")
         update = client.expect(lambda frame: frame["buffer"] == "alternate" and has_text(frame, "ALT_SCREEN_MARKER"))
         assert update["epoch"] > client.initial["epoch"]
-        print("STREAM QA vim alternate epoch OK")
+        snapshot = client.snapshot()
+        assert snapshot["buffer"] == "alternate", snapshot
+        assert isinstance(snapshot["bracketedPaste"], bool), snapshot
+        print("STREAM QA vim alternate epoch and in:snapshot buffer OK")
     finally:
         client.close()
 

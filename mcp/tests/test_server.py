@@ -33,6 +33,7 @@ async def _exercise(runtime_dir: Path) -> None:
             names = {tool.name for tool in tools.tools}
             assert names == {
                 "list_sessions",
+                "create_session",
                 "read_screen",
                 "send_text",
                 "send_key",

@@ -9,6 +9,50 @@ built against; see README.
 
 ## [Unreleased]
 
+### Added
+
+- Self-describing `meta.json`: NDJSON framing, local and GitHub documentation
+  links, supported input frames and short usage hints. Added an agent quickstart
+  with MCP, socat and Python examples. The metadata version remains `1`.
+- Opt-in `ok` acknowledgements for `text` and `key` frames carrying an `id`.
+- `in:snapshot` now reports `bracketedPaste` and `buffer`, and accepts an
+  optional `history` count (up to 2,000) to return existing completed lines and
+  scrollback without changing the visible `lines`. MCP `tail_lines` uses it and
+  keeps a compatibility fallback for older plugins.
+- MCP `create_session` creates a tab in the parent session's Konsole window via
+  D-Bus, enables its Agent sockets, optionally submits a command and returns the
+  new session identity and discovery path. `meta.json` carries `windowId`.
+- MCP uses advertised `ok`/`id` acknowledgements with a compatibility fallback,
+  and exposes protocol docs, input hints and `bracketedPaste`. `read_screen`
+  takes that flag from the `out` snapshot when the plugin sends it, and from
+  `meta.json` otherwise. `list_sessions` still reads discovery metadata.
+
+### Fixed
+
+- The Russian MCP documentation now describes one bracketed paste for multiline
+  text instead of the obsolete line-by-line behavior.
+- The manual Arch plugin CI uses the actual `kcoreaddons`, `ki18n` and `kxmlgui`
+  package names. Metadata QA waits for persistent D-Bus title changes instead of
+  racing transient OSC titles.
+- Socket setup no longer creates Qt's transient hidden `.XXXXXX/s` entries;
+  final sockets retain their explicit `0600` permissions inside a `0700` session
+  directory.
+- Session metadata refreshes the dynamic title and working directory after
+  terminal output even without shell integration; unchanged metadata is not
+  rewritten.
+- MCP retries a transient `busy` left by the previous connection's asynchronous
+  disconnect for up to 500 ms; a real concurrent writer is still rejected.
+- A failed `in` write that already has a queued `busy` frame is reported as
+  `busy` and retried. A write that fails without that frame stays `closed` and
+  is not sent again.
+- `create_session` rejects a parent session with a missing or malformed
+  `windowId` before calling D-Bus, instead of opening the tab in `/Windows/1`.
+- The initial `out` snapshot includes the live `bracketedPaste` state. A `key`
+  frame is `ok` only after it reaches the terminal emulation; with no emulation
+  the plugin returns `not-ready`. Enabling sockets over D-Bus returns the
+  startup error without a modal dialog. The installed quickstart stays at
+  `docs/agent-quickstart.md`, matching the README link.
+
 ## [1.1.0] - 2026-12-05
 
 ### Added

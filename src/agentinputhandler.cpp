@@ -36,6 +36,11 @@ void AgentInputHandler::setLinesHandler(std::function<QJsonObject(bool)> handler
     _linesHandler = std::move(handler);
 }
 
+void AgentInputHandler::setHistoryHandler(std::function<QJsonObject(int)> handler)
+{
+    _historyHandler = std::move(handler);
+}
+
 bool AgentInputHandler::hasWriter() const
 {
     return _writer != nullptr;
@@ -119,13 +124,26 @@ void AgentInputHandler::processFrame(const QByteArray &frame)
             return;
         }
         emulation->sendText(prepared.value);
+        sendOk(result.message.id);
         return;
     }
     case AgentProtocol::InputType::Key:
-        sendKey(result.message.value);
+        switch (sendKey(result.message.value)) {
+        case KeyDelivery::Delivered:
+            sendOk(result.message.id);
+            break;
+        case KeyDelivery::Unknown:
+            sendError(QByteArrayLiteral("unknown-key"), _writer);
+            break;
+        case KeyDelivery::Unavailable:
+            // The frame was valid, but the last view is gone and nothing was
+            // typed. ok would tell the client the key reached the terminal.
+            sendError(QByteArrayLiteral("not-ready"), _writer);
+            break;
+        }
         return;
     case AgentProtocol::InputType::Snapshot:
-        sendSnapshot(result.message.id);
+        sendSnapshot(result.message.id, result.message.history);
         return;
     case AgentProtocol::InputType::Lines:
         if (_linesHandler && _writer) {
@@ -136,7 +154,7 @@ void AgentInputHandler::processFrame(const QByteArray &frame)
     }
 }
 
-void AgentInputHandler::sendKey(const QString &name)
+AgentInputHandler::KeyDelivery AgentInputHandler::sendKey(const QString &name)
 {
     int qtKey = 0;
     Qt::KeyboardModifiers modifiers = Qt::NoModifier;
@@ -182,17 +200,19 @@ void AgentInputHandler::sendKey(const QString &name)
         modifiers = Qt::ControlModifier;
         text = QString(QChar(0x1a));
     } else {
-        sendError(QByteArrayLiteral("unknown-key"), _writer);
-        return;
+        return KeyDelivery::Unknown;
     }
 
-    if (_controller && _controller->session() && _controller->session()->emulation()) {
-        QKeyEvent event(QEvent::KeyPress, qtKey, modifiers, text);
-        _controller->session()->emulation()->sendKeyEvent(&event);
+    auto *emulation = _controller && _controller->session() ? _controller->session()->emulation() : nullptr;
+    if (!emulation) {
+        return KeyDelivery::Unavailable;
     }
+    QKeyEvent event(QEvent::KeyPress, qtKey, modifiers, text);
+    emulation->sendKeyEvent(&event);
+    return KeyDelivery::Delivered;
 }
 
-void AgentInputHandler::sendSnapshot(const QJsonValue &id)
+void AgentInputHandler::sendSnapshot(const QJsonValue &id, int history)
 {
     if (!_writer) {
         return;
@@ -203,11 +223,27 @@ void AgentInputHandler::sendSnapshot(const QJsonValue &id)
         snapshot.insert(QStringLiteral("seq"), QJsonValue::fromVariant(_sequence()));
         snapshot.insert(QStringLiteral("epoch"), QJsonValue::fromVariant(_epoch()));
     }
+    auto *session = _controller ? _controller->session().data() : nullptr;
+    const auto *emulation = session ? session->emulation() : nullptr;
+    snapshot.insert(QStringLiteral("bracketedPaste"), emulation && emulation->programBracketedPasteMode());
+    snapshot.insert(QStringLiteral("buffer"),
+                    session && !session->isPrimaryScreen() ? QStringLiteral("alternate") : QStringLiteral("primary"));
+    if (history > 0 && _historyHandler) {
+        snapshot.insert(QStringLiteral("history"), _historyHandler(history));
+    }
     if (!id.isUndefined()) {
         snapshot.insert(QStringLiteral("id"), id);
     }
     _writer->write(AgentProtocol::encodeFrame(snapshot));
     _writer->flush();
+}
+
+void AgentInputHandler::sendOk(const QJsonValue &id)
+{
+    if (_writer && !id.isUndefined()) {
+        _writer->write(AgentProtocol::okFrame(id));
+        _writer->flush();
+    }
 }
 
 void AgentInputHandler::sendError(const QByteArray &code, QLocalSocket *client)

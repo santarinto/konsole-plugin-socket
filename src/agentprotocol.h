@@ -14,6 +14,7 @@
 namespace AgentProtocol
 {
 inline constexpr qint64 MaxFrameSize = 8 * 1024 * 1024;
+inline constexpr int MaxHistoryLines = 2000;
 
 enum class FrameKind {
     Frame,
@@ -49,6 +50,7 @@ struct InputMessage {
     QString value;
     QJsonValue id;
     bool enabled = false;
+    int history = 0;
 };
 
 enum class InputError {
@@ -124,8 +126,10 @@ QJsonObject snapshotObject(const SnapshotData &snapshot, quint64 seq, quint64 ep
 QJsonObject updateObject(const UpdateData &update);
 QJsonObject commandObject(const QString &source, const QString &event, quint64 commandId, const QString &status, const std::optional<int> &exitCode);
 QJsonObject linesObject(quint64 epoch, const QList<LineData> &lines);
+QJsonObject historyObject(quint64 dropped, quint64 next, const QList<LineData> &lines);
 QJsonObject gapObject(quint64 epoch, const QString &reason, quint64 next);
 QByteArray encodeFrame(const QJsonObject &object);
 QByteArray byeFrame();
+QByteArray okFrame(const QJsonValue &id);
 QByteArray errorFrame(const QByteArray &code);
 }

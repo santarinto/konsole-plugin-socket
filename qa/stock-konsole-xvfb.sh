@@ -149,6 +149,10 @@ input_client.sendall(json.dumps({"type": "snapshot", "id": mode}).encode() + b"\
 requested, requested_remainder = read_frame(input_client)
 assert not requested_remainder, "in:snapshot вернул лишний кадр"
 assert requested.pop("id") == mode
+assert requested.pop("buffer") in ("primary", "alternate")
+in_paste = requested.pop("bracketedPaste")
+out_paste = first.pop("bracketedPaste")
+assert isinstance(in_paste, bool) and in_paste == out_paste, (in_paste, out_paste)
 if requested != first and requested.get("seq") != first.get("seq"):
     not_ready("снимок изменился между out и in")
 assert requested == first, "in:snapshot и out используют разный снимок"

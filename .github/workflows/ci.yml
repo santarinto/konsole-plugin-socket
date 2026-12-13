@@ -54,7 +54,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm
           pacman -S --noconfirm --needed base-devel cmake ninja git \
-            qt6-base extra-cmake-modules kf6-coreaddons kf6-i18n kf6-xmlgui konsole
+            qt6-base extra-cmake-modules kcoreaddons ki18n kxmlgui konsole
       - uses: actions/checkout@v7
       - name: Build plugin against the installed Konsole
         run: |

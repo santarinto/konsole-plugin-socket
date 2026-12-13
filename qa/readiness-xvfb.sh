@@ -71,8 +71,12 @@ stage busy-writer
 python3 "$SCRIPT_DIR/readiness_check.py" busy "$(session_dir 1)" "$TMP_DIR/busy-first-ok"
 assert_no_err_socket 1
 
+stage protocol-extensions
+python3 "$SCRIPT_DIR/readiness_check.py" protocol-extensions "$(session_dir 1)"
+assert_no_err_socket 1
+
 stage meta-concurrent
-python3 "$SCRIPT_DIR/readiness_check.py" meta-watch "$(session_dir 1)" "$WINDOW_ID"
+python3 "$SCRIPT_DIR/readiness_check.py" meta-watch "$(session_dir 1)" "$WINDOW_ID" "org.kde.konsole-$KONSOLE_PID"
 assert_no_err_socket 1
 
 stage kill-restart
@@ -137,4 +141,4 @@ kill "$KONSOLE_PID" 2>/dev/null || true
 wait "$KONSOLE_PID" 2>/dev/null || true
 KONSOLE_PID=
 
-printf 'READINESS QA OK: runtime/err absent, xdotool input, scroll update+isolation, wire errors, busy, concurrent meta.json, stale PID sweep, version mismatch refusal\n'
+printf 'READINESS QA OK: runtime/err absent, xdotool input, scroll update+isolation, wire errors, busy, protocol extensions, concurrent meta.json, stale PID sweep, version mismatch refusal\n'
