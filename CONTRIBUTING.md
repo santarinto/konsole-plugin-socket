@@ -11,7 +11,7 @@ tests and code changes are welcome.
 - `tests/` - Qt Test unit tests for the protocol pieces and the runtime helpers.
 - `mcp/` - the Python MCP server and its pytest suite.
 - `qa/` - Xvfb scenarios against a live Konsole.
-- `docs/` - screenshots, logo and agent reports.
+- `docs/` - the agent quickstart, install notes, screenshots and the logo.
 - `examples/` - minimal Python and socat clients.
 
 ## Building the plugin
