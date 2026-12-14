@@ -9,11 +9,14 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")"
 
 tag=${1:?usage: pin-release.sh <tag>}
-pkgver=${tag#v}
-if [[ ! $pkgver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "tag must look like 1.2.3 or v1.2.3, got: ${tag}" >&2
+# Release tags are 1.2.3, with no v prefix. pkgver and the GitHub archive
+# directory are that same string. A v prefix would extract
+# konsole-plugin-socket-v1.2.3 and miss konsole-plugin-socket-${pkgver}.
+if [[ ! $tag =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "tag must look like 1.2.3, got: ${tag}" >&2
     exit 1
 fi
+pkgver=$tag
 
 full=$(pacman -Q konsole | awk '{print $2}')
 if [[ ! $full =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]]; then
