@@ -1,0 +1,22 @@
+pkgbase = konsole-plugin-socket
+	pkgdesc = Konsole plugin that exposes terminal sessions to local agents over sockets
+	pkgver = 1.1.0
+	pkgrel = 1
+	url = https://github.com/santarinto/konsole-plugin-socket
+	arch = x86_64
+	license = GPL-2.0-or-later
+	makedepends = cmake
+	makedepends = ninja
+	makedepends = extra-cmake-modules
+	makedepends = ki18n
+	makedepends = kxmlgui
+	depends = konsole=26.08.3-1
+	depends = qt6-base
+	depends = kcoreaddons
+	options = !debug
+	source = konsole-plugin-socket-1.1.0.tar.gz::https://github.com/santarinto/konsole-plugin-socket/archive/refs/tags/1.1.0.tar.gz
+	source = konsole-26.08.3.tar.gz::https://invent.kde.org/utilities/konsole/-/archive/v26.08.3/konsole-v26.08.3.tar.gz
+	sha256sums = 87bc5ca4bc3479f33fca6010996dd1df56a124bebbdcd49579c1ba541ed39b6b
+	sha256sums = e137591213bce070c56dacf0f3593ca5acb4b69c17e0bd83a1e779a3e1f3e91f
+
+pkgname = konsole-plugin-socket

@@ -3,6 +3,7 @@
 /build/
 /build-*/
 /.kimi-code/
+/AGENTS.md
 /.mcp.json
 __pycache__/
 .venv/

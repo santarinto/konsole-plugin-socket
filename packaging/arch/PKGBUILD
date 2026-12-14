@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Maintainer: Ilya Glazkov <santarinto@gmail.com>
+#
+# The Python MCP server in mcp/ is not part of this package.
+# _konsole_ver and _konsole_pkgrel are the Konsole this build links against
+# (private ABI). packaging/arch/pin-release.sh rewrites pkgver, that pin and
+# both checksums from a GitHub release tag and the installed konsole package.
+
+pkgname=konsole-plugin-socket
+pkgver=1.1.0
+pkgrel=1
+pkgdesc='Konsole plugin that exposes terminal sessions to local agents over sockets'
+arch=('x86_64')
+url='https://github.com/santarinto/konsole-plugin-socket'
+license=('GPL-2.0-or-later')
+_konsole_ver=26.08.3
+_konsole_pkgrel=1
+depends=(
+  "konsole=${_konsole_ver}-${_konsole_pkgrel}"
+  'qt6-base'
+  'kcoreaddons'
+)
+# KF6::I18n and KF6::XmlGui are on the link line, but --as-needed leaves them
+# out of DT_NEEDED. They are build-only until the plugin references a symbol.
+makedepends=(
+  'cmake'
+  'ninja'
+  'extra-cmake-modules'
+  'ki18n'
+  'kxmlgui'
+)
+options=('!debug')
+_plugin_sha256=87bc5ca4bc3479f33fca6010996dd1df56a124bebbdcd49579c1ba541ed39b6b
+_konsole_sha256=e137591213bce070c56dacf0f3593ca5acb4b69c17e0bd83a1e779a3e1f3e91f
+source=(
+  "konsole-plugin-socket-${pkgver}.tar.gz::https://github.com/santarinto/konsole-plugin-socket/archive/refs/tags/${pkgver}.tar.gz"
+  "konsole-${_konsole_ver}.tar.gz::https://invent.kde.org/utilities/konsole/-/archive/v${_konsole_ver}/konsole-v${_konsole_ver}.tar.gz"
+)
+sha256sums=(
+  "${_plugin_sha256}"
+  "${_konsole_sha256}"
+)
+
+build() {
+  cmake -S "konsole-plugin-socket-${pkgver}" -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DBUILD_TESTING=OFF \
+    -DKONSOLE_SOURCE_DIR="${srcdir}/konsole-v${_konsole_ver}"
+  cmake --build build
+}
+
+package() {
+  DESTDIR="${pkgdir}" cmake --install build
+}

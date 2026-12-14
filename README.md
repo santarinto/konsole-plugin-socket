@@ -189,6 +189,13 @@ cmake --build build
 sudo cmake --install build
 ```
 
+### Arch Linux
+
+The Arch package is pinned to one Konsole version. Install from the AUR with
+`yay -S konsole-plugin-socket` or `paru -S konsole-plugin-socket`, or install
+the `pkg.tar.zst` attached to a GitHub release with `pacman -U`. The dependency
+is `konsole=<exact version>`. Details are in [docs/arch.md](docs/arch.md).
+
 ## Client examples
 
 `examples/` contains a minimal Python client and a socat helper. Both talk to the discovery directory of an enabled session (for example `$XDG_RUNTIME_DIR/konsole-agent/1234-1`).
