@@ -212,10 +212,11 @@ install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
     DESTINATION "${KDE_INSTALL_DATADIR}/doc/konsole-plugin-socket"
 )
-# The README links to docs/agent-quickstart.md. Installing the file beside
-# README.md breaks that relative link in the installed tree.
+# The README links to docs/agent-quickstart.md and docs/arch.md. Installing
+# those files beside README.md breaks the relative links in the installed tree.
 install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/agent-quickstart.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/arch.md"
     DESTINATION "${KDE_INSTALL_DATADIR}/doc/konsole-plugin-socket/docs"
 )
 
