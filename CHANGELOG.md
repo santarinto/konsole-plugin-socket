@@ -47,9 +47,16 @@ built against; see README.
   is not sent again.
 - `create_session` rejects a parent session with a missing or malformed
   `windowId` before calling D-Bus, instead of opening the tab in `/Windows/1`.
-- The initial `out` snapshot includes the live `bracketedPaste` state. A `key`
-  frame is `ok` only after it reaches the terminal emulation; with no emulation
-  the plugin returns `not-ready`. Enabling sockets over D-Bus returns the
+- Non-empty text frames are delivered as one bracketed paste whenever the terminal
+  application enabled bracketed paste (DECSET 2004), single-line text
+  included, so a separate Enter frame afterwards is not swallowed as part of
+  a paste burst by TUIs such as Codex (KPLS-47). Without bracketed paste,
+  single-line text is typed directly and multiline text stays refused with
+  `paste-unavailable`.
+- The initial `out` snapshot includes the live `bracketedPaste` state. A
+  `text` or `key` frame is `ok` only after it reaches the terminal emulation;
+  with no emulation bound the plugin returns `not-ready` instead of dropping
+  the frame silently. Enabling sockets over D-Bus returns the
   startup error without a modal dialog. The installed quickstart stays at
   `docs/agent-quickstart.md`, matching the README link.
 

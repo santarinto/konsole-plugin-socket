@@ -66,9 +66,10 @@ printf '%s\n' '{"type":"text","text":"echo hello","id":"text-1"}' \
 Send `{"type":"key","key":"enter","id":"key-1"}` only when that reply is
 `{"type":"ok","id":"text-1"}`. If the reply is an error, including
 `paste-unavailable`, stop: Enter would submit text already in the terminal.
-Multiline text is one `text` frame. It is accepted as one bracketed paste only
-when `in:snapshot` reports `"bracketedPaste":true`; otherwise the plugin
-returns `paste-unavailable` and types nothing.
+Text is one `text` frame. When `in:snapshot` reports
+`"bracketedPaste":true`, the plugin delivers it as one bracketed paste
+(single-line included); otherwise single-line text is typed directly and
+multiline text returns `paste-unavailable` with nothing typed.
 
 ## Python
 
@@ -142,8 +143,8 @@ Errors arrive on `in` as `{"type":"error","code":"..."}`:
 - `unknown-key`: unsupported key name;
 - `paste-unavailable`: multiline text while the terminal application has not
   enabled bracketed paste;
-- `not-ready`: a `key` frame arrived while the session has no terminal
-  emulation, so nothing was typed;
+- `not-ready`: a `text` or `key` frame arrived while the session has no
+  terminal emulation, so nothing was typed;
 - `busy`: another client already owns the single `in` writer.
 
 `bye` means sockets were disabled. An `ok` confirms that the plugin accepted the
@@ -151,6 +152,6 @@ input frame, not that the shell command finished.
 
 Verify the result by correlating `ok`/`error` replies and watching the screen or
 command events, not by looking for the literal inserted text. TUI applications
-such as opencode may collapse a multiline paste to `[Pasted ~N lines]`, so the
+such as opencode may collapse a paste to `[Pasted ~N lines]`, so the
 original text never appears verbatim. Use `run_command`/`wait_for` through MCP
 when you need command completion rather than only input acceptance.

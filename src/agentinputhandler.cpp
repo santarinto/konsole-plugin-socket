@@ -116,6 +116,8 @@ void AgentInputHandler::processFrame(const QByteArray &frame)
     case AgentProtocol::InputType::Text: {
         auto *emulation = _controller && _controller->session() ? _controller->session()->emulation() : nullptr;
         if (!emulation) {
+            // Same contract as a key frame: never drop a frame with id silently.
+            sendError(QByteArrayLiteral("not-ready"), _writer);
             return;
         }
         const auto prepared = AgentProtocol::prepareText(result.message.value, emulation->programBracketedPasteMode());

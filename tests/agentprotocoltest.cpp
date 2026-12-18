@@ -228,9 +228,12 @@ void AgentProtocolTest::prepareText_data()
     QTest::addColumn<TextDelivery>("delivery");
     QTest::addColumn<QString>("value");
 
-    QTest::newRow("single-line") << QStringLiteral("hello") << true << TextDelivery::Direct << QStringLiteral("hello");
+    QTest::newRow("single-line") << QStringLiteral("hello") << true << TextDelivery::BracketedPaste
+                                 << QStringLiteral("\x1b[200~hello\x1b[201~");
     QTest::newRow("single-line-paste-off") << QStringLiteral("hello") << false << TextDelivery::Direct
                                          << QStringLiteral("hello");
+    QTest::newRow("empty") << QString() << true << TextDelivery::Direct << QString();
+    QTest::newRow("empty-paste-off") << QString() << false << TextDelivery::Direct << QString();
     QTest::newRow("multiline-paste-on") << QStringLiteral("a\nb") << true << TextDelivery::BracketedPaste
                                        << QStringLiteral("\x1b[200~a\nb\x1b[201~");
     QTest::newRow("multiline-paste-off") << QStringLiteral("a\nb") << false << TextDelivery::Rejected << QString();
@@ -238,10 +241,12 @@ void AgentProtocolTest::prepareText_data()
                          << QStringLiteral("\x1b[200~a\nb\x1b[201~");
     QTest::newRow("cr") << QStringLiteral("a\rb") << true << TextDelivery::BracketedPaste
                        << QStringLiteral("\x1b[200~a\nb\x1b[201~");
-    QTest::newRow("embedded-terminator") << QStringLiteral("a\x1b[201~b") << true << TextDelivery::Direct
-                                        << QStringLiteral("ab");
-    QTest::newRow("nested-terminator") << QStringLiteral("a\x1b[20\x1b[201~1~b") << true << TextDelivery::Direct
-                                      << QStringLiteral("ab");
+    QTest::newRow("crlf-paste-off") << QStringLiteral("a\r\nb") << false << TextDelivery::Rejected << QString();
+    QTest::newRow("terminator-only") << QStringLiteral("\x1b[201~") << true << TextDelivery::Direct << QString();
+    QTest::newRow("embedded-terminator") << QStringLiteral("a\x1b[201~b") << true << TextDelivery::BracketedPaste
+                                        << QStringLiteral("\x1b[200~ab\x1b[201~");
+    QTest::newRow("nested-terminator") << QStringLiteral("a\x1b[20\x1b[201~1~b") << true << TextDelivery::BracketedPaste
+                                      << QStringLiteral("\x1b[200~ab\x1b[201~");
     QTest::newRow("multiline-terminator") << QStringLiteral("a\x1b[201~\nb") << true << TextDelivery::BracketedPaste
                                          << QStringLiteral("\x1b[200~a\nb\x1b[201~");
 }

@@ -182,13 +182,20 @@ InputResult parseInput(const QByteArray &frame)
 PreparedText prepareText(const QString &text, bool bracketedPasteEnabled)
 {
     const QString value = normalizedNewlines(text);
-    if (!value.contains(QLatin1Char('\n'))) {
+    if (value.isEmpty()) {
         return {.delivery = TextDelivery::Direct, .value = value};
     }
-    if (!bracketedPasteEnabled) {
+    if (bracketedPasteEnabled) {
+        // Deliver every non-empty text frame as one bracketed paste, not only
+        // multiline ones: a markerless burst of characters is classified as a
+        // paste by TUIs (Codex paste-burst), which then swallows a following
+        // Enter as a newline inside the paste instead of submitting.
+        return {.delivery = TextDelivery::BracketedPaste, .value = pasteStart + value + pasteEnd};
+    }
+    if (value.contains(QLatin1Char('\n'))) {
         return {.delivery = TextDelivery::Rejected, .value = {}};
     }
-    return {.delivery = TextDelivery::BracketedPaste, .value = pasteStart + value + pasteEnd};
+    return {.delivery = TextDelivery::Direct, .value = value};
 }
 
 QJsonObject snapshotObject(const SnapshotData &snapshot)
