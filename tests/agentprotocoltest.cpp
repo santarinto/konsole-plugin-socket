@@ -36,6 +36,7 @@ private Q_SLOTS:
     void pasteSafeText();
     void prepareText_data();
     void prepareText();
+    void animalTitleFormat();
     void unknownInput();
     void snapshotIdTypes();
     void inputAckIds();
@@ -267,6 +268,29 @@ void AgentProtocolTest::prepareText()
         QVERIFY(prepared.value.endsWith(QStringLiteral("\x1b[201~")));
         QCOMPARE(prepared.value.count(QStringLiteral("\x1b[201~")), 1);
     }
+}
+
+void AgentProtocolTest::animalTitleFormat()
+{
+    using AgentProtocol::animalTitleFormat;
+    using AgentProtocol::matchingAnimalPrefix;
+
+    QCOMPARE(animalTitleFormat(QStringLiteral("%d : %n"), QStringLiteral("fox")), QStringLiteral("fox — %d : %n"));
+    QCOMPARE(animalTitleFormat(QStringLiteral("(%u) %H"), QStringLiteral("owl")), QStringLiteral("owl — (%u) %H"));
+    QCOMPARE(animalTitleFormat(QString(), QStringLiteral("fox")), QStringLiteral("fox"));
+    // Already prefixed with the same animal: unchanged (re-enable is idempotent).
+    QCOMPARE(animalTitleFormat(QStringLiteral("fox — %d : %n"), QStringLiteral("fox")), QStringLiteral("fox — %d : %n"));
+    QCOMPARE(animalTitleFormat(QStringLiteral("fox"), QStringLiteral("fox")), QStringLiteral("fox"));
+    QCOMPARE(animalTitleFormat(QStringLiteral("%d : %n"), QString()), QStringLiteral("%d : %n"));
+    // Suffixed names (after the base list is exhausted) behave the same.
+    QCOMPARE(animalTitleFormat(QStringLiteral("%d : %n"), QStringLiteral("fox-2")), QStringLiteral("fox-2 — %d : %n"));
+    QCOMPARE(animalTitleFormat(QStringLiteral("fox-2 — %d : %n"), QStringLiteral("fox-2")), QStringLiteral("fox-2 — %d : %n"));
+
+    const QStringList animals{QStringLiteral("fox"), QStringLiteral("owl")};
+    QCOMPARE(matchingAnimalPrefix(QStringLiteral("owl — %d : %n"), animals), QStringLiteral("owl"));
+    QCOMPARE(matchingAnimalPrefix(QStringLiteral("fox"), animals), QStringLiteral("fox"));
+    QCOMPARE(matchingAnimalPrefix(QStringLiteral("%d : %n"), animals), QString());
+    QCOMPARE(matchingAnimalPrefix(QStringLiteral("foxglove — %d"), animals), QString());
 }
 
 void AgentProtocolTest::unknownInput()

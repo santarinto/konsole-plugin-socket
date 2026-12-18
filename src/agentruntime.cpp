@@ -224,4 +224,36 @@ void cleanupStaleEntries(const QString &rootPath)
         cleanupEntry(entry);
     }
 }
+
+QStringList animalNames()
+{
+    return QStringList{
+        QStringLiteral("fox"),     QStringLiteral("owl"),    QStringLiteral("lynx"),   QStringLiteral("wolf"),
+        QStringLiteral("bear"),    QStringLiteral("deer"),   QStringLiteral("hare"),   QStringLiteral("crow"),
+        QStringLiteral("raven"),   QStringLiteral("finch"),  QStringLiteral("otter"),  QStringLiteral("badger"),
+        QStringLiteral("mole"),    QStringLiteral("vole"),   QStringLiteral("shrew"),  QStringLiteral("stoat"),
+        QStringLiteral("weasel"),  QStringLiteral("mink"),   QStringLiteral("lark"),   QStringLiteral("wren"),
+        QStringLiteral("robin"),   QStringLiteral("heron"),  QStringLiteral("crane"),  QStringLiteral("ibis"),
+        QStringLiteral("kite"),    QStringLiteral("hawk"),   QStringLiteral("falcon"), QStringLiteral("kestrel"),
+        QStringLiteral("merlin"),  QStringLiteral("buzzard"), QStringLiteral("harrier"), QStringLiteral("osprey"),
+    };
+}
+
+QString nextAnimalName(const QSet<QString> &used)
+{
+    const QStringList animals = animalNames();
+    for (const QString &animal : animals) {
+        if (!used.contains(animal)) {
+            return animal;
+        }
+    }
+    for (int suffix = 2;; ++suffix) {
+        for (const QString &animal : animals) {
+            const QString candidate = QStringLiteral("%1-%2").arg(animal).arg(suffix);
+            if (!used.contains(candidate)) {
+                return candidate;
+            }
+        }
+    }
+}
 }

@@ -23,6 +23,7 @@ private Q_SLOTS:
     void reservedSessionName();
     void preferredSessionName();
     void uniqueSessionName();
+    void animalNames();
     void ensureRoot();
     void cleanupStaleEntries();
 
@@ -131,6 +132,25 @@ void AgentRuntimeTest::uniqueSessionName()
              QStringLiteral("1234-1-session"));
     QCOMPARE(AgentRuntime::uniqueSessionName(root, QStringLiteral("7"), QStringLiteral("100-3")),
              QStringLiteral("7-session"));
+}
+
+void AgentRuntimeTest::animalNames()
+{
+    const QStringList animals = AgentRuntime::animalNames();
+    QVERIFY(!animals.isEmpty());
+    QCOMPARE(QSet<QString>(animals.begin(), animals.end()).size(), animals.size());
+    for (const QString &animal : animals) {
+        QCOMPARE(AgentRuntime::slugify(animal), animal);
+        QVERIFY(animal.size() >= 3);
+    }
+
+    QCOMPARE(AgentRuntime::nextAnimalName({}), animals.first());
+    QCOMPARE(AgentRuntime::nextAnimalName({animals.at(0)}), animals.at(1));
+    QCOMPARE(AgentRuntime::nextAnimalName(QSet<QString>(animals.begin(), animals.end())),
+             animals.first() + QStringLiteral("-2"));
+    QSet<QString> exhausted(animals.begin(), animals.end());
+    exhausted.insert(animals.first() + QStringLiteral("-2"));
+    QCOMPARE(AgentRuntime::nextAnimalName(exhausted), animals.at(1) + QStringLiteral("-2"));
 }
 
 void AgentRuntimeTest::ensureRoot()

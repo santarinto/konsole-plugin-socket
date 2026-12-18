@@ -121,6 +121,13 @@ InputResult parseInput(const QByteArray &frame);
 QString pasteSafeText(const QString &text);
 /// Wraps text for delivery; the text must already be paste-safe.
 PreparedText prepareText(const QString &text, bool bracketedPasteEnabled);
+/// Tab title format with the animal name prepended to the existing format:
+/// "fox — %d : %n". An empty format yields the bare animal name; a format
+/// already prefixed with this animal is returned unchanged.
+QString animalTitleFormat(const QString &existingFormat, const QString &animalName);
+/// The animal from `animals` that already prefixes `format` (as the whole
+/// format or followed by " — "), or an empty string when none matches.
+QString matchingAnimalPrefix(const QString &format, const QStringList &animals);
 QJsonObject snapshotObject(const SnapshotData &snapshot);
 QJsonObject snapshotObject(const SnapshotData &snapshot, quint64 seq, quint64 epoch);
 QJsonObject updateObject(const UpdateData &update);
