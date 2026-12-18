@@ -86,6 +86,13 @@ qa_disable_session 1 3 450 200
 # Back to session 1: its hidden view would not track window resizes in meta-watch.
 qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
 printf '[KonsoleWindow]\nEnableSecuritySensitiveDBusAPI=true\n' > "$TMP_DIR/config/konsolerc"
+# Visible-title check on a freshly enabled session, before any input to it:
+# the displayed title and the window caption must already carry the animal.
+qa_new_session 1 4
+qa_enable_session 1 4 450 200
+python3 "$SCRIPT_DIR/readiness_check.py" animal-displayed "$(session_dir 4)" "org.kde.konsole-$KONSOLE_PID" "$WINDOW_ID"
+qa_disable_session 1 4 450 200
+qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
 assert_no_err_socket 1
 
 stage meta-concurrent

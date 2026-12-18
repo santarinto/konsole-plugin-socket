@@ -307,6 +307,31 @@ def animal_title(root, mode, other=None):
     print(f"READINESS QA animal tab title mode={mode} OK: {title!r}")
 
 
+def animal_displayed(root, service, window_id):
+    # Immediately after enabling (the caller sends no input to this session):
+    # the displayed title and the window caption must already carry the animal
+    # prefix, not just meta.json's format-derived title. The meta token only
+    # identifies which animal to expect; the assertions read what Konsole shows.
+    deadline = time.monotonic() + 5
+    meta = {}
+    token = ""
+    while time.monotonic() < deadline:
+        meta = json.load(open(root + "/meta.json"))
+        token = _animal_token(meta.get("title", ""))
+        if token in ANIMALS:
+            break
+        time.sleep(0.05)
+    assert token in ANIMALS, meta.get("title")
+    displayed = subprocess.check_output(
+        ["qdbus6", service, f"/Sessions/{meta['sessionId']}", "org.kde.konsole.Session.title", "1"],
+        text=True,
+    ).strip()
+    assert displayed.startswith(token + " — "), displayed
+    caption = subprocess.check_output(["xdotool", "getwindowtitle", window_id], text=True).strip()
+    assert caption.startswith(token + " — "), caption
+    print(f"READINESS QA animal displayed title OK: {displayed!r} caption={caption!r}")
+
+
 def main():
     mode = sys.argv[1]
     if mode == "scroll-isolation":
@@ -321,6 +346,8 @@ def main():
         protocol_extensions(sys.argv[2])
     elif mode == "animal-title":
         animal_title(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)
+    elif mode == "animal-displayed":
+        animal_displayed(sys.argv[2], sys.argv[3], sys.argv[4])
     elif mode == "meta-watch":
         meta_watch(sys.argv[2], sys.argv[3], sys.argv[4])
     else:
