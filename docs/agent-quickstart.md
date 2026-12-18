@@ -143,8 +143,8 @@ Errors arrive on `in` as `{"type":"error","code":"..."}`:
 - `unknown-key`: unsupported key name;
 - `paste-unavailable`: multiline text while the terminal application has not
   enabled bracketed paste;
-- `not-ready`: a `key` frame arrived while the session has no terminal
-  emulation, so nothing was typed;
+- `not-ready`: a `text` or `key` frame arrived while the session has no
+  terminal emulation, so nothing was typed;
 - `busy`: another client already owns the single `in` writer.
 
 `bye` means sockets were disabled. An `ok` confirms that the plugin accepted the

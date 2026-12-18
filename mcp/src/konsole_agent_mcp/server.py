@@ -72,7 +72,7 @@ def read_screen(session: str) -> dict[str, Any]:
     directories). Returns columns, rows, buffer, cursor, seq, epoch, visible
     lines, the current bracketedPaste state (from the out snapshot when the
     plugin sends it, otherwise from meta.json), and the protocol docs/in hints
-    read from meta.json. Use bracketedPaste before sending multiline text to a TUI.
+    read from meta.json. Use bracketedPaste before sending text to a TUI.
     """
     return _call(_client.read_screen, session)
 
@@ -83,9 +83,11 @@ def send_text(session: str, text: str, enter: bool = False) -> dict[str, Any]:
 
     The text goes as one frame. Newlines (LF or CRLF) are kept: when the
     application in the terminal enabled bracketed paste (DECSET 2004) the
-    plugin wraps the text in ESC[200~ ... ESC[201~, so a prompt reaches a TUI
-    input field whole, without intermediate submissions. If the application did
-    not enable bracketed paste, multiline text is refused with
+    plugin wraps the text in ESC[200~ ... ESC[201~ (single-line text
+    included), so a prompt reaches a TUI input field whole, without
+    intermediate submissions, and a following Enter is not swallowed as part
+    of the paste. If the application did not enable bracketed paste, the
+    text is typed directly and multiline text is refused with
     `paste-unavailable`. A paste terminator inside the text is stripped.
 
     Other control characters are rejected; send them with send_key. A trailing

@@ -821,7 +821,7 @@ class AgentSockets:
         return self._with_busy_retry(lambda: self._send_text(session, text, enter))
 
     def _send_text(self, session: str, text: str, enter: bool = False) -> dict[str, Any]:
-        """Send text as one frame; multiline text becomes a bracketed paste.
+        """Send text as one frame; with bracketed paste enabled in the terminal, text (multiline included) becomes one bracketed paste.
 
         A trailing newline is content, not an implicit Enter. Every non-empty
         text is acknowledged by the plugin first, so a refusal such as
