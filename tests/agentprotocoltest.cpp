@@ -241,6 +241,8 @@ void AgentProtocolTest::prepareText_data()
                          << QStringLiteral("\x1b[200~a\nb\x1b[201~");
     QTest::newRow("cr") << QStringLiteral("a\rb") << true << TextDelivery::BracketedPaste
                        << QStringLiteral("\x1b[200~a\nb\x1b[201~");
+    QTest::newRow("crlf-paste-off") << QStringLiteral("a\r\nb") << false << TextDelivery::Rejected << QString();
+    QTest::newRow("terminator-only") << QStringLiteral("\x1b[201~") << true << TextDelivery::Direct << QString();
     QTest::newRow("embedded-terminator") << QStringLiteral("a\x1b[201~b") << true << TextDelivery::BracketedPaste
                                         << QStringLiteral("\x1b[200~ab\x1b[201~");
     QTest::newRow("nested-terminator") << QStringLiteral("a\x1b[20\x1b[201~1~b") << true << TextDelivery::BracketedPaste
