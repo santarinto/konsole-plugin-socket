@@ -232,6 +232,11 @@ def meta_watch(root, window_id, service):
                 ["qdbus6", service, "/Sessions/1", "org.kde.konsole.Session.setTitle", "1", marker],
                 check=True,
             )
+            # The D-Bus setTitle overload rewrites the title formats after
+            # emitting the change, so meta.json picks the marker up on the
+            # next screen output (with the animal format applied by default
+            # there is no output until we run something).
+            client.command("cd /tmp" if index % 2 else "cd .")
             deadline = time.monotonic() + 2
             while marker not in seen_titles and time.monotonic() < deadline:
                 time.sleep(0.01)

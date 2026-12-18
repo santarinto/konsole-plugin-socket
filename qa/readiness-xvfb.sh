@@ -83,6 +83,8 @@ qa_new_session 1 3
 qa_enable_session 1 3 450 200
 python3 "$SCRIPT_DIR/readiness_check.py" animal-title "$(session_dir 3)" off
 qa_disable_session 1 3 450 200
+# Back to session 1: its hidden view would not track window resizes in meta-watch.
+qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
 printf '[KonsoleWindow]\nEnableSecuritySensitiveDBusAPI=true\n' > "$TMP_DIR/config/konsolerc"
 assert_no_err_socket 1
 
