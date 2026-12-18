@@ -83,7 +83,7 @@ def send_text(session: str, text: str, enter: bool = False) -> dict[str, Any]:
 
     The text goes as one frame. Newlines (LF or CRLF) are kept: when the
     application in the terminal enabled bracketed paste (DECSET 2004) the
-    plugin wraps the text in ESC[200~ ... ESC[201~ (single-line text
+    plugin wraps the non-empty text in ESC[200~ ... ESC[201~ (single-line text
     included), so a prompt reaches a TUI input field whole, without
     intermediate submissions, and a following Enter is not swallowed as part
     of the paste. If the application did not enable bracketed paste, the

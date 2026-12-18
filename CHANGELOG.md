@@ -47,7 +47,7 @@ built against; see README.
   is not sent again.
 - `create_session` rejects a parent session with a missing or malformed
   `windowId` before calling D-Bus, instead of opening the tab in `/Windows/1`.
-- Text frames are delivered as one bracketed paste whenever the terminal
+- Non-empty text frames are delivered as one bracketed paste whenever the terminal
   application enabled bracketed paste (DECSET 2004), single-line text
   included, so a separate Enter frame afterwards is not swallowed as part of
   a paste burst by TUIs such as Codex (KPLS-47). Without bracketed paste,
