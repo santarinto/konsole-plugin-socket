@@ -327,7 +327,13 @@ def animal_displayed(root, service, window_id):
         text=True,
     ).strip()
     assert displayed.startswith(token + " — "), displayed
-    caption = subprocess.check_output(["xdotool", "getwindowtitle", window_id], text=True).strip()
+    try:
+        caption = subprocess.check_output(["xdotool", "getwindowtitle", window_id], text=True).strip()
+    except subprocess.CalledProcessError:
+        # Legacy WM_NAME is latin-1 and cannot hold the em dash; the UTF-8
+        # _NET_WM_NAME property is what window managers actually show.
+        prop = subprocess.check_output(["xprop", "-id", window_id, "_NET_WM_NAME"], text=True).strip()
+        caption = prop.split("=", 1)[1].strip().strip('"')
     assert caption.startswith(token + " — "), caption
     print(f"READINESS QA animal displayed title OK: {displayed!r} caption={caption!r}")
 
