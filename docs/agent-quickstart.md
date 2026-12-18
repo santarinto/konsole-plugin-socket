@@ -17,7 +17,7 @@ tools accept a discovery directory, session id, `instanceId` or human-readable
 session name. `list_sessions` and `read_screen` expose the protocol docs,
 input hints and current `bracketedPaste` state from `meta.json`; MCP uses
 `ok`/`id` acknowledgements when the plugin advertises them. See the
-[repository README](https://github.com/santarinto/konsole-plugin-socket#mcp-server)
+[MCP server documentation](https://github.com/santarinto/konsole-plugin-socket/blob/main/docs/mcp.md)
 for client configuration.
 
 ## Find a session

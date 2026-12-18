@@ -1,0 +1,70 @@
+# MCP server
+
+`mcp/` is a stdio [MCP](https://modelcontextprotocol.io) server that lets an AI agent drive Konsole tabs with Agent sockets enabled. It is written in Python (3.11+) and managed with `uv`; it uses the official `mcp` SDK and never links or imports Konsole, only the socket protocol described in the [socket protocol](protocol.md).
+
+```sh
+uv sync --project mcp
+uv run --project mcp konsole-agent-mcp
+```
+
+Tools:
+
+- `list_sessions` - walks `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` and returns the discovery directory, session id, `instanceId`, `startedAt`, the human-readable `name`, title, cwd, terminal size, `windowId` and whether the `out` socket answers; stale directories are marked with a reason.
+- `create_session(session, cwd, command="", profile="")` - creates a tab in the parent session's Konsole window through D-Bus, enables Agent sockets and waits for discovery. The optional command is submitted through the new `in` socket after it is ready; `commandSent` does not mean completion. Returns `sessionId`, `instanceId`, the discovery session/path, name and cwd. Requires `qdbus6` and a numeric `windowId` in the parent `meta.json`; a missing or malformed id is rejected before D-Bus instead of assuming `/Windows/1`. The absolute cwd must already exist.
+- `read_screen(session)` - reads the current `snapshot` from `out`. `bracketedPaste` comes from that snapshot when the plugin sends it, and from `meta.json` otherwise. Protocol docs and input hints still come from `meta.json`; `list_sessions` exposes the same discovery metadata.
+- `send_text(session, text, enter=false)` - types text through `in` as one frame, multi-line text included (see [Text input](protocol.md#text-input)). When the terminal application enabled bracketed paste, non-empty text (single-line included) is delivered as one bracketed paste; without it, single-line text is typed directly and multiline text is refused with `paste-unavailable`. Control characters are rejected; a trailing newline is content, and `enter=true` submits with a separate key event. Advertised `ok`/`id` acknowledgements are used when available, with a snapshot-barrier fallback for older plugins.
+- `send_key(session, key)` - presses one named key through `in`; `ctrl-c`, `ctrl-d` and `ctrl-z` are never sent implicitly.
+- `run_command(session, command, timeout_s)` - sends a command plus Enter and enables the lines stream, then waits for a shell-integration `finished` event, a silence frame or a quiet period. The result names how completion was detected (`event`, `silence` or `timeout`) and includes the new output.
+- `wait_for(session, pattern|silence, timeout_s)` - waits for a regular expression on screen, or until output has been quiet for `quiet_s`.
+- `tail_lines(session, n)` - returns up to 2,000 existing completed lines, including scrollback, through `in:snapshot` history. With an older plugin it briefly enables the lines stream for new lines and falls back to the visible snapshot.
+
+`session` is the discovery directory name (for example `4242-1`), its full path, the session id from `meta.json`, the `instanceId`, or the human-readable `name`. If a bare session id or a name matches several Konsole processes the server refuses with `ambiguous-session` and lists the directories. When a remembered name now resolves to another instance (Konsole restarted, sockets re-enabled), the server answers `session-changed` instead of silently driving the new session.
+
+The server only opens sessions of the current uid under the runtime root and validates that no path escapes it. It creates tabs only when `create_session` is explicitly called, always in the parent session's window and with Agent sockets enabled. Responses are capped (200 000 characters, 2 000 lines) and marked when truncated. A transient `busy` while the plugin processes the previous connection's disconnect is retried for up to 500 ms; an actual concurrent writer is still refused.
+
+Client configuration (use an absolute path to `mcp/`; clients start the server from their own working directory):
+
+`.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "konsole": {
+      "command": "uv",
+      "args": ["run", "--project", "/absolute/path/to/konsole-plugin-socket/mcp", "konsole-agent-mcp"]
+    }
+  }
+}
+```
+
+opencode (`opencode.json`):
+
+```json
+{
+  "mcp": {
+    "konsole": {
+      "type": "local",
+      "command": ["uv", "run", "--project", "/absolute/path/to/konsole-plugin-socket/mcp", "konsole-agent-mcp"],
+      "enabled": true
+    }
+  }
+}
+```
+
+ZCode (`~/.zcode/cli/config.json`, or `.zcode/config.json` for one workspace):
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "konsole": {
+        "type": "stdio",
+        "command": "uv",
+        "args": ["run", "--project", "/absolute/path/to/konsole-plugin-socket/mcp", "konsole-agent-mcp"]
+      }
+    }
+  }
+}
+```
+
+`uv` must be on `PATH`; `create_session` also needs `qdbus6` on `PATH`. When `XDG_RUNTIME_DIR` is unset, the server and the plugin both use `/run/user/<uid>`.
