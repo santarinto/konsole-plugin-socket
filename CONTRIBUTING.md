@@ -11,14 +11,15 @@ tests and code changes are welcome.
 - `tests/` - Qt Test unit tests for the protocol pieces and the runtime helpers.
 - `mcp/` - the Python MCP server and its pytest suite.
 - `qa/` - Xvfb scenarios against a live Konsole.
-- `docs/` - the agent quickstart, install notes, screenshots and the logo.
+- `docs/` - the agent quickstart, protocol/MCP/build reference, install notes,
+  screenshots and the logo.
 - `examples/` - minimal Python and socat clients.
 
 ## Building the plugin
 
 The plugin compiles against Konsole's private headers and versioned libraries,
 so you need a Konsole source tree of the same version as the installed Konsole
-(see the README for the source cache setup).
+(see [docs/build.md](docs/build.md) for the source cache setup).
 
 ```sh
 cmake -S . -B build -G Ninja \
@@ -43,7 +44,7 @@ uv sync --project mcp
 uv run --project mcp pytest -q
 ```
 
-The Xvfb QA scenarios are described in the README. They need a built plugin and
+The Xvfb QA scenarios are described in [docs/build.md](docs/build.md). They need a built plugin and
 `QA_BUILD_DIR`; run the smallest scenario that covers your change.
 
 ## Code style

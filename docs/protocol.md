@@ -1,0 +1,114 @@
+# Socket protocol
+
+Reference for direct socket clients. Prefer the [MCP server](mcp.md) unless
+you are writing a client of your own; [the agent quickstart](agent-quickstart.md)
+has copy-paste examples. The sockets are NDJSON: one JSON object per line,
+`
+`-terminated.
+
+## How the pieces connect
+
+```mermaid
+sequenceDiagram
+  participant Agent
+  participant MCP as MCP server
+  participant InSock as in
+  participant OutSock as out
+  Agent->>MCP: list_sessions
+  MCP-->>Agent: discovery directories
+  Agent->>MCP: read_screen
+  MCP->>OutSock: read one frame
+  OutSock-->>MCP: snapshot or update
+  MCP-->>Agent: screen
+  Agent->>MCP: send_text or send_key
+  alt plugin advertises ok
+    MCP->>InSock: NDJSON text or key
+    InSock-->>MCP: ok or error
+  else no advertised ok
+    MCP->>InSock: text or key without id
+    InSock-->>MCP: snapshot, error, or silence
+  end
+  MCP-->>Agent: tool result
+```
+
+`read_screen` reads one `snapshot` or `update` from `out` and does not write `in`. On a plugin that advertises `ok`, `send_text` and `send_key` write `in` and wait for `ok` or an error from that socket. On a plugin that does not advertise `ok`, `send_text` confirms only the text with an `in:snapshot` barrier, then sends Enter, if requested, without confirming it, under the same 150 ms check. An empty `send_text` skips that barrier (`if text:`), so nothing is confirmed: only the 150 ms check, which covers Enter when it was requested. `send_key` sends the key and returns after 150 ms of silence without confirming delivery; an immediate error is still reported. Later screen updates are a separate `out` stream, not the tool reply.
+
+## Discovery and meta.json
+
+Each enabled session has its own discovery directory, named after the Konsole process and the session id (for example `4242-1`). The pid makes the path unique across Konsole processes, so a path remembered by a client never silently points at a session of a restarted Konsole. `meta.json` additionally carries `sessionId`, `instanceId` (a UUID of this enabled-socket lifetime), `startedAt` and `windowId` (the Konsole `/Windows/N` D-Bus object). The legacy `id` field keeps the Konsole session id for older clients; new clients should use `instanceId` when they need an unambiguous identity. At plugin start, discovery directories whose `konsolePid` is no longer running are removed.
+
+On Unix, Qt's `QLocalServer::UserAccessOption` briefly creates a hidden `.XXXXXX/s` temporary socket and renames it into place. This plugin instead uses `NoOptions` inside the session directory (`0700`) and explicitly sets each final socket to `0600`, so those temporary discovery entries are not created. MCP discovery also ignores hidden entries.
+
+**Compatibility.** The socket frames and `meta.json` version are unchanged; the new fields are additive and older clients ignore them. The directory name is no longer the bare session id, so a client that hard-coded `<id>` must discover directories (for example `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json`) or use `list_sessions`. Legacy directories named with the bare session id are still discovered and read.
+
+`meta.json` is self-describing: `framing` is `ndjson`, `docs` contains absolute local paths to this README and the quickstart plus their GitHub URLs, and `in.frames` lists `text`, `key`, `snapshot` and `lines`. `in.hints` summarizes separate Enter frames, one-frame bracketed paste, opt-in acknowledgements and error frames. `bracketedPaste` is refreshed with the other dynamic metadata. The metadata `version` remains `1` because these fields and the protocol additions below are backward-compatible.
+
+### Session names
+
+Every enabled session also gets a human-readable `name` in `meta.json`, so an agent can tell tabs apart without decoding `<konsolePid>-<sessionId>`:
+
+- the base is the last component of the working directory (`my-project`), else the slug of the terminal title, else `session`;
+- if another live session already uses that name, a numeric suffix is added (`my-project-2`, `my-project-3`);
+- the environment variable `KONSOLE_AGENT_SESSION_NAME` (slugified) overrides the base. It is read from the session environment, that is a Konsole profile or the environment Konsole itself was started with; an export inside the tab's shell is not visible to the plugin. The value applies to every tab that inherits it, and the numeric suffix still keeps the names unique;
+- the "Rename Agent session…" context menu item changes the name of a running session. The new name is written to `meta.json` immediately; if the write fails the old name is kept and the error is shown.
+
+A name that would shadow an identity is never used: a `<pid>-<id>` directory name, a bare number or a UUID is replaced by `session` for an automatic name, and a manual rename is refused with an explanation. Otherwise a client that resolves the directory name first could address the wrong tab.
+
+A name is assigned when the sockets are enabled and stays stable: renaming the tab or changing the directory does not rename it, and a restart assigns a fresh name from the current directory. The name is best effort across Konsole processes that start at the same instant; the MCP server refuses an ambiguous name instead of guessing. `list_sessions` returns it, and every MCP tool accepts it as `session` next to the directory name, the path, the session id and the `instanceId`.
+
+## Client examples
+
+`examples/` contains a minimal Python client and a socat helper. Both talk to the discovery directory of an enabled session (for example `$XDG_RUNTIME_DIR/konsole-agent/1234-1`).
+
+```sh
+python3 examples/python_client.py "$XDG_RUNTIME_DIR/konsole-agent/1234-1" --run "echo hello"
+ROOT="$XDG_RUNTIME_DIR/konsole-agent/1234-1" examples/socat.sh "echo hello"
+```
+
+The Python client reads the initial `snapshot` from `out` and can send a shell command to `in` as `text` + `key:enter`. The socat helper does the same with `socat`. Both are exercised by `qa/examples-xvfb.sh`.
+
+## Snapshot
+
+Every new `out` reader immediately receives a `snapshot` frame; when the screen changes, full `update` frames follow with the same screen fields and `buffer` (`primary` or `alternate`). While the screen does not change, no further frames are sent. `seq` grows with every sent `update`, and `epoch` changes when the source changes and on primary/alternate switches. `snapshot` frames of the `out` channel and of `in:snapshot` also carry `seq` and `epoch` of the current bridge state. A `{"type":"snapshot","id":"..."}` request on `in` copies the optional request `id` into the reply. The initial `out` snapshot includes the live `bracketedPaste` boolean, and `in:snapshot` returns the same value: whether text can currently be delivered as one bracketed paste. The `in:snapshot` reply also carries `buffer` (`primary` or `alternate`). `buffer` is not part of the initial `out` snapshot; it is sent on `update` frames and on `in:snapshot`.
+
+Updates are coalesced to at most 20 per second without starvation under continuous output; an unchanged state is not sent again. Each reader may have one active and one pending frame: a pending frame that has not started writing is replaced by a newer one, while a partially written frame is completed in full. A slow reader does not block the UI, input or other readers.
+
+The snapshot shows the visible area of the current primary or alternate buffer. The source is the last focused view of the session, tracked through `TerminalDisplay::compositeFocusChanged`; it is kept when focus moves to another window or application. If no view has been focused yet, the first existing view of the session is used.
+
+The `columns` and `rows` fields are the size of the visible area, and `lines` holds exactly `rows` lines, including empty ones. Trailing spaces are preserved and colors are not sent; a line's length may differ from `columns`. `cursor` holds zero-based `{row,column}` coordinates in terminal cells, not in characters of the line, or `null` when the cursor is outside the visible area.
+
+To read output above the visible screen, send `{"type":"snapshot","history":N}` on `in`, where `N` is 1–2000. The reply keeps the visible `lines` unchanged and adds `history`: `{"dropped":D,"next":H,"lines":[{"index":N,"text":"...","wrapped":bool}]}`. It contains up to `N` completed lines immediately before absolute head `H`, including scrollback; the current incomplete line is excluded. Indices and `dropped` have the same meaning as in the lines stream. The optional `lines` stream itself still starts at the current head and never replays old history. MCP `tail_lines` uses this field when available and retains its old fallback for older plugins.
+
+## Text input
+
+The `in` frame `{"type":"text","text":"..."}` accepts newlines (LF, CR and CRLF; CR and CRLF are normalized to LF) as well as printable text. Every other control character and the bidi overrides are still rejected with `bad-request`; send them as `key` events.
+
+Non-empty text is delivered as one bracketed paste whenever the application in the terminal enabled bracketed paste (DECSET 2004, `Emulation::programBracketedPasteMode()`): `ESC[200~`, the text, `ESC[201~`. This includes single-line text, so a separate `key` Enter frame afterwards is never mistaken for part of the paste by a TUI with paste-burst detection. Otherwise a multi-line text is refused with the wire error `paste-unavailable` and nothing is typed: splitting it into lines would press Enter between them and submit a half-written prompt, and typing it raw would run each line as a command. Single-line text without bracketed paste is sent directly. A `ESC[201~` sequence inside the text is stripped (repeatedly, until none is left) so a client cannot close the paste early.
+
+The plugin never adds an Enter: the text is inserted as-is, and `{"type":"key","key":"enter"}` submits it.
+
+Successful `text` and `key` frames stay silent by default for compatibility. Add a client-chosen `id` to either frame to opt into `{"type":"ok","id":...}` after the plugin accepts it. The acknowledgement covers input delivery to the terminal emulation, not shell command completion. A `text` or `key` frame with no emulation bound returns `not-ready` instead of `ok`. Errors are `{"type":"error","code":"..."}` on `in`: `bad-request`, `unknown-key`, `paste-unavailable`, `not-ready`, or `busy` for a second writer. Clients should correlate `ok`/`error` and then watch the screen or command events; a TUI may display a paste as `[Pasted ~N lines]` instead of its literal text.
+
+## Command events
+
+The `out` channel additionally publishes `{"type":"command","source":...,"event":...,"commandId":...,"status":...,"exitCode":...}` frames from shell integration. `source` is `osc777`, `osc133` or `silence`; `event` is `started`, `finished` or `silence`; `commandId` is an internal quint64, one per command. `status` is `error` or `unknown` (and `success` if integration ever supplies an explicit zero code); `exitCode` is always `null` while Konsole gives the plugin only the line's error bit rather than the exact code. The absence of an error is not turned into `success`: OSC 777 and stock OSC 133 usually yield `unknown`.
+
+After output goes quiet, a `silence` frame arrives with the current `commandId` (or 0); it does not finish the command. Command frames go through a separate reliable FIFO per client and are not lost to update coalescing (if that queue overflows, the oldest events are dropped). The plugin does not enable the user's monitor prompt/silence settings and creates no desktop notifications. A new `out` reader receives only `snapshot` and no invented current command state, so it may see `finished` without having seen `started`. OSC 777/133 come from the program running in the terminal and are untrusted hints, not an exact process state.
+
+## Lines stream
+
+The optional stream of completed lines is enabled with an `in` frame: `{"type":"lines","enabled":true}` (or `false`). The reply on `in` is `{"type":"lines","enabled":...,"head":N,"epoch":E}`. The stream is disabled by default, and `out` behavior is unchanged until it is enabled.
+
+With the stream enabled, `out` additionally publishes `{"type":"lines","epoch":E,"lines":[{"index":N,"text":"...","wrapped":bool}]}` frames. `index` is absolute relative to the start of the session: `index = dropped + line offset`, where `dropped` accumulates from `Emulation::updateDroppedLines`, so the indices of surviving lines do not change when history is dropped. Text is read through `Screen::text(..., PlainText)` in logical order (visual bidi reordering happens only at paint time) with trailing spaces preserved, and `wrapped` comes from `LineProperty`. The head position is `dropped + getHistLines() + getCursorY()`: the current incomplete line is not published.
+
+Lost or reordered lines never happen silently: instead of a skip, a `{"type":"gap","epoch":E,"reason":"...","next":N}` frame arrives, immediately followed by a full `update` with a fresh `seq`. Reasons: `resize`, `screen-change`, `source-change`, `non-append`, `history-drop`, `reset`, `slow-client`. The `lines` flag is session-scoped (it enables the stream for all current and future readers of the session), and the `epoch` in `lines`/`gap` belongs to the line stream and is not the same as the `epoch` of snapshot/update. A new reader gets the current `snapshot` and starts at the current head, without old history. The alternate screen only produces full `update` frames; returning to primary is accompanied by a `gap`. Each reader has its own `next`/`epoch` and a bounded queue; a slow client gets a `gap` and a resync, and the GUI thread is not blocked.
+
+## Known limitations
+
+The choice between several views of one `Session` is not covered automatically: the stock Konsole split creates a new `Session`.
+
+Actions set on a `ViewManager` before the plugin loads are lost on the first menu refresh: the stock API provides no getter for the existing list, and the change signal does not repeat the previous value. Stock Konsole has no source of such a list; the limitation applies to external plugins and KPart hosts that installed actions before AgentSockets.
+
+The "Copy socket path" item copies the session directory (the same path shown next to the toggle), not the individual `in`/`out` files.
+
+Earlier, on Konsole 26.08.2 with Qt 6.12, a SIGSEGV was observed in the `QLayout::activate` → `QToolBarAreaLayoutInfo` chain if, after a cross-window drag, the context menu of the moved session was opened and the sessions were then closed. The original split-view transfer scenario crashed 5 out of 5 runs without the plugin. This is an upstream Konsole/Qt limitation, not the plugin's; on Konsole 26.08.3 `qa/repro-drag-close.sh` passes.
