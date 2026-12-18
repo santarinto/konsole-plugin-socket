@@ -11,6 +11,11 @@ built against; see README.
 
 ### Added
 
+- Enabled tabs get a short English animal name prepended to their tab title
+  format by default (`fox — %d : %n`), so a person can tell many tabs apart;
+  disable with `AnimalTabTitles=false` in the `konsolerc` `[AgentSockets]`
+  group. Turning Agent sockets off for a tab restores its previous title
+  format, and tabs renamed manually are respected (KPLS-48).
 - Self-describing `meta.json`: NDJSON framing, local and GitHub documentation
   links, supported input frames and short usage hints. Added an agent quickstart
   with MCP, socat and Python examples. The metadata version remains `1`.

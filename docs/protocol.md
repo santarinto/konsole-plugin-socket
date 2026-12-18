@@ -56,6 +56,17 @@ A name that would shadow an identity is never used: a `<pid>-<id>` directory nam
 
 A name is assigned when the sockets are enabled and stays stable: renaming the tab or changing the directory does not rename it, and a restart assigns a fresh name from the current directory. The name is best effort across Konsole processes that start at the same instant; the MCP server refuses an ambiguous name instead of guessing. `list_sessions` returns it, and every MCP tool accepts it as `session` next to the directory name, the path, the session id and the `instanceId`.
 
+### Animal tab titles
+
+By default the plugin also prepends a short English animal name to the tab title format of every enabled session (`fox`, `owl`, `lynx`, …), so a person can tell tabs apart at a glance: the default format `%d : %n` becomes e.g. `fox — %d : %n`. The name is allocated when the sockets are enabled, stays stable while they are enabled, and is unique among currently enabled sessions in this Konsole process. It is display-only: the `name`, ids and socket paths in `meta.json` are unchanged, and the window title follows the active tab title as usual. Turning Agent sockets off for a tab restores its previous title format, unless the user renamed the tab meanwhile; a tab renamed manually before enabling is left alone. Opt out in `konsolerc`:
+
+```ini
+[AgentSockets]
+AnimalTabTitles=false
+```
+
+The setting is read when a session's sockets are enabled; disabling it stops new titles from being applied but does not rename tabs already titled — turn Agent sockets off for a tab to restore its previous format.
+
 ## Client examples
 
 `examples/` contains a minimal Python client and a socat helper. Both talk to the discovery directory of an enabled session (for example `$XDG_RUNTIME_DIR/konsole-agent/1234-1`).
