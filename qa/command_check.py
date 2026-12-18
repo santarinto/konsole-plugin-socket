@@ -136,8 +136,10 @@ def alternate(root):
         started = reader.expect(lambda frame: is_command(frame, "started"))
         command(writer, "vim -Nu NONE -n /tmp/kpls15-alternate")
         reader.expect(lambda frame: frame.get("type") == "update" and frame.get("buffer") == "alternate", timeout=10)
-        writer.sendall(json.dumps({"type": "text", "text": ":q"}).encode() + b"\n")
-        writer.sendall(b'{"type":"key","key":"enter"}\n')
+        # Real keystrokes, not a text frame: a bracketed paste ":q" would be
+        # inserted by vim in normal mode instead of executing (KPLS-47).
+        subprocess.run(["xdotool", "type", "--delay", "30", ":q"], check=True)
+        subprocess.run(["xdotool", "key", "Return"], check=True)
         reader.expect(lambda frame: frame.get("type") == "update" and frame.get("buffer") == "primary", timeout=10)
         command(writer, r"printf '\033]133;D;0\a'")
         finished = reader.expect(lambda frame: is_command(frame, "finished"))

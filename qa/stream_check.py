@@ -240,6 +240,7 @@ def vim_exit(root):
         # A text frame would arrive as one bracketed paste (KPLS-47: the
         # plugin wraps text whenever the program enabled bracketed paste),
         # which vim in normal mode inserts as text instead of executing.
+        assert client.snapshot()["buffer"] == "alternate"
         subprocess.run(["xdotool", "type", "--delay", "30", ":q"], check=True)
         subprocess.run(["xdotool", "key", "Return"], check=True)
         update = client.expect(lambda frame: frame["buffer"] == "primary")

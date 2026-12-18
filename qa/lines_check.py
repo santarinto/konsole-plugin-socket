@@ -168,8 +168,10 @@ def alternate(root):
         command(client, "vim -Nu NONE -n /tmp/kpls14-alt")
         reader.expect(lambda frame: frame.get("type") == "update" and frame.get("buffer") == "alternate", timeout=10)
         assert not lines_of(collect(reader, 1)), "alternate screen дал lines"
-        client.sendall(json.dumps({"type": "text", "text": ":q"}).encode() + b"\n")
-        client.sendall(b'{"type":"key","key":"enter"}\n')
+        # Real keystrokes, not a text frame: a bracketed paste ":q" would be
+        # inserted by vim in normal mode instead of executing (KPLS-47).
+        subprocess.run(["xdotool", "type", "--delay", "30", ":q"], check=True)
+        subprocess.run(["xdotool", "key", "Return"], check=True)
         reader.expect(lambda frame: frame.get("type") == "update" and frame.get("buffer") == "primary", timeout=10)
         frames = collect(reader, 2)
         assert gaps_of(frames), "возврат на primary не дал gap"
