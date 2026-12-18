@@ -47,8 +47,9 @@ private:
     QString setBridgeEnabled(Konsole::SessionController *controller, bool enabled);
     void removeBridge(Konsole::Session *session);
     bool animalTabTitlesEnabled() const;
-    void applyAnimalTabTitle(Konsole::Session *session);
-    void releaseAnimalTitle(Konsole::Session *session, bool restoreFormats);
+    QString expandedDisplayedTitle(Konsole::Session *session, Konsole::SessionController *controller) const;
+    void applyAnimalTabTitle(Konsole::Session *session, Konsole::SessionController *controller);
+    void releaseAnimalTitle(Konsole::Session *session, bool restoreFormats, Konsole::SessionController *controller = nullptr);
     void updateActions(Konsole::Session *session);
 
     QString _runtimeRoot;
