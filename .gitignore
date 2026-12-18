@@ -3,6 +3,7 @@
 /build/
 /build-*/
 /.kimi-code/
+/AGENTS.md
 /.mcp.json
 __pycache__/
 .venv/
@@ -12,3 +13,5 @@ __pycache__/
 /konsole-bt.txt
 /konsole-511581-comment.md
 /qa/kpls-18/
+/research/
+/agent-reports/
