@@ -252,6 +252,56 @@ def meta_watch(root, window_id, service):
     print(f"READINESS QA concurrent meta.json reads are complete and valid reads={reads[0]} OK")
 
 
+# Keep in sync with AgentRuntime::animalNames() in src/agentruntime.cpp.
+ANIMALS = {
+    "fox", "owl", "lynx", "wolf", "bear", "deer", "hare", "crow", "raven", "finch",
+    "otter", "badger", "mole", "vole", "shrew", "stoat", "weasel", "mink", "lark",
+    "wren", "robin", "heron", "crane", "ibis", "kite", "hawk", "falcon", "kestrel",
+    "merlin", "buzzard", "harrier", "osprey",
+}
+
+
+def _meta_title(root):
+    with open(root + "/meta.json") as meta_file:
+        return json.load(meta_file).get("title", "")
+
+
+def _animal_token(title):
+    return title.split(" — ")[0] if " — " in title else ""
+
+
+def animal_title(root, mode, other=None):
+    deadline = time.monotonic() + 5
+    title = ""
+    token = ""
+    other_title = ""
+    other_token = ""
+    while time.monotonic() < deadline:
+        title = _meta_title(root)
+        token = _animal_token(title)
+        if mode == "pair":
+            other_title = _meta_title(other)
+            other_token = _animal_token(other_title)
+            if token in ANIMALS and other_token in ANIMALS:
+                break
+        elif mode == "on" and token in ANIMALS:
+            break
+        elif mode == "off" and title and token not in ANIMALS:
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError(f"animal title mode={mode} not reached, meta title={title!r} other={other_title!r}")
+    if mode == "pair":
+        assert token != other_token, (title, other_title)
+        print(f"READINESS QA animal tab titles unique OK: {title!r} vs {other_title!r}")
+        return
+    if mode == "on":
+        assert title.startswith(token + " — "), title
+    else:
+        assert not any(title.startswith(animal + " — ") for animal in ANIMALS), title
+    print(f"READINESS QA animal tab title mode={mode} OK: {title!r}")
+
+
 def main():
     mode = sys.argv[1]
     if mode == "scroll-isolation":
@@ -264,6 +314,8 @@ def main():
         busy(sys.argv[2], sys.argv[3])
     elif mode == "protocol-extensions":
         protocol_extensions(sys.argv[2])
+    elif mode == "animal-title":
+        animal_title(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)
     elif mode == "meta-watch":
         meta_watch(sys.argv[2], sys.argv[3], sys.argv[4])
     else:

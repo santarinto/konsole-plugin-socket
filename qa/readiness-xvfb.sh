@@ -75,6 +75,17 @@ stage protocol-extensions
 python3 "$SCRIPT_DIR/readiness_check.py" protocol-extensions "$(session_dir 1)"
 assert_no_err_socket 1
 
+stage animal-title
+python3 "$SCRIPT_DIR/readiness_check.py" animal-title "$(session_dir 1)" on
+python3 "$SCRIPT_DIR/readiness_check.py" animal-title "$(session_dir 1)" pair "$(session_dir 2)"
+printf '\n[AgentSockets]\nAnimalTabTitles=false\n' >> "$TMP_DIR/config/konsolerc"
+qa_new_session 1 3
+qa_enable_session 1 3 450 200
+python3 "$SCRIPT_DIR/readiness_check.py" animal-title "$(session_dir 3)" off
+qa_disable_session 1 3 450 200
+printf '[KonsoleWindow]\nEnableSecuritySensitiveDBusAPI=true\n' > "$TMP_DIR/config/konsolerc"
+assert_no_err_socket 1
+
 stage meta-concurrent
 python3 "$SCRIPT_DIR/readiness_check.py" meta-watch "$(session_dir 1)" "$WINDOW_ID" "org.kde.konsole-$KONSOLE_PID"
 assert_no_err_socket 1
