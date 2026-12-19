@@ -127,7 +127,7 @@ qa_init() {
     trap 'exit 130' INT
     trap 'exit 143' TERM
     set -E
-    for command in Xvfb xdotool xwininfo socat konsole qdbus6 realpath python3 comm; do
+    for command in Xvfb xdotool xwininfo xprop socat konsole qdbus6 realpath python3 comm; do
         command -v "$command" >/dev/null || qa_fail "не найдена команда $command"
     done
     if [[ $MODE == plugin ]]; then
