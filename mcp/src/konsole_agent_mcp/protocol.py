@@ -776,7 +776,10 @@ class AgentSockets:
 
         The snapshot reply is ordered after the earlier frames, so an error
         written while processing the text (for example paste-unavailable)
-        arrives first and raises from read_frame. Only then may Enter be sent.
+        arrives first and raises from read_frame. Only then may the caller
+        proceed - on the fallback path that means sending Enter; on the atomic
+        submit path the Enter already rode inside the confirmed frame, so a
+        timeout here must not be read as "nothing was delivered".
         A peer that stays connected but never answers is bounded by
         ``deadline`` (monotonic time); nothing is sent after it expires.
         """
@@ -787,7 +790,7 @@ class AgentSockets:
             if remaining <= 0:
                 raise AgentSocketError(
                     "timeout",
-                    "the in socket did not confirm the text before the deadline; Enter was not sent",
+                    "the in socket did not confirm the text before the deadline",
                 )
             frame = connection.read_frame(min(remaining, READ_TIMEOUT))
             if frame is None:
@@ -802,6 +805,12 @@ class AgentSockets:
         input_meta = target.meta.get("in", {})
         hints = input_meta.get("hints", []) if isinstance(input_meta, dict) else []
         return isinstance(hints, list) and any("{type:ok,id}" in str(hint) for hint in hints)
+
+    @staticmethod
+    def _supports_submit(target: Session) -> bool:
+        input_meta = target.meta.get("in", {})
+        hints = input_meta.get("hints", []) if isinstance(input_meta, dict) else []
+        return isinstance(hints, list) and any("{submit:true}" in str(hint) for hint in hints)
 
     @staticmethod
     def _await_ok(connection: FrameConnection, request_id: str, deadline: float) -> None:
@@ -825,15 +834,30 @@ class AgentSockets:
 
         A trailing newline is content, not an implicit Enter. Every non-empty
         text is acknowledged by the plugin first, so a refusal such as
-        paste-unavailable is always reported; with ``enter`` the Enter key
-        follows the acknowledgement.
+        paste-unavailable is always reported. With ``enter``, a plugin that
+        advertises atomic submit (``{submit:true}`` in its meta hints) gets a
+        single text frame carrying ``submit: true`` - the plugin inserts the
+        text and presses Enter as one unit, the preferred path for TUI chats.
+        Older plugins keep the two-frame path: the Enter key follows the
+        acknowledgement as a separate key frame.
         """
         text = text.replace("\r\n", "\n").replace("\r", "\n")
         _validate_text(text)
         target = self.resolve(session)
         use_ok = self._supports_ok(target)
+        use_submit = enter and self._supports_submit(target)
         with self._in(target) as connection:
-            if text:
+            if use_submit:
+                frame: dict[str, Any] = {"type": "text", "text": text, "submit": True}
+                if use_ok:
+                    request_id = f"text-{time.time_ns()}"
+                    frame["id"] = request_id
+                    connection.send(frame)
+                    self._await_ok(connection, request_id, time.monotonic() + ACK_TIMEOUT)
+                else:
+                    connection.send(frame)
+                    self._await_text_accepted(connection, time.monotonic() + ACK_TIMEOUT)
+            elif text:
                 if use_ok:
                     request_id = f"text-{time.time_ns()}"
                     connection.send({"type": "text", "text": text, "id": request_id})
@@ -841,7 +865,7 @@ class AgentSockets:
                 else:
                     connection.send({"type": "text", "text": text})
                     self._await_text_accepted(connection, time.monotonic() + ACK_TIMEOUT)
-            if enter:
+            if enter and not use_submit:
                 if use_ok:
                     request_id = f"key-{time.time_ns()}"
                     connection.send({"type": "key", "key": "enter", "id": request_id})
@@ -965,20 +989,40 @@ class AgentSockets:
                     # One text frame: a multiline command stays a single paste
                     # instead of being submitted line by line. Do not press Enter
                     # before the text was accepted; the wait stays inside the
-                    # caller's timeout.
-                    if self._supports_ok(target):
-                        request_id = f"text-{time.time_ns()}"
-                        input_connection.send({"type": "text", "text": normalized, "id": request_id})
-                        self._await_ok(input_connection, request_id, deadline)
+                    # caller's timeout. A plugin advertising atomic submit gets
+                    # the Enter inside that same frame instead of a second one.
+                    if self._supports_submit(target):
+                        # An expired deadline must not submit: unlike the
+                        # fallback path (text typed, Enter withheld until the
+                        # acknowledgement checks the deadline), the atomic
+                        # frame carries Enter with it, so check first.
+                        if time.monotonic() >= deadline:
+                            raise AgentSocketError(
+                                "timeout", "run_command deadline expired before sending the command"
+                            )
+                        frame: dict[str, Any] = {"type": "text", "text": normalized, "submit": True}
+                        if self._supports_ok(target):
+                            request_id = f"text-{time.time_ns()}"
+                            frame["id"] = request_id
+                            input_connection.send(frame)
+                            self._await_ok(input_connection, request_id, deadline)
+                        else:
+                            input_connection.send(frame)
+                            self._await_text_accepted(input_connection, deadline)
                     else:
-                        input_connection.send({"type": "text", "text": normalized})
-                        self._await_text_accepted(input_connection, deadline)
-                    if self._supports_ok(target):
-                        request_id = f"key-{time.time_ns()}"
-                        input_connection.send({"type": "key", "key": "enter", "id": request_id})
-                        self._await_ok(input_connection, request_id, deadline)
-                    else:
-                        input_connection.send({"type": "key", "key": "enter"})
+                        if self._supports_ok(target):
+                            request_id = f"text-{time.time_ns()}"
+                            input_connection.send({"type": "text", "text": normalized, "id": request_id})
+                            self._await_ok(input_connection, request_id, deadline)
+                        else:
+                            input_connection.send({"type": "text", "text": normalized})
+                            self._await_text_accepted(input_connection, deadline)
+                        if self._supports_ok(target):
+                            request_id = f"key-{time.time_ns()}"
+                            input_connection.send({"type": "key", "key": "enter", "id": request_id})
+                            self._await_ok(input_connection, request_id, deadline)
+                        else:
+                            input_connection.send({"type": "key", "key": "enter"})
                     self._raise_input_error(input_connection, 0.05)
                     sent_at = time.monotonic()
                     quiet_since = sent_at

@@ -145,7 +145,14 @@ InputResult parseInput(const QByteArray &frame)
         if (!validText(text)) {
             return {.message = {}, .error = InputError::BadRequest};
         }
-        return {.message = {.type = InputType::Text, .value = text, .id = object.value(QStringLiteral("id"))},
+        const auto submitValue = object.value(QStringLiteral("submit"));
+        if (!submitValue.isUndefined() && !submitValue.isBool()) {
+            return {.message = {}, .error = InputError::BadRequest};
+        }
+        return {.message = {.type = InputType::Text,
+                            .value = text,
+                            .id = object.value(QStringLiteral("id")),
+                            .submit = submitValue.toBool()},
                 .error = InputError::None};
     }
     if (type == QLatin1String("key")) {
@@ -179,23 +186,30 @@ InputResult parseInput(const QByteArray &frame)
     return {.message = {}, .error = InputError::Ignored};
 }
 
-PreparedText prepareText(const QString &text, bool bracketedPasteEnabled)
+PreparedText prepareText(const QString &text, bool bracketedPasteEnabled, bool submit)
 {
     const QString value = normalizedNewlines(text);
+    PreparedText prepared;
     if (value.isEmpty()) {
-        return {.delivery = TextDelivery::Direct, .value = value};
-    }
-    if (bracketedPasteEnabled) {
+        prepared = {.delivery = TextDelivery::Direct, .value = value};
+    } else if (bracketedPasteEnabled) {
         // Deliver every non-empty text frame as one bracketed paste, not only
         // multiline ones: a markerless burst of characters is classified as a
         // paste by TUIs (Codex paste-burst), which then swallows a following
         // Enter as a newline inside the paste instead of submitting.
-        return {.delivery = TextDelivery::BracketedPaste, .value = pasteStart + value + pasteEnd};
+        prepared = {.delivery = TextDelivery::BracketedPaste, .value = pasteStart + value + pasteEnd};
+    } else if (value.contains(QLatin1Char('\n'))) {
+        prepared = {.delivery = TextDelivery::Rejected, .value = {}};
+    } else {
+        prepared = {.delivery = TextDelivery::Direct, .value = value};
     }
-    if (value.contains(QLatin1Char('\n'))) {
-        return {.delivery = TextDelivery::Rejected, .value = {}};
+    // One prepared unit: the CR rides after the paste terminator (or the
+    // direct text) inside the same sendText call, so no second frame and no
+    // client sleep can land in between. A rejected text stays empty.
+    if (submit && prepared.delivery != TextDelivery::Rejected) {
+        prepared.value += QLatin1Char('\r');
     }
-    return {.delivery = TextDelivery::Direct, .value = value};
+    return prepared;
 }
 
 QString animalTitleFormat(const QString &existingFormat, const QString &animalName)

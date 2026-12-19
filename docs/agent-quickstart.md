@@ -66,7 +66,14 @@ printf '%s\n' '{"type":"text","text":"echo hello","id":"text-1"}' \
 Send `{"type":"key","key":"enter","id":"key-1"}` only when that reply is
 `{"type":"ok","id":"text-1"}`. If the reply is an error, including
 `paste-unavailable`, stop: Enter would submit text already in the terminal.
-Text is one `text` frame. When `in:snapshot` reports
+
+When the plugin advertises `{submit:true}` in its `meta.json` hints, prefer
+one atomic frame for a TUI prompt:
+`{"type":"text","text":"...","submit":true,"id":"text-1"}` inserts the text
+and presses Enter as one unit (after the paste terminator when bracketed
+paste applies); an error reply means nothing was typed or submitted. Older
+plugins ignore `submit` and never press Enter for it, so check the hint first
+and fall back to the two-frame flow otherwise. Text is one `text` frame. When `in:snapshot` reports
 `"bracketedPaste":true`, the plugin delivers it as one bracketed paste
 (single-line included); otherwise single-line text is typed directly and
 multiline text returns `paste-unavailable` with nothing typed.

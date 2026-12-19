@@ -51,6 +51,7 @@ struct InputMessage {
     QJsonValue id;
     bool enabled = false;
     int history = 0;
+    bool submit = false;
 };
 
 enum class InputError {
@@ -119,8 +120,11 @@ struct LineData {
 InputResult parseInput(const QByteArray &frame);
 /// Removes every ESC[201~ from the text, including ones formed by removals.
 QString pasteSafeText(const QString &text);
-/// Wraps text for delivery; the text must already be paste-safe.
-PreparedText prepareText(const QString &text, bool bracketedPasteEnabled);
+/// Wraps text for delivery; the text must already be paste-safe. With
+/// `submit`, a CR follows the delivered text in the same unit, so the text
+/// and Enter reach the terminal back to back with no client round-trip in
+/// between; a rejected delivery stays empty and never presses Enter.
+PreparedText prepareText(const QString &text, bool bracketedPasteEnabled, bool submit = false);
 /// Tab title format with the animal name prepended to the existing format:
 /// "fox — %d : %n". An empty format yields the bare animal name; a format
 /// already prefixed with this animal is returned unchanged.

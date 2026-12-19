@@ -36,6 +36,7 @@ private Q_SLOTS:
     void pasteSafeText();
     void prepareText_data();
     void prepareText();
+    void prepareTextSubmit();
     void animalTitleFormat();
     void unknownInput();
     void snapshotIdTypes();
@@ -151,6 +152,9 @@ void AgentProtocolTest::invalidInput_data()
     QTest::newRow("control-text") << QByteArrayLiteral("{\"type\":\"text\",\"text\":\"a\\tb\"}");
     QTest::newRow("escape-text") << QByteArrayLiteral("{\"type\":\"text\",\"text\":\"a\\u001bb\"}");
     QTest::newRow("bidi-text") << QByteArrayLiteral("{\"type\":\"text\",\"text\":\"a\\u202eb\"}");
+    QTest::newRow("non-bool-submit") << QByteArrayLiteral("{\"type\":\"text\",\"text\":\"a\",\"submit\":1}");
+    QTest::newRow("string-submit") << QByteArrayLiteral("{\"type\":\"text\",\"text\":\"a\",\"submit\":\"yes\"}");
+    QTest::newRow("null-submit") << QByteArrayLiteral("{\"type\":\"text\",\"text\":\"a\",\"submit\":null}");
 }
 
 void AgentProtocolTest::invalidInput()
@@ -165,6 +169,16 @@ void AgentProtocolTest::validInput()
     QVERIFY(text.error == InputError::None);
     QVERIFY(text.message.type == InputType::Text);
     QCOMPARE(text.message.value, QString::fromUtf8("中 e\u0301"));
+    QVERIFY(!text.message.submit);
+
+    const auto submit = parseInput(QByteArrayLiteral("{\"type\":\"text\",\"text\":\"hi\",\"submit\":true,\"id\":\"s1\"}"));
+    QVERIFY(submit.error == InputError::None);
+    QVERIFY(submit.message.submit);
+    QCOMPARE(submit.message.id, QJsonValue(QStringLiteral("s1")));
+
+    const auto noSubmit = parseInput(QByteArrayLiteral("{\"type\":\"text\",\"text\":\"hi\",\"submit\":false}"));
+    QVERIFY(noSubmit.error == InputError::None);
+    QVERIFY(!noSubmit.message.submit);
 
     const QStringList keys{
         QStringLiteral("enter"), QStringLiteral("tab"), QStringLiteral("escape"), QStringLiteral("backspace"),
@@ -268,6 +282,47 @@ void AgentProtocolTest::prepareText()
         QVERIFY(prepared.value.endsWith(QStringLiteral("\x1b[201~")));
         QCOMPARE(prepared.value.count(QStringLiteral("\x1b[201~")), 1);
     }
+}
+
+void AgentProtocolTest::prepareTextSubmit()
+{
+    // submit appends CR inside the same prepared unit: after the paste
+    // terminator for bracketed paste, after the direct text otherwise.
+    auto prepared = AgentProtocol::prepareText(QStringLiteral("hello"), true, true);
+    QVERIFY(prepared.delivery == TextDelivery::BracketedPaste);
+    QCOMPARE(prepared.value, QStringLiteral("\x1b[200~hello\x1b[201~\r"));
+
+    prepared = AgentProtocol::prepareText(QStringLiteral("hello"), false, true);
+    QVERIFY(prepared.delivery == TextDelivery::Direct);
+    QCOMPARE(prepared.value, QStringLiteral("hello\r"));
+
+    prepared = AgentProtocol::prepareText(QStringLiteral("a\nb"), true, true);
+    QVERIFY(prepared.delivery == TextDelivery::BracketedPaste);
+    QCOMPARE(prepared.value, QStringLiteral("\x1b[200~a\nb\x1b[201~\r"));
+
+    // A refused text must not press Enter either: nothing is typed at all.
+    prepared = AgentProtocol::prepareText(QStringLiteral("a\nb"), false, true);
+    QVERIFY(prepared.delivery == TextDelivery::Rejected);
+    QVERIFY(prepared.value.isEmpty());
+
+    // CRLF is normalized to LF first, so it hits the same refusal.
+    prepared = AgentProtocol::prepareText(QStringLiteral("a\r\nb"), false, true);
+    QVERIFY(prepared.delivery == TextDelivery::Rejected);
+    QVERIFY(prepared.value.isEmpty());
+
+    // Enter-only is a bare CR in both modes.
+    prepared = AgentProtocol::prepareText(QString(), true, true);
+    QVERIFY(prepared.delivery == TextDelivery::Direct);
+    QCOMPARE(prepared.value, QStringLiteral("\r"));
+    prepared = AgentProtocol::prepareText(QString(), false, true);
+    QVERIFY(prepared.delivery == TextDelivery::Direct);
+    QCOMPARE(prepared.value, QStringLiteral("\r"));
+
+    // Without submit the prepared value is unchanged.
+    prepared = AgentProtocol::prepareText(QStringLiteral("hello"), true, false);
+    QCOMPARE(prepared.value, QStringLiteral("\x1b[200~hello\x1b[201~"));
+    prepared = AgentProtocol::prepareText(QStringLiteral("hello"), false);
+    QCOMPARE(prepared.value, QStringLiteral("hello"));
 }
 
 void AgentProtocolTest::animalTitleFormat()

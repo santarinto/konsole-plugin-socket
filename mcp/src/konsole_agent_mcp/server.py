@@ -91,9 +91,13 @@ def send_text(session: str, text: str, enter: bool = False) -> dict[str, Any]:
     `paste-unavailable`. A paste terminator inside the text is stripped.
 
     Other control characters are rejected; send them with send_key. A trailing
-    newline is content, not an implicit Enter: pass `enter` to submit. Newer
-    plugins acknowledge text/key with matching ok/id replies; older plugins use
-    the compatible snapshot barrier.
+    newline is content, not an implicit Enter: pass `enter` to submit. With
+    `enter`, a plugin advertising atomic submit (meta hints) receives one text
+    frame with submit:true - the plugin inserts the text and presses Enter as
+    one unit, the preferred path for TUI chats (OpenCode, Codex, Claude Code);
+    older plugins get the fallback of an acknowledged text followed by a
+    separate Enter key frame. Newer plugins acknowledge text/key with matching
+    ok/id replies; older plugins use the compatible snapshot barrier.
     """
     return _call(_client.send_text, session, text, enter)
 
@@ -113,10 +117,12 @@ def send_key(session: str, key: str) -> dict[str, Any]:
 def run_command(session: str, command: str, timeout_s: float = 30.0) -> dict[str, Any]:
     """Run a shell command and return its new output.
 
-    Sends `command` plus Enter, then waits for a shell-integration command
-    finished event (OSC 133/777), a silence frame, or the timeout. The result
-    names how completion was detected and includes status/exitCode when the
-    terminal supplied them. Output comes from the lines stream.
+    Sends `command` plus Enter (one atomic text frame when the plugin
+    advertises submit, otherwise an acknowledged text plus a separate Enter),
+    then waits for a shell-integration command finished event (OSC 133/777), a
+    silence frame, or the timeout. The result names how completion was detected
+    and includes status/exitCode when the terminal supplied them. Output comes
+    from the lines stream.
     """
     return _call(_client.run_command, session, command, timeout_s)
 
