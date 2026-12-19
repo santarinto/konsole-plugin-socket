@@ -992,6 +992,14 @@ class AgentSockets:
                     # caller's timeout. A plugin advertising atomic submit gets
                     # the Enter inside that same frame instead of a second one.
                     if self._supports_submit(target):
+                        # An expired deadline must not submit: unlike the
+                        # fallback path (text typed, Enter withheld until the
+                        # acknowledgement checks the deadline), the atomic
+                        # frame carries Enter with it, so check first.
+                        if time.monotonic() >= deadline:
+                            raise AgentSocketError(
+                                "timeout", "run_command deadline expired before sending the command"
+                            )
                         frame: dict[str, Any] = {"type": "text", "text": normalized, "submit": True}
                         if self._supports_ok(target):
                             request_id = f"text-{time.time_ns()}"

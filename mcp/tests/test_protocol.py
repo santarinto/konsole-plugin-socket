@@ -545,6 +545,20 @@ def test_run_command_uses_atomic_submit_without_ok(client: AgentSockets, fake: F
     assert text_frame == {"type": "text", "text": "echo hello", "submit": True}
 
 
+def test_run_command_atomic_expired_deadline_sends_nothing(client: AgentSockets, fake: FakeSession) -> None:
+    # The lines reply is delayed past the caller deadline (0.2s); the atomic
+    # branch must then refuse before sending, not submit and time out after.
+    enable_submit(fake)
+    fake.frame_delays["lines"] = 0.4
+    with pytest.raises(AgentSocketError) as error:
+        client.run_command("1", "echo hello", timeout_s=0.2)
+    assert error.value.code == "timeout"
+    assert "deadline expired" in error.value.message
+    assert fake.wait_in(lambda frames: len(frames) >= 2)
+    assert not any(frame.get("type") == "text" for frame in fake.in_frames)
+    assert not any(frame.get("key") == "enter" for frame in fake.in_frames)
+
+
 def test_run_command_atomic_refusal_sends_no_enter(client: AgentSockets, fake: FakeSession) -> None:
     enable_submit(fake)
     fake.frame_errors["text"] = "paste-unavailable"

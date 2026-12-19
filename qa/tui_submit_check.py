@@ -10,12 +10,13 @@ Modes:
   check ROOT LOGPATH APPPATH      drives ROOT/in and asserts: one submit frame
                                   delivers paste+CR as one unit and submits
                                   whole; multiline submits whole; enter-only
-                                  works; a refused multiline submit (tee, no
-                                  bracketed paste) types nothing.
+                                  works; a refused multiline submit (raw
+                                  receiver, no bracketed paste) types nothing.
 """
 import json
 import os
 import select
+import shlex
 import socket
 import sys
 import time
@@ -28,6 +29,9 @@ def app(log_path: str) -> None:
     marker_start = b"\x1b[200~"
     marker_end = b"\x1b[201~"
     log = open(log_path, "ab", buffering=0)
+    # Joined raw byte stream (no per-read framing): the checker asserts on
+    # this, so a paste+CR split across os.read calls still verifies.
+    raw = open(log_path + ".raw", "ab", buffering=0)
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
     tty.setraw(fd)
@@ -43,6 +47,7 @@ def app(log_path: str) -> None:
             if not chunk:
                 break
             log.write(repr(chunk).encode() + b"\n")
+            raw.write(chunk)
             data = pending + chunk
             pending = b""
             # Hold back a trailing partial paste marker.
@@ -91,6 +96,40 @@ def app(log_path: str) -> None:
             out.flush()
         except OSError:
             pass
+
+
+def raw_receiver(log_path: str) -> None:
+    """Raw-mode byte receiver for the refusal phase.
+
+    Never enables bracketed paste, so the plugin must refuse multiline text.
+    Raw mode reads input immediately - unlike a canonical-mode reader such
+    as tee, there is no line queue a following ctrl-c could discard before
+    the checker inspects what actually arrived.
+    """
+    import termios
+    import tty
+
+    log = open(log_path, "ab", buffering=0)
+    raw = open(log_path + ".raw", "ab", buffering=0)
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    tty.setraw(fd)
+    out = sys.stdout.buffer
+    try:
+        out.write(b"RAW-RECEIVER ready\r\n")
+        out.flush()
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            log.write(repr(chunk).encode() + b"\n")
+            raw.write(chunk)
+            if b"\x03" in chunk:
+                out.write(b"RAW-RECEIVER-EXITED\r\n")
+                out.flush()
+                return
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
 
 
 class OutReader:
@@ -204,7 +243,7 @@ def check(root: str, log_path: str, app_path: str) -> None:
     client = InClient(root)
     try:
         wait_bracketed(client, True)
-        client.shell_command(f"python3 {app_path} app {log_path}")
+        client.shell_command(f"python3 {shlex.quote(app_path)} app {shlex.quote(log_path)}")
         reader.wait_lines(lambda lines: any("TUI prompt>" in line for line in lines))
         print("TUI-SUBMIT QA fake TUI ready OK")
 
@@ -218,16 +257,19 @@ def check(root: str, log_path: str, app_path: str) -> None:
         # The exact-match predicate above already pins the submitted buffer:
         # any stray prefix character would make the line differ.
         assert submitted_count(lines) == 1
-        unit = r"\x1b[200~hello tui\x1b[201~\r"
-        log_text = ""
+        # Joined byte stream (log_path + ".raw"): a terminal is a byte
+        # stream, so paste and CR may legitimately arrive in several reads;
+        # the unit must appear in the joined stream, not in one chunk.
+        unit = b"\x1b[200~hello tui\x1b[201~\r"
+        raw_bytes = b""
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
-            if os.path.exists(log_path):
-                log_text = open(log_path).read()
-                if unit in log_text:
+            if os.path.exists(log_path + ".raw"):
+                raw_bytes = open(log_path + ".raw", "rb").read()
+                if unit in raw_bytes:
                     break
             time.sleep(0.1)
-        assert unit in log_text, f"paste+CR not one delivered unit in app log:\n{log_text}"
+        assert unit in raw_bytes, f"paste+CR not in joined app byte stream: {raw_bytes!r}"
         print("TUI-SUBMIT QA atomic submit delivers paste+CR as one unit OK")
 
         # Multiline atomic submit reaches the TUI whole, submitted once:
@@ -251,38 +293,33 @@ def check(root: str, log_path: str, app_path: str) -> None:
         assert submitted_count(lines) == before + 1
         print("TUI-SUBMIT QA enter-only atomic submit OK")
 
-        # Refusal: with bracketed paste off (tee), a multiline submit is
-        # refused whole - error reply, nothing typed, no Enter pressed.
+        # Refusal: with bracketed paste off (raw receiver, which never
+        # enables DECSET 2004), a multiline submit is refused whole - error
+        # reply, and the receiver's byte log stays empty. The receiver is
+        # inspected BEFORE it is stopped: raw mode has no canonical queue
+        # that a ctrl-c could flush unseen (the flaw of a tee-based check).
         client.send({"type": "key", "key": "ctrl-c"})
         reader.wait_lines(lambda lines: any("TUI-APP-EXITED" in line for line in lines))
         wait_bracketed(client, True)
-        tee_log = log_path + ".tee"
-        client.shell_command(f"tee {tee_log}")
-        # The echoed command line proves the shell accepted the command; the
-        # tee log existing proves tee is actually foreground. bracketedPaste
-        # off alone could also be the shell prompt before tee execs.
-        # The long log path wraps across screen lines, so match the command
-        # start only; the log file existing (polled below) proves tee runs.
-        reader.wait_lines(lambda lines: any("tee /" in line for line in lines))
+        raw_log = log_path + ".rawrecv"
+        raw_bytes_path = raw_log + ".raw"
+        client.shell_command(f"python3 {shlex.quote(app_path)} raw {shlex.quote(raw_log)}")
+        reader.wait_lines(lambda lines: any("RAW-RECEIVER" in line for line in lines))
         deadline = time.monotonic() + 10
-        while not os.path.exists(tee_log) and time.monotonic() < deadline:
+        while not os.path.exists(raw_bytes_path) and time.monotonic() < deadline:
             time.sleep(0.1)
-        assert os.path.exists(tee_log), "tee never created its log file"
+        assert os.path.exists(raw_bytes_path), "raw receiver never created its log file"
         wait_bracketed(client, False)
         client.send({"type": "text", "text": "line one\nline two", "submit": True, "id": "submit-refused"})
         reply = client.read_frame()
         assert reply.get("type") == "error" and reply.get("code") == "paste-unavailable", reply
+        time.sleep(0.5)
+        received = open(raw_bytes_path, "rb").read()
+        assert received == b"", f"refused submit typed into raw receiver: {received!r}"
         client.send({"type": "key", "key": "ctrl-c"})
-        # Back at the shell: this echo only runs once tee is gone. Anything
-        # the refused frame pressed or typed would sit in the tee log by now
-        # (a lone Enter alone writes "\n"), so the log must be exactly empty.
-        # Wait for the shell line editor (bracketedPaste on) before sending:
-        # input queued across the tee-exit mode switch is discarded.
-        wait_bracketed(client, True)
-        client.shell_command("echo k49-tee-done")
-        reader.wait_lines(lambda lines: any(line.strip() == "k49-tee-done" for line in lines))
-        content = open(tee_log).read()
-        assert content == "", f"refused submit typed into tee: {content!r}"
+        reader.wait_lines(lambda lines: any("RAW-RECEIVER-EXITED" in line for line in lines))
+        received = open(raw_bytes_path, "rb").read()
+        assert b"line one" not in received and b"\r" not in received.replace(b"\x03", b""), received
         print("TUI-SUBMIT QA refused submit types nothing and presses no Enter OK")
     finally:
         client.close()
@@ -293,6 +330,8 @@ def main() -> None:
     mode = sys.argv[1]
     if mode == "app":
         app(sys.argv[2])
+    elif mode == "raw":
+        raw_receiver(sys.argv[2])
     elif mode == "check":
         check(sys.argv[2], sys.argv[3], sys.argv[4])
     else:
