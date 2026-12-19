@@ -232,6 +232,11 @@ def meta_watch(root, window_id, service):
                 ["qdbus6", service, "/Sessions/1", "org.kde.konsole.Session.setTitle", "1", marker],
                 check=True,
             )
+            # The D-Bus setTitle overload rewrites the title formats after
+            # emitting the change, so meta.json picks the marker up on the
+            # next screen output (with the animal format applied by default
+            # there is no output until we run something).
+            client.command("cd /tmp" if index % 2 else "cd .")
             deadline = time.monotonic() + 2
             while marker not in seen_titles and time.monotonic() < deadline:
                 time.sleep(0.01)
@@ -252,6 +257,87 @@ def meta_watch(root, window_id, service):
     print(f"READINESS QA concurrent meta.json reads are complete and valid reads={reads[0]} OK")
 
 
+# Keep in sync with AgentRuntime::animalNames() in src/agentruntime.cpp.
+ANIMALS = {
+    "fox", "owl", "lynx", "wolf", "bear", "deer", "hare", "crow", "raven", "finch",
+    "otter", "badger", "mole", "vole", "shrew", "stoat", "weasel", "mink", "lark",
+    "wren", "robin", "heron", "crane", "ibis", "kite", "hawk", "falcon", "kestrel",
+    "merlin", "buzzard", "harrier", "osprey",
+}
+
+
+def _meta_title(root):
+    with open(root + "/meta.json") as meta_file:
+        return json.load(meta_file).get("title", "")
+
+
+def _animal_token(title):
+    return title.split(" — ")[0] if " — " in title else ""
+
+
+def animal_title(root, mode, other=None):
+    deadline = time.monotonic() + 5
+    title = ""
+    token = ""
+    other_title = ""
+    other_token = ""
+    while time.monotonic() < deadline:
+        title = _meta_title(root)
+        token = _animal_token(title)
+        if mode == "pair":
+            other_title = _meta_title(other)
+            other_token = _animal_token(other_title)
+            if token in ANIMALS and other_token in ANIMALS:
+                break
+        elif mode == "on" and token in ANIMALS:
+            break
+        elif mode == "off" and title and token not in ANIMALS:
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError(f"animal title mode={mode} not reached, meta title={title!r} other={other_title!r}")
+    if mode == "pair":
+        assert token != other_token, (title, other_title)
+        print(f"READINESS QA animal tab titles unique OK: {title!r} vs {other_title!r}")
+        return
+    if mode == "on":
+        assert title.startswith(token + " — "), title
+    else:
+        assert not any(title.startswith(animal + " — ") for animal in ANIMALS), title
+    print(f"READINESS QA animal tab title mode={mode} OK: {title!r}")
+
+
+def animal_displayed(root, service, window_id):
+    # Immediately after enabling (the caller sends no input to this session):
+    # the displayed title and the window caption must already carry the animal
+    # prefix, not just meta.json's format-derived title. The meta token only
+    # identifies which animal to expect; the assertions read what Konsole shows.
+    deadline = time.monotonic() + 5
+    meta = {}
+    token = ""
+    while time.monotonic() < deadline:
+        meta = json.load(open(root + "/meta.json"))
+        token = _animal_token(meta.get("title", ""))
+        if token in ANIMALS:
+            break
+        time.sleep(0.05)
+    assert token in ANIMALS, meta.get("title")
+    displayed = subprocess.check_output(
+        ["qdbus6", service, f"/Sessions/{meta['sessionId']}", "org.kde.konsole.Session.title", "1"],
+        text=True,
+    ).strip()
+    assert displayed.startswith(token + " — "), displayed
+    try:
+        caption = subprocess.check_output(["xdotool", "getwindowtitle", window_id], text=True).strip()
+    except subprocess.CalledProcessError:
+        # Legacy WM_NAME is latin-1 and cannot hold the em dash; the UTF-8
+        # _NET_WM_NAME property is what window managers actually show.
+        prop = subprocess.check_output(["xprop", "-id", window_id, "_NET_WM_NAME"], text=True).strip()
+        caption = prop.split("=", 1)[1].strip().strip('"')
+    assert caption.startswith(token + " — "), caption
+    print(f"READINESS QA animal displayed title OK: {displayed!r} caption={caption!r}")
+
+
 def main():
     mode = sys.argv[1]
     if mode == "scroll-isolation":
@@ -264,6 +350,10 @@ def main():
         busy(sys.argv[2], sys.argv[3])
     elif mode == "protocol-extensions":
         protocol_extensions(sys.argv[2])
+    elif mode == "animal-title":
+        animal_title(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)
+    elif mode == "animal-displayed":
+        animal_displayed(sys.argv[2], sys.argv[3], sys.argv[4])
     elif mode == "meta-watch":
         meta_watch(sys.argv[2], sys.argv[3], sys.argv[4])
     else:

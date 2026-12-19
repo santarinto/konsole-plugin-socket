@@ -153,7 +153,7 @@ if(NOT KONSOLEAPP_LIBRARY OR NOT KONSOLEPRIVATE_LIBRARY)
 endif()
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core DBus Network Widgets)
-find_package(KF6 6.0 REQUIRED COMPONENTS CoreAddons I18n XmlGui)
+find_package(KF6 6.0 REQUIRED COMPONENTS Config CoreAddons I18n XmlGui)
 
 configure_file(src/konsole_agentsockets.in.json konsole_agentsockets.json @ONLY)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/konsoleapp_export.h"
@@ -192,6 +192,7 @@ target_link_libraries(konsole_agentsocketsplugin PRIVATE
     Qt6::DBus
     Qt6::Network
     Qt6::Widgets
+    KF6::ConfigCore
     KF6::CoreAddons
     KF6::I18n
     KF6::XmlGui

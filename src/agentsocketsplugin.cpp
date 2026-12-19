@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "agentsocketsplugin.h"
 
+#include "agentprotocol.h"
 #include "agentruntime.h"
 #include "agentsessionbridge.h"
 #include "MainWindow.h"
@@ -13,6 +14,8 @@
 #include "widgets/ViewContainer.h"
 #include "widgets/ViewSplitter.h"
 
+#include <KConfig>
+#include <KConfigGroup>
 #include <KPluginFactory>
 #include <QAction>
 #include <QClipboard>
@@ -383,9 +386,12 @@ QString AgentSocketsPlugin::setBridgeEnabled(Konsole::SessionController *control
             return error;
         }
         _bridges.insert(session, bridge);
+        applyAnimalTabTitle(session, controller);
     } else if (enabled) {
         _bridges.value(session)->updateController(controller);
+        applyAnimalTabTitle(session, controller);
     } else if (auto *bridge = _bridges.take(session)) {
+        releaseAnimalTitle(session, true, controller);
         bridge->stop();
         bridge->deleteLater();
     }
@@ -393,8 +399,138 @@ QString AgentSocketsPlugin::setBridgeEnabled(Konsole::SessionController *control
     return {};
 }
 
+bool AgentSocketsPlugin::animalTabTitlesEnabled() const
+{
+    // Read fresh on every enable: the toggle takes effect for the next
+    // session enabled after the config change, no restart needed.
+    const KConfig config(QStringLiteral("konsolerc"), KConfig::SimpleConfig);
+    return config.group(QStringLiteral("AgentSockets")).readEntry("AnimalTabTitles", true);
+}
+
+QString AgentSocketsPlugin::expandedDisplayedTitle(Konsole::Session *session, Konsole::SessionController *controller) const
+{
+    // Mirror SessionController::snapshot()'s title computation (without the
+    // autosaving suffix, which only its private snapshot path can add): the
+    // expanded format, a '*' while broadcasting input to the copy-to group,
+    // and the session name as fallback.
+    QString title = session->getDynamicTitle().simplified();
+    if (controller && controller->isCopyInputActive()) {
+        title.append(QLatin1Char('*'));
+    }
+    if (title.isEmpty()) {
+        title = session->title(Konsole::Session::NameRole);
+    }
+    return title;
+}
+
+void AgentSocketsPlugin::applyAnimalTabTitle(Konsole::Session *session, Konsole::SessionController *controller)
+{
+    if (!session || !animalTabTitlesEnabled()) {
+        return;
+    }
+
+    if (auto it = _animalTitles.find(session); it != _animalTitles.constEnd()) {
+        // Already named by us in this enable lifetime. While both formats are
+        // still exactly ours, refresh the displayed title. If the user renamed
+        // one format meanwhile (Rename Tab edits local/remote independently),
+        // restore the format that is still ours before releasing the animal,
+        // so no live format keeps using a name another session may receive.
+        const AnimalTitle applied = it.value();
+        const bool localOurs = session->tabTitleFormat(Konsole::Session::LocalTabTitle)
+            == AgentProtocol::animalTitleFormat(applied.localFormat, applied.animal);
+        const bool remoteOurs = session->tabTitleFormat(Konsole::Session::RemoteTabTitle)
+            == AgentProtocol::animalTitleFormat(applied.remoteFormat, applied.animal);
+        if (localOurs && remoteOurs) {
+            session->setTitle(Konsole::Session::DisplayedTitleRole, expandedDisplayedTitle(session, controller));
+        } else {
+            if (localOurs) {
+                session->setTabTitleFormat(Konsole::Session::LocalTabTitle, applied.localFormat);
+            }
+            if (remoteOurs) {
+                session->setTabTitleFormat(Konsole::Session::RemoteTabTitle, applied.remoteFormat);
+            }
+            if (localOurs || remoteOurs) {
+                session->setTitle(Konsole::Session::DisplayedTitleRole, expandedDisplayedTitle(session, controller));
+            }
+            releaseAnimalTitle(session, false, controller);
+        }
+        return;
+    }
+
+    if (session->isTabTitleSetByUser()) {
+        return; // renamed manually before enabling: leave it alone
+    }
+    const QStringList animals = AgentRuntime::animalNames();
+    if (!AgentProtocol::matchingAnimalPrefix(session->tabTitleFormat(Konsole::Session::LocalTabTitle), animals).isEmpty()
+        || !AgentProtocol::matchingAnimalPrefix(session->tabTitleFormat(Konsole::Session::RemoteTabTitle), animals).isEmpty()) {
+        return; // a crafted format already starts with an animal name: do not stack ours on top
+    }
+
+    const QString animal = AgentRuntime::nextAnimalName(_usedAnimalNames);
+    AnimalTitle state;
+    state.animal = animal;
+    state.localFormat = session->tabTitleFormat(Konsole::Session::LocalTabTitle);
+    state.remoteFormat = session->tabTitleFormat(Konsole::Session::RemoteTabTitle);
+    _usedAnimalNames.insert(animal);
+    _animalTitles.insert(session, state);
+    // Own cleanup hook (also for sessions enabled without any controller action,
+    // e.g. via D-Bus): freeing on destruction never dereferences the session.
+    connect(session, &QObject::destroyed, this, [this, session](QObject *) { releaseAnimalTitle(session, false); });
+
+    session->setTabTitleFormat(Konsole::Session::LocalTabTitle,
+                               AgentProtocol::animalTitleFormat(state.localFormat, animal));
+    session->setTabTitleFormat(Konsole::Session::RemoteTabTitle,
+                               AgentProtocol::animalTitleFormat(state.remoteFormat, animal));
+    session->tabTitleSetByUser(true);
+    // snapshot() is a private slot and recomputes the displayed title from the
+    // format on the next interaction; set the expanded title now so the tab
+    // shows the full name at once instead of the bare animal.
+    session->setTitle(Konsole::Session::DisplayedTitleRole, expandedDisplayedTitle(session, controller));
+}
+
+void AgentSocketsPlugin::releaseAnimalTitle(Konsole::Session *session, bool restoreFormats, Konsole::SessionController *controller)
+{
+    auto it = _animalTitles.find(session);
+    if (it == _animalTitles.constEnd()) {
+        return;
+    }
+    const AnimalTitle state = it.value();
+    _animalTitles.erase(it);
+    _usedAnimalNames.remove(state.animal);
+    if (!restoreFormats) {
+        return;
+    }
+    // Sockets off: give the tab its previous formats back, unless the user
+    // renamed it meanwhile (then the current formats are theirs, keep them).
+    bool restored = true;
+    bool restoredAny = false;
+    if (session->tabTitleFormat(Konsole::Session::LocalTabTitle)
+        == AgentProtocol::animalTitleFormat(state.localFormat, state.animal)) {
+        session->setTabTitleFormat(Konsole::Session::LocalTabTitle, state.localFormat);
+        restoredAny = true;
+    } else {
+        restored = false;
+    }
+    if (session->tabTitleFormat(Konsole::Session::RemoteTabTitle)
+        == AgentProtocol::animalTitleFormat(state.remoteFormat, state.animal)) {
+        session->setTabTitleFormat(Konsole::Session::RemoteTabTitle, state.remoteFormat);
+        restoredAny = true;
+    } else {
+        restored = false;
+    }
+    if (restored) {
+        session->tabTitleSetByUser(false);
+    }
+    if (restoredAny) {
+        // Publish the restored title at once instead of leaving the animal
+        // prefix visible until the next controller snapshot.
+        session->setTitle(Konsole::Session::DisplayedTitleRole, expandedDisplayedTitle(session, controller));
+    }
+}
+
 void AgentSocketsPlugin::removeBridge(Konsole::Session *session)
 {
+    releaseAnimalTitle(session, false);
     if (auto *bridge = _bridges.take(session)) {
         bridge->stop();
         bridge->deleteLater();

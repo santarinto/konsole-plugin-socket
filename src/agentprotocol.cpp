@@ -198,6 +198,28 @@ PreparedText prepareText(const QString &text, bool bracketedPasteEnabled)
     return {.delivery = TextDelivery::Direct, .value = value};
 }
 
+QString animalTitleFormat(const QString &existingFormat, const QString &animalName)
+{
+    if (animalName.isEmpty() || existingFormat == animalName
+        || existingFormat.startsWith(animalName + QStringLiteral(" — "))) {
+        return existingFormat;
+    }
+    if (existingFormat.isEmpty()) {
+        return animalName;
+    }
+    return animalName + QStringLiteral(" — ") + existingFormat;
+}
+
+QString matchingAnimalPrefix(const QString &format, const QStringList &animals)
+{
+    for (const QString &animal : animals) {
+        if (format == animal || format.startsWith(animal + QStringLiteral(" — "))) {
+            return animal;
+        }
+    }
+    return {};
+}
+
 QJsonObject snapshotObject(const SnapshotData &snapshot)
 {
     QJsonArray lines;

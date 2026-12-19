@@ -6,6 +6,7 @@
 
 #include <QHash>
 #include <QPointer>
+#include <QSet>
 
 class QAction;
 class AgentSessionBridge;
@@ -45,6 +46,10 @@ private:
     // menu shows it, and enableSession returns it on D-Bus without a dialog.
     QString setBridgeEnabled(Konsole::SessionController *controller, bool enabled);
     void removeBridge(Konsole::Session *session);
+    bool animalTabTitlesEnabled() const;
+    QString expandedDisplayedTitle(Konsole::Session *session, Konsole::SessionController *controller) const;
+    void applyAnimalTabTitle(Konsole::Session *session, Konsole::SessionController *controller);
+    void releaseAnimalTitle(Konsole::Session *session, bool restoreFormats, Konsole::SessionController *controller = nullptr);
     void updateActions(Konsole::Session *session);
 
     QString _runtimeRoot;
@@ -54,4 +59,11 @@ private:
     QHash<Konsole::Session *, QList<QPointer<QAction>>> _actions;
     QHash<Konsole::Session *, QList<QPointer<QAction>>> _copyActions;
     QHash<Konsole::Session *, QList<QPointer<QAction>>> _renameActions;
+    QSet<QString> _usedAnimalNames;
+    struct AnimalTitle {
+        QString animal;
+        QString localFormat;
+        QString remoteFormat;
+    };
+    QHash<Konsole::Session *, AnimalTitle> _animalTitles;
 };

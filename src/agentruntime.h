@@ -3,7 +3,9 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QSet>
 #include <QString>
+#include <QStringList>
 
 namespace AgentRuntime
 {
@@ -26,4 +28,8 @@ QString preferredSessionName(const QString &cwd, const QString &title);
 QString uniqueSessionName(const QString &rootPath, const QString &base, const QString &ownDirectoryName);
 bool ensureRoot(QString *path, QString *error);
 void cleanupStaleEntries(const QString &rootPath);
+/// English animal names offered for human-readable tab titles, in allocation order.
+QStringList animalNames();
+/// First name not in `used`: the animals in order, then "<animal>-2", "<animal>-3", ...
+QString nextAnimalName(const QSet<QString> &used);
 }
