@@ -20,6 +20,13 @@ built against; see README.
   links, supported input frames and short usage hints. Added an agent quickstart
   with MCP, socat and Python examples. The metadata version remains `1`.
 - Opt-in `ok` acknowledgements for `text` and `key` frames carrying an `id`.
+- Atomic text+submit for TUI chats: a `text` frame with `submit:true` inserts
+  the text and presses Enter as one unit (after the bracketed-paste terminator
+  when applicable), advertised in `meta.json` hints as `{submit:true}` while
+  the metadata version stays `1`. MCP `send_text(enter=True)`, `run_command`
+  and `create_session` use it when advertised and fall back to text plus a
+  separate Enter frame for older plugins; a refused text (`paste-unavailable`)
+  still types nothing and presses no Enter (KPLS-49).
 - `in:snapshot` now reports `bracketedPaste` and `buffer`, and accepts an
   optional `history` count (up to 2,000) to return existing completed lines and
   scrollback without changing the visible `lines`. MCP `tail_lines` uses it and
