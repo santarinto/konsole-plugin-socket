@@ -120,7 +120,9 @@ void AgentInputHandler::processFrame(const QByteArray &frame)
             sendError(QByteArrayLiteral("not-ready"), _writer);
             return;
         }
-        const auto prepared = AgentProtocol::prepareText(result.message.value, emulation->programBracketedPasteMode());
+        const auto prepared = AgentProtocol::prepareText(result.message.value,
+                                                         emulation->programBracketedPasteMode(),
+                                                         result.message.submit);
         if (prepared.delivery == AgentProtocol::TextDelivery::Rejected) {
             sendError(QByteArrayLiteral("paste-unavailable"), _writer);
             return;
