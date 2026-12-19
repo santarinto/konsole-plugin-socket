@@ -776,7 +776,10 @@ class AgentSockets:
 
         The snapshot reply is ordered after the earlier frames, so an error
         written while processing the text (for example paste-unavailable)
-        arrives first and raises from read_frame. Only then may Enter be sent.
+        arrives first and raises from read_frame. Only then may the caller
+        proceed - on the fallback path that means sending Enter; on the atomic
+        submit path the Enter already rode inside the confirmed frame, so a
+        timeout here must not be read as "nothing was delivered".
         A peer that stays connected but never answers is bounded by
         ``deadline`` (monotonic time); nothing is sent after it expires.
         """
@@ -787,7 +790,7 @@ class AgentSockets:
             if remaining <= 0:
                 raise AgentSocketError(
                     "timeout",
-                    "the in socket did not confirm the text before the deadline; Enter was not sent",
+                    "the in socket did not confirm the text before the deadline",
                 )
             frame = connection.read_frame(min(remaining, READ_TIMEOUT))
             if frame is None:
@@ -851,11 +854,9 @@ class AgentSockets:
                     frame["id"] = request_id
                     connection.send(frame)
                     self._await_ok(connection, request_id, time.monotonic() + ACK_TIMEOUT)
-                elif text:
-                    connection.send(frame)
-                    self._await_text_accepted(connection, time.monotonic() + ACK_TIMEOUT)
                 else:
                     connection.send(frame)
+                    self._await_text_accepted(connection, time.monotonic() + ACK_TIMEOUT)
             elif text:
                 if use_ok:
                     request_id = f"text-{time.time_ns()}"

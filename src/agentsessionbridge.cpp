@@ -724,7 +724,7 @@ bool AgentSessionBridge::writeMetadata(QString *error)
                          QJsonArray{QStringLiteral("text"), QStringLiteral("key"), QStringLiteral("snapshot"), QStringLiteral("lines")}},
                         {QStringLiteral("hints"),
                          QJsonArray{
-                             QStringLiteral("Send Enter as a separate key frame; text never submits implicitly."),
+                             QStringLiteral("Without {submit:true}, send Enter as a separate key frame; text never submits implicitly."),
                              QStringLiteral("A text frame with {submit:true} inserts the text and presses Enter as one atomic unit."),
                              QStringLiteral("Send text in one frame; when snapshot.bracketedPaste is true it is delivered as one bracketed paste."),
                              QStringLiteral("text/key succeed silently without id; with id the reply is {type:ok,id}."),

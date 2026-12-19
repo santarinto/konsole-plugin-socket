@@ -189,6 +189,36 @@ def test_send_text_enter_only_atomic(client: AgentSockets, fake: FakeSession) ->
     assert frame["submit"] is True
 
 
+def test_send_text_enter_only_atomic_barrier_without_ok(client: AgentSockets, fake: FakeSession) -> None:
+    enable_submit(fake, ack=False)
+    client.send_text("1", "", enter=True)
+    assert fake.wait_in(lambda frames: len(frames) >= 2)
+    assert fake.in_frames[0] == {"type": "text", "text": "", "submit": True}
+    assert fake.in_frames[1]["type"] == "snapshot"
+    assert not any(frame.get("type") == "key" for frame in fake.in_frames)
+
+
+def test_send_text_atomic_barrier_refusal_sends_no_enter(client: AgentSockets, fake: FakeSession) -> None:
+    enable_submit(fake, ack=False)
+    fake.frame_errors["text"] = "paste-unavailable"
+    with pytest.raises(AgentSocketError) as error:
+        client.send_text("1", "line one\nline two", enter=True)
+    assert error.value.code == "paste-unavailable"
+    assert fake.wait_in(lambda frames: len(frames) >= 2)
+    assert [frame.get("type") for frame in fake.in_frames] == ["text", "snapshot"]
+    assert fake.in_frames[0].get("submit") is True
+    assert not any(frame.get("key") == "enter" for frame in fake.in_frames)
+
+
+def test_send_text_without_enter_never_sends_submit(client: AgentSockets, fake: FakeSession) -> None:
+    enable_submit(fake, ack=False)
+    client.send_text("1", "hello", enter=False)
+    assert fake.wait_in(lambda frames: len(frames) >= 2)
+    texts = [frame for frame in fake.in_frames if frame.get("type") == "text"]
+    assert texts == [{"type": "text", "text": "hello"}]
+    assert "submit" not in texts[0]
+
+
 def test_send_text_atomic_refusal_sends_no_enter(client: AgentSockets, fake: FakeSession) -> None:
     enable_submit(fake)
     fake.frame_errors["text"] = "paste-unavailable"
@@ -488,6 +518,44 @@ def test_run_command_uses_atomic_submit(client: AgentSockets, fake: FakeSession)
     assert isinstance(text_frame.get("id"), str)
 
 
+def test_run_command_uses_atomic_submit_without_ok(client: AgentSockets, fake: FakeSession) -> None:
+    enable_submit(fake, ack=False)
+
+    def feed() -> None:
+        assert fake.wait_in(lambda frames: any(frame.get("submit") for frame in frames))
+        fake.push_out(
+            {
+                "type": "command",
+                "source": "osc133",
+                "event": "finished",
+                "commandId": 8,
+                "status": "unknown",
+                "exitCode": None,
+            }
+        )
+
+    thread, errors = _start_feed(feed)
+    result = client.run_command("1", "echo hello", timeout_s=5)
+    _join_feed(thread, errors)
+    assert result["completion"] == "event"
+    assert fake.wait_in(lambda frames: len(frames) >= 3 and frames[-1] == {"type": "lines", "enabled": False})
+    kinds = [frame["type"] for frame in fake.in_frames]
+    assert kinds == ["lines", "text", "snapshot", "lines"]
+    text_frame = fake.in_frames[1]
+    assert text_frame == {"type": "text", "text": "echo hello", "submit": True}
+
+
+def test_run_command_atomic_refusal_sends_no_enter(client: AgentSockets, fake: FakeSession) -> None:
+    enable_submit(fake)
+    fake.frame_errors["text"] = "paste-unavailable"
+    with pytest.raises(AgentSocketError) as error:
+        client.run_command("1", "line one\nline two", timeout_s=5)
+    assert error.value.code == "paste-unavailable"
+    assert fake.wait_in(lambda frames: any(frame.get("type") == "text" for frame in frames))
+    assert fake.in_frames[1].get("submit") is True
+    assert not any(frame.get("key") == "enter" for frame in fake.in_frames)
+
+
 def test_run_command_ignores_stale_silence(client: AgentSockets, fake: FakeSession) -> None:
     def feed() -> None:
         assert fake.wait_in(lambda frames: any(frame.get("type") == "text" for frame in frames))
@@ -552,7 +620,7 @@ def test_run_command_respects_timeout_with_silent_peer(client: AgentSockets, fak
         client.run_command("1", "echo one", timeout_s=1)
     elapsed = time.monotonic() - started
     assert error.value.code == "timeout"
-    assert "Enter was not sent" in error.value.message
+    assert "did not confirm the text" in error.value.message
     assert elapsed < 2.5, elapsed
     assert not any(frame.get("key") == "enter" for frame in fake.in_frames)
 

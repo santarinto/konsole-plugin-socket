@@ -305,6 +305,11 @@ void AgentProtocolTest::prepareTextSubmit()
     QVERIFY(prepared.delivery == TextDelivery::Rejected);
     QVERIFY(prepared.value.isEmpty());
 
+    // CRLF is normalized to LF first, so it hits the same refusal.
+    prepared = AgentProtocol::prepareText(QStringLiteral("a\r\nb"), false, true);
+    QVERIFY(prepared.delivery == TextDelivery::Rejected);
+    QVERIFY(prepared.value.isEmpty());
+
     // Enter-only is a bare CR in both modes.
     prepared = AgentProtocol::prepareText(QString(), true, true);
     QVERIFY(prepared.delivery == TextDelivery::Direct);
