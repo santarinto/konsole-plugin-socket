@@ -1248,6 +1248,20 @@ def test_label_validation_matches_plugin_rules(client: AgentSockets, runtime_dir
         invalid_fields.close()
 
 
+def test_label_whitespace_matches_qt_trimmed(client: AgentSockets, runtime_dir: Path) -> None:
+    session = _labeled(runtime_dir, "333-1", project="\u0085benchmark\u0085", instance_id="inst-3")
+    try:
+        entry = client.list_sessions(project="\u0085benchmark\u0085")[0]
+        assert entry["session"] == "333-1"
+        assert entry["labels"] == {"project": "benchmark"}
+        assert entry["live"] is True
+        with pytest.raises(AgentSocketError) as error:
+            client.list_sessions(project="bench\u0085mark")
+        assert error.value.code == "bad-request"
+    finally:
+        session.close()
+
+
 def test_labels_are_explicit_not_inferred_from_ssh_cwd_or_title(
     client: AgentSockets, runtime_dir: Path
 ) -> None:

@@ -105,7 +105,7 @@ _BAD_LABEL_CODEPOINTS = frozenset({0x061C, 0x200E, 0x200F, 0x2028, 0x2029})
 
 def _is_qt_space(character: str) -> bool:
     """Whitespace trimmed by QString::trimmed (not U+001C..U+001F)."""
-    if character in "\t\n\v\f\r":
+    if character in "\t\n\v\f\r" or character == "\u0085":
         return True
     return unicodedata.category(character) in ("Zs", "Zl", "Zp")
 
