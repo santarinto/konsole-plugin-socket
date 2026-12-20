@@ -44,7 +44,10 @@ or the environment Konsole was started with): `KONSOLE_AGENT_PROJECT`,
 `labels` object in `meta.json` for that socket lifetime only. MCP
 `list_sessions(project="ai-server", agent="deepseek")` filters by them; the JSON
 CLI `konsole-agent-discover list|resolve --project ... --role ... --agent ...`
-uses the same code and refuses ambiguous or replaced sessions. See
+uses the same code and refuses ambiguous matches. Replacement detection
+(`session-changed`) applies to repeated calls on one `AgentSockets` client
+instance; the CLI is one-shot, so use the returned `instanceId` when addressing
+that exact socket lifetime. See
 [Explicit discovery labels](https://github.com/santarinto/konsole-plugin-socket/blob/main/docs/protocol.md#explicit-discovery-labels).
 
 ## socat

@@ -42,8 +42,14 @@ uv run --project /absolute/path/to/konsole-plugin-socket/mcp \
 one live session object (with `name`, `session`, `instanceId`, `live`,
 `labels`, `path`) only when the match is unique, and exits non-zero with
 `ambiguous-session` and a `candidates` list when several live tabs match. The
-CLI is one-shot and does not remember previous choices between invocations; use
-the returned `name`/`session` or `instanceId` with the other MCP tools.
+CLI is one-shot and does not remember previous choices between invocations. Use
+the returned `instanceId` when an operation must target that exact
+enabled-socket lifetime; a directory name, session id or human-readable `name`
+is a reusable alias that can point to a replacement after sockets are re-enabled
+or Konsole restarts. The MCP server accepts both forms: `instanceId` names one
+lifetime, while other handles are resolved on first use and the server remembers
+the resolved identity for later calls on that server instance (a replacement
+then answers `session-changed`).
 The module helper `AgentSockets.resolve_labels()` keeps a `session-changed`
 guard for repeated calls on one client instance (a session closed, re-enabled
 or replaced by a Konsole restart is refused instead of silently switching);
