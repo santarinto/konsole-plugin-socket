@@ -31,18 +31,30 @@ def _call(function: Any, *args: Any, **kwargs: Any) -> Any:
 
 
 @server.tool()
-def list_sessions() -> list[dict[str, Any]]:
-    """List Konsole sessions with Agent sockets enabled.
+def list_sessions(
+    project: str | None = None,
+    role: str | None = None,
+    agent: str | None = None,
+) -> list[dict[str, Any]]:
+    """List Konsole sessions with Agent sockets enabled, optionally filtered by explicit labels.
 
     Each entry carries the discovery directory name, session id, instance id,
-    startedAt, the human-readable `name`, title, cwd, terminal size, windowId,
-    bracketedPaste, framing, docs and in.frames/in.hints from meta.json, whether
-    the out socket answers, and a stale marker with a reason for directories whose
+    startedAt, the human-readable `name`, explicit `labels` (`project`, `role`,
+    `agent` when set), title, cwd, terminal size, windowId, bracketedPaste,
+    framing, docs and in.frames/in.hints from meta.json, whether the out socket
+    answers (`live`), and a stale marker with a reason for directories whose
     Konsole process or sockets are gone. The directory name is
     `<konsolePid>-<sessionId>`; `instanceId` identifies one enabled-socket
     lifetime and changes when sockets are enabled again or Konsole restarts.
+
+    Optional `project`, `role` and `agent` filters match explicit labels from
+    meta.json (exact match, trimmed, all given filters must agree). Filtering
+    reads discovery metadata only and never reads terminal contents or history;
+    old metadata without labels never matches. Duplicate live matches are
+    returned as separate entries - nothing is chosen automatically. Sessions
+    whose sockets are disabled are never enabled or listed.
     """
-    return _call(_client.list_sessions)
+    return _call(_client.list_sessions, project=project, role=role, agent=agent)
 
 
 @server.tool()

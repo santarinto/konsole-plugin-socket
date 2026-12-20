@@ -98,6 +98,54 @@ def _is_control(character: str) -> bool:
     return 0x202A <= code <= 0x202E or 0x2066 <= code <= 0x2069
 
 
+LABEL_KEYS = ("project", "role", "agent")
+MAX_LABEL_LENGTH = 128
+
+
+def _normalize_label(value: Any) -> str | None:
+    """Validate an explicit discovery label; mirrors AgentRuntime::normalizeLabel."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or len(text) > MAX_LABEL_LENGTH:
+        return None
+    if any(_is_control(character) for character in text):
+        return None
+    return text
+
+
+def _meta_labels(meta: dict[str, Any]) -> dict[str, str]:
+    raw = meta.get("labels")
+    if not isinstance(raw, dict):
+        return {}
+    labels: dict[str, str] = {}
+    for key in LABEL_KEYS:
+        normalized = _normalize_label(raw.get(key))
+        if normalized is not None:
+            labels[key] = normalized
+    return labels
+
+
+def _normalize_label_filters(
+    project: str | None = None,
+    role: str | None = None,
+    agent: str | None = None,
+) -> dict[str, str]:
+    filters: dict[str, str] = {}
+    for key, value in (("project", project), ("role", role), ("agent", agent)):
+        if value is None:
+            continue
+        normalized = _normalize_label(value)
+        if normalized is None:
+            raise AgentSocketError(
+                "bad-request",
+                f"label filter {key!r} must be a non-empty string of at most "
+                f"{MAX_LABEL_LENGTH} printable characters",
+            )
+        filters[key] = normalized
+    return filters
+
+
 _PASTE_END = "\x1b[201~"
 
 
@@ -177,6 +225,11 @@ class Session:
     def cwd(self) -> str | None:
         value = self.meta.get("cwd")
         return str(value) if value else None
+
+    @property
+    def labels(self) -> dict[str, str]:
+        """Explicit project/role/agent labels attached to this socket lifetime."""
+        return _meta_labels(self.meta)
 
     @property
     def columns(self) -> int:
@@ -586,17 +639,31 @@ class AgentSockets:
             )
         self._identities[key] = current
 
-    def list_sessions(self) -> list[dict[str, Any]]:
+    def list_sessions(
+        self,
+        project: str | None = None,
+        role: str | None = None,
+        agent: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """List discovery entries, optionally filtered by explicit labels.
+
+        Labels come from meta.json only; filtering never reads the terminal.
+        Entries without labels (old plugins or unlabeled tabs) never match a
+        label filter. Multiple live matches are returned as separate entries;
+        this method never picks one of them.
+        """
+        filters = _normalize_label_filters(project, role, agent)
         if self.root.exists():
             _check_owner(self.root)
         sessions: list[dict[str, Any]] = []
         for entry in self._entries():
-            record: dict[str, Any] = {"session": entry.name, "stale": False}
+            record: dict[str, Any] = {"session": entry.name, "stale": False, "labels": {}}
             try:
                 _check_owner(entry)
                 if not entry.is_dir():
                     raise AgentSocketError("protocol", "not a directory")
                 meta = _read_meta(entry)
+                labels = _meta_labels(meta)
                 record.update(
                     {
                         # Numeric meta.json fields never leave as inf/nan: a
@@ -606,6 +673,7 @@ class AgentSockets:
                         "instanceId": meta.get("instanceId"),
                         "startedAt": meta.get("startedAt"),
                         "name": meta.get("name"),
+                        "labels": labels,
                         "identity": Session(name=entry.name, directory=entry, meta=meta).identity,
                         "title": meta.get("title"),
                         "cwd": meta.get("cwd"),
@@ -620,6 +688,16 @@ class AgentSockets:
                         "in": meta.get("in", {}),
                     }
                 )
+            except AgentSocketError as error:
+                record["stale"] = True
+                record["reason"] = error.message
+                record["live"] = False
+                if not filters:
+                    sessions.append(record)
+                continue
+            if filters and any(labels.get(key) != value for key, value in filters.items()):
+                continue
+            try:
                 if not _pid_alive(_meta_pid(meta)):
                     raise AgentSocketError("stale", "the Konsole process is not running")
                 for channel in ("in", "out"):
@@ -635,6 +713,67 @@ class AgentSockets:
                 record["live"] = False
             sessions.append(record)
         return sessions
+
+    def resolve_labels(
+        self,
+        *,
+        project: str | None = None,
+        role: str | None = None,
+        agent: str | None = None,
+    ) -> Session:
+        """Resolve explicit labels to exactly one live session.
+
+        At least one label is required. Ambiguous live matches raise
+        ``ambiguous-session`` and list the candidates; a session previously
+        resolved for the same labels that was closed, restarted or replaced
+        raises ``session-changed`` instead of silently moving to the new one.
+        """
+        filters = _normalize_label_filters(project, role, agent)
+        if not filters:
+            raise AgentSocketError("bad-request", "provide at least one of project, role or agent")
+        key = "labels:" + json.dumps(filters, sort_keys=True, separators=(",", ":"))
+        records = self.list_sessions(**filters)
+        live = [record for record in records if record.get("live") and not record.get("stale")]
+        if len(live) > 1:
+            names = ", ".join(
+                f"{record['session']} (instance {record.get('instanceId') or record.get('identity')})"
+                for record in live
+            )
+            raise AgentSocketError(
+                "ambiguous-session",
+                f"labels {filters!r} match several live sessions ({names}); "
+                "pass the discovery directory name or the instanceId from list_sessions",
+            )
+        previous = self._identities.get(key)
+        if not live:
+            if previous is not None:
+                raise AgentSocketError(
+                    "session-changed",
+                    f"labeled session {filters!r} no longer resolves to {previous[0]!r} "
+                    f"(instance {previous[1]}): it was closed, restarted or replaced. "
+                    "Call list_sessions and use the new directory name or instanceId.",
+                )
+            stale = [record for record in records if record.get("stale")]
+            if stale:
+                names = ", ".join(record["session"] for record in stale)
+                raise AgentSocketError(
+                    "not-found",
+                    f"no live session matches labels {filters!r}; stale entries: {names}",
+                )
+            raise AgentSocketError("not-found", f"no live session matches labels {filters!r}")
+        try:
+            target = self._session(live[0]["session"])
+        except AgentSocketError as error:
+            if previous is not None and error.code == "not-found":
+                raise AgentSocketError(
+                    "session-changed",
+                    f"labeled session {filters!r} no longer resolves to {previous[0]!r} "
+                    f"(instance {previous[1]}): it was closed, restarted or replaced. "
+                    "Call list_sessions and use the new directory name or instanceId.",
+                ) from error
+            raise
+        self._check_identity(key, target)
+        return target
 
     @staticmethod
     def _probe(out_path: Path, timeout: float = 0.3) -> bool:

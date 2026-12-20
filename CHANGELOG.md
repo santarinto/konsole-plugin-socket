@@ -11,6 +11,16 @@ built against; see README.
 
 ### Added
 
+- Explicit discovery labels: optional `KONSOLE_AGENT_PROJECT`,
+  `KONSOLE_AGENT_ROLE` and `KONSOLE_AGENT_AGENT` session environment values are
+  captured when Agent sockets are enabled and written as an additive `labels`
+  object in `meta.json` for that socket lifetime only (metadata version stays
+  `1`; old metadata and clients stay compatible). MCP
+  `list_sessions(project=..., role=..., agent=...)` filters by labels and
+  returns `name`, `instanceId`, `live` and `labels` without reading terminal
+  contents; duplicate live matches remain explicit, and the JSON CLI
+  `konsole-agent-discover list|resolve` resolves labels only when unique and
+  refuses ambiguous or replaced sessions (KPLS-50).
 - Enabled tabs get a short English animal name prepended to their tab title
   format by default (`fox — %d : %n`), so a person can tell many tabs apart;
   disable with `AnimalTabTitles=false` in the `konsolerc` `[AgentSockets]`

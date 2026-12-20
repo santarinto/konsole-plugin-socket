@@ -1107,3 +1107,359 @@ def test_list_sessions_is_strict_json_safe(runtime_dir: Path) -> None:
         assert entry["sessionId"] is None
     finally:
         session.close()
+
+
+def _labeled(
+    runtime_dir: Path,
+    directory: str,
+    *,
+    project: str | None = None,
+    role: str | None = None,
+    agent: str | None = None,
+    instance_id: str,
+    **meta: object,
+) -> FakeSession:
+    labels = {
+        key: value
+        for key, value in (("project", project), ("role", role), ("agent", agent))
+        if value is not None
+    }
+    values: dict[str, object] = {"instanceId": instance_id}
+    if labels:
+        values["labels"] = labels
+    values.update(meta)
+    return FakeSession(runtime_dir, directory, meta=values)
+
+
+def test_list_sessions_filters_labels_and_returns_live_identity(
+    client: AgentSockets, runtime_dir: Path
+) -> None:
+    first = _labeled(
+        runtime_dir,
+        "111-1",
+        project="benchmark",
+        role="deepseek",
+        agent="deepseek",
+        instance_id="inst-1",
+        name="benchmark-tab",
+    )
+    second = _labeled(
+        runtime_dir,
+        "222-1",
+        project="ai-server",
+        role="deepseek",
+        agent="deepseek",
+        instance_id="inst-2",
+        name="ai-server-tab",
+    )
+    third = _labeled(
+        runtime_dir,
+        "333-1",
+        project="ai-server",
+        role="astra",
+        agent="astra",
+        instance_id="inst-3",
+        name="astra-tab",
+    )
+    try:
+        deepseek = client.list_sessions(agent="deepseek")
+        assert {entry["session"] for entry in deepseek} == {"111-1", "222-1"}
+        assert {entry["labels"]["project"] for entry in deepseek} == {"benchmark", "ai-server"}
+        assert all(entry["live"] is True and entry["instanceId"] for entry in deepseek)
+
+        picked = client.list_sessions(project="ai-server", role="deepseek")
+        assert len(picked) == 1
+        entry = picked[0]
+        assert entry["session"] == "222-1"
+        assert entry["name"] == "ai-server-tab"
+        assert entry["instanceId"] == "inst-2"
+        assert entry["live"] is True
+        assert entry["labels"] == {"project": "ai-server", "role": "deepseek", "agent": "deepseek"}
+
+        astra = client.list_sessions(project="ai-server", role="astra")
+        assert [entry["session"] for entry in astra] == ["333-1"]
+        assert astra[0]["instanceId"] == "inst-3"
+        assert astra[0]["live"] is True
+
+        # Discovery reads metadata and probes liveness; it never writes input
+        # or extracts terminal contents.
+        assert first.in_frames == [] and second.in_frames == [] and third.in_frames == []
+    finally:
+        first.close()
+        second.close()
+        third.close()
+
+
+def test_list_sessions_label_filters_are_exact_and_trimmed(
+    client: AgentSockets, runtime_dir: Path
+) -> None:
+    session = _labeled(
+        runtime_dir,
+        "111-1",
+        project="benchmark",
+        role="deepseek",
+        instance_id="inst-1",
+    )
+    try:
+        entry = client.list_sessions(project=" benchmark ", role="deepseek")[0]
+        assert entry["labels"] == {"project": "benchmark", "role": "deepseek"}
+        assert client.list_sessions(project="Benchmark") == []
+        assert client.list_sessions(project="benchmark", agent="deepseek") == []
+        assert client.list_sessions(role="deepseek", agent="other") == []
+        for kwargs in ({"project": ""}, {"role": "   "}, {"agent": 3}):
+            with pytest.raises(AgentSocketError) as error:
+                client.list_sessions(**kwargs)  # type: ignore[arg-type]
+            assert error.value.code == "bad-request"
+    finally:
+        session.close()
+
+
+def test_labels_are_explicit_not_inferred_from_ssh_cwd_or_title(
+    client: AgentSockets, runtime_dir: Path
+) -> None:
+    ssh_tab = _labeled(
+        runtime_dir,
+        "111-1",
+        project="ai-server",
+        agent="astra",
+        instance_id="inst-astra",
+        cwd="/home/user/local-checkout",
+        title="ssh production",
+        name="old-project",
+        snapshot=snapshot_frame(["PROJECT: secret-screen-text"], rows=1),
+    )
+    unlabeled = FakeSession(
+        runtime_dir,
+        "222-1",
+        meta={
+            "instanceId": "inst-plain",
+            "cwd": "/home/user/ai-server",
+            "title": "ai-server",
+            "name": "ai-server",
+        },
+    )
+    try:
+        selected = client.list_sessions(project="ai-server", agent="astra")
+        assert [entry["session"] for entry in selected] == ["111-1"]
+        assert selected[0]["cwd"] == "/home/user/local-checkout"
+        assert selected[0]["name"] == "old-project"
+        # Local cwd, title and human name are not labels.
+        assert client.list_sessions(project="local-checkout") == []
+        assert client.list_sessions(project="old-project") == []
+        assert [entry["session"] for entry in client.list_sessions(project="ai-server")] == ["111-1"]
+        assert [entry["session"] for entry in client.list_sessions(agent="astra")] == ["111-1"]
+        # Old metadata without labels never matches inferred values.
+        assert client.list_sessions(project="ai-server", agent="astra")[0]["session"] != "222-1"
+        assert all(entry["labels"] == {} for entry in client.list_sessions() if entry["session"] == "222-1")
+        dumped = json.dumps(selected)
+        assert "secret-screen-text" not in dumped
+        assert ssh_tab.in_frames == [] and unlabeled.in_frames == []
+    finally:
+        ssh_tab.close()
+        unlabeled.close()
+
+
+def test_list_sessions_old_metadata_and_invalid_labels_are_compatible(
+    client: AgentSockets, runtime_dir: Path
+) -> None:
+    legacy = FakeSession(runtime_dir, "111-1")
+    malformed = FakeSession(
+        runtime_dir,
+        "222-1",
+        meta={"instanceId": "inst-bad", "labels": ["project=benchmark"]},
+    )
+    invalid_fields = FakeSession(
+        runtime_dir,
+        "333-1",
+        meta={
+            "instanceId": "inst-invalid",
+            "labels": {
+                "project": "  benchmark  ",
+                "role": "bad\nrole",
+                "agent": 42,
+                "other": "ignored",
+            },
+        },
+    )
+    try:
+        by_name = {entry["session"]: entry for entry in client.list_sessions()}
+        assert by_name["111-1"]["labels"] == {}
+        assert by_name["111-1"]["live"] is True
+        assert by_name["222-1"]["labels"] == {}
+        assert by_name["333-1"]["labels"] == {"project": "benchmark"}
+        assert client.list_sessions(project="benchmark")[0]["session"] == "333-1"
+        assert client.resolve("session-111-1").name == "111-1"
+        with pytest.raises(AgentSocketError) as error:
+            client.resolve_labels(project="benchmark", role="bad\nrole")
+        assert error.value.code == "bad-request"
+    finally:
+        legacy.close()
+        malformed.close()
+        invalid_fields.close()
+
+
+def test_resolve_labels_unique_and_ambiguous_duplicates(client: AgentSockets, runtime_dir: Path) -> None:
+    first = _labeled(
+        runtime_dir,
+        "111-1",
+        project="benchmark",
+        agent="deepseek",
+        instance_id="inst-a",
+        name="benchmark-deepseek",
+    )
+    duplicate = _labeled(
+        runtime_dir,
+        "222-1",
+        project="benchmark",
+        agent="deepseek",
+        instance_id="inst-b",
+        name="benchmark-deepseek",
+    )
+    try:
+        with pytest.raises(AgentSocketError) as error:
+            client.resolve_labels(project="benchmark", agent="deepseek")
+        assert error.value.code == "ambiguous-session"
+        assert "111-1" in error.value.message and "222-1" in error.value.message
+        assert "inst-a" in error.value.message and "inst-b" in error.value.message
+        listed = client.list_sessions(project="benchmark", agent="deepseek")
+        assert {entry["session"] for entry in listed} == {"111-1", "222-1"}
+        assert {entry["instanceId"] for entry in listed} == {"inst-a", "inst-b"}
+        assert first.in_frames == [] and duplicate.in_frames == []
+    finally:
+        first.close()
+        duplicate.close()
+
+    import shutil
+
+    shutil.rmtree(first.directory)
+    shutil.rmtree(duplicate.directory)
+    remaining = _labeled(
+        runtime_dir,
+        "111-1",
+        project="benchmark",
+        agent="deepseek",
+        instance_id="inst-a",
+        name="benchmark-deepseek",
+    )
+    try:
+        target = client.resolve_labels(project="benchmark", agent="deepseek")
+        assert target.name == "111-1"
+        assert target.instance_id == "inst-a"
+        assert target.labels == {"project": "benchmark", "agent": "deepseek"}
+        assert target.session_name == "benchmark-deepseek"
+        with pytest.raises(AgentSocketError) as missing:
+            client.resolve_labels()
+        assert missing.value.code == "bad-request"
+    finally:
+        remaining.close()
+
+
+def test_resolve_labels_detects_reenable_with_new_instance(client: AgentSockets, runtime_dir: Path) -> None:
+    import shutil
+
+    session = _labeled(
+        runtime_dir,
+        "1234-1",
+        project="benchmark",
+        role="deepseek",
+        agent="deepseek",
+        instance_id="before",
+    )
+    try:
+        assert client.resolve_labels(project="benchmark", role="deepseek").name == "1234-1"
+        session.close()
+        shutil.rmtree(session.directory)
+        session = _labeled(
+            runtime_dir,
+            "1234-1",
+            project="benchmark",
+            role="deepseek",
+            agent="deepseek",
+            instance_id="after",
+        )
+        with pytest.raises(AgentSocketError) as error:
+            client.resolve_labels(project="benchmark", role="deepseek")
+        assert error.value.code == "session-changed"
+        assert "before" in error.value.message and "after" in error.value.message
+        listed = client.list_sessions(project="benchmark", role="deepseek")
+        assert len(listed) == 1
+        assert listed[0]["instanceId"] == "after"
+        assert listed[0]["live"] is True
+    finally:
+        session.close()
+
+
+def test_resolve_labels_detects_restart_and_labels_do_not_leak(client: AgentSockets, runtime_dir: Path) -> None:
+    import shutil
+
+    old = _labeled(
+        runtime_dir,
+        "111-1",
+        project="ai-server",
+        agent="astra",
+        instance_id="old-instance",
+    )
+    try:
+        assert client.resolve_labels(project="ai-server", agent="astra").name == "111-1"
+        old.close()
+        shutil.rmtree(old.directory)
+        old = None
+        # A restart with the same explicit labels is still a replacement.
+        restarted = _labeled(
+            runtime_dir,
+            "222-1",
+            project="ai-server",
+            agent="astra",
+            instance_id="new-instance",
+        )
+        try:
+            with pytest.raises(AgentSocketError) as error:
+                client.resolve_labels(project="ai-server", agent="astra")
+            assert error.value.code == "session-changed"
+            assert "111-1" in error.value.message and "222-1" in error.value.message
+            assert "old-instance" in error.value.message and "new-instance" in error.value.message
+        finally:
+            restarted.close()
+            shutil.rmtree(restarted.directory)
+        # Re-enable/restart without labels loses the old labels: new socket
+        # lifetime does not inherit them and the old filter matches nothing.
+        plain = _labeled(runtime_dir, "111-1", instance_id="fresh-instance")
+        try:
+            assert client.list_sessions(project="ai-server", agent="astra") == []
+            listed = client.list_sessions()
+            assert [(entry["session"], entry["instanceId"], entry["labels"]) for entry in listed] == [
+                ("111-1", "fresh-instance", {})
+            ]
+            with pytest.raises(AgentSocketError) as error:
+                client.resolve_labels(project="ai-server", agent="astra")
+            assert error.value.code == "session-changed"
+        finally:
+            plain.close()
+    finally:
+        if old is not None:
+            old.close()
+
+
+def test_discovery_is_opt_in_and_read_only(runtime_dir: Path) -> None:
+    session = _labeled(
+        runtime_dir,
+        "111-1",
+        project="benchmark",
+        agent="deepseek",
+        instance_id="inst-1",
+        name="benchmark-deepseek",
+    )
+    client = AgentSockets(root=runtime_dir / "konsole-agent")
+    try:
+        before = sorted(entry.name for entry in session.root.iterdir())
+        meta_before = (session.directory / "meta.json").read_bytes()
+        listed = client.list_sessions(project="benchmark")
+        resolved = client.resolve_labels(project="benchmark", agent="deepseek")
+        assert len(listed) == 1 and listed[0]["live"] is True
+        assert resolved.name == "111-1"
+        assert session.in_frames == []
+        assert (session.directory / "meta.json").read_bytes() == meta_before
+        assert sorted(entry.name for entry in session.root.iterdir()) == before
+        assert sorted(path.name for path in session.directory.iterdir()) == ["in", "meta.json", "out"]
+    finally:
+        session.close()
