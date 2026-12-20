@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include <QHash>
 #include <QJsonObject>
 #include <QSet>
 #include <QString>
@@ -26,6 +27,13 @@ bool isReservedSessionName(const QString &name);
 QString preferredSessionName(const QString &cwd, const QString &title);
 /// First free name among the live sessions: base, base-2, base-3, ...
 QString uniqueSessionName(const QString &rootPath, const QString &base, const QString &ownDirectoryName);
+/// Explicit discovery label: trimmed, non-empty, bounded and free of control
+/// or bidi-override characters; otherwise returns an empty string.
+QString normalizeLabel(const QString &value);
+/// Read optional explicit labels (project, role, agent) from KONSOLE_AGENT_PROJECT,
+/// KONSOLE_AGENT_ROLE and KONSOLE_AGENT_AGENT in the session environment, falling
+/// back to `fallback` only for keys absent from the session environment.
+QJsonObject labelsFromEnvironment(const QStringList &environment, QHash<QString, QString> fallback = {});
 bool ensureRoot(QString *path, QString *error);
 void cleanupStaleEntries(const QString &rootPath);
 /// English animal names offered for human-readable tab titles, in allocation order.
