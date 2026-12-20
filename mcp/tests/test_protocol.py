@@ -1403,6 +1403,53 @@ def test_resolve_labels_unique_and_ambiguous_duplicates(client: AgentSockets, ru
         remaining.close()
 
 
+def test_resolve_labels_rejects_replacement_between_list_and_reread(
+    client: AgentSockets, runtime_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = _labeled(runtime_dir, "1234-1", project="benchmark", instance_id="before")
+    replacement: list[FakeSession] = []
+    original_session = client._session
+
+    def replace_before_reread(name: str):
+        session.close()
+        shutil.rmtree(session.directory)
+        replacement.append(_labeled(runtime_dir, "1234-1", project="other", instance_id="after"))
+        return original_session(name)
+
+    monkeypatch.setattr(client, "_session", replace_before_reread)
+    try:
+        with pytest.raises(AgentSocketError) as error:
+            client.resolve_labels(project="benchmark")
+        assert error.value.code == "session-changed"
+        assert "before" in error.value.message and "after" in error.value.message
+        assert client._identities == {}
+    finally:
+        session.close()
+        for item in replacement:
+            item.close()
+
+
+def test_resolve_labels_rechecks_labels_after_reread(
+    client: AgentSockets, runtime_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = _labeled(runtime_dir, "1234-1", project="benchmark", instance_id="same")
+    original_session = client._session
+
+    def relabel_before_reread(name: str):
+        session.update_meta(labels={"project": "other"})
+        return original_session(name)
+
+    monkeypatch.setattr(client, "_session", relabel_before_reread)
+    try:
+        with pytest.raises(AgentSocketError) as error:
+            client.resolve_labels(project="benchmark")
+        assert error.value.code == "session-changed"
+        assert "other" in error.value.message
+        assert client._identities == {}
+    finally:
+        session.close()
+
+
 def test_resolve_labels_detects_reenable_with_new_instance(client: AgentSockets, runtime_dir: Path) -> None:
     session = _labeled(
         runtime_dir,

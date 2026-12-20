@@ -790,12 +790,28 @@ class AgentSockets:
                     f"no live session matches labels {filters!r}; stale entries: {names}",
                 )
             raise AgentSocketError("not-found", f"no live session matches labels {filters!r}")
+        listed = live[0]
         try:
-            target = self._session(live[0]["session"])
+            target = self._session(listed["session"])
         except AgentSocketError as error:
             if previous is not None and error.code == "not-found":
                 raise session_changed(previous) from error
             raise
+        # The directory can be disabled and re-enabled between the listing
+        # and the reread, replacing the instance and its labels. Never return
+        # a target that no longer matches what was listed and filtered.
+        if (
+            target.identity != listed.get("identity")
+            or target.labels != listed.get("labels")
+            or any(target.labels.get(name) != value for name, value in filters.items())
+        ):
+            raise AgentSocketError(
+                "session-changed",
+                f"labeled session {filters!r} changed while resolving: listed "
+                f"{listed['session']!r} (instance {listed.get('identity')}, labels {listed.get('labels')!r}) "
+                f"is now {target.name!r} (instance {target.identity}, labels {target.labels!r}). "
+                "Call list_sessions and use the new directory name or instanceId.",
+            )
         self._check_identity(key, target)
         return target
 
