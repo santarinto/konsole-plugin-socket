@@ -21,6 +21,9 @@ command -v uv >/dev/null || qa_fail "не найдена команда uv"
 command -v dbus-send >/dev/null || qa_fail "не найдена команда dbus-send"
 qa_prepare_build
 qa_start_xvfb
+# Inherited labels must not leak into the initial launch; the restart stage
+# exports its own labels explicitly below.
+unset KONSOLE_AGENT_PROJECT KONSOLE_AGENT_ROLE KONSOLE_AGENT_AGENT
 qa_start_konsole --show-tabbar
 
 discovery_check() {
