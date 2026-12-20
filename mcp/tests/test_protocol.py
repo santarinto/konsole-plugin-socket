@@ -1407,6 +1407,7 @@ def test_resolve_labels_unique_and_ambiguous_duplicates(client: AgentSockets, ru
         assert error.value.code == "ambiguous-session"
         assert "111-1" in error.value.message and "222-1" in error.value.message
         assert "inst-a" in error.value.message and "inst-b" in error.value.message
+        assert [candidate["session"] for candidate in error.value.candidates or []] == ["111-1", "222-1"]
         listed = client.list_sessions(project="benchmark", agent="deepseek")
         assert {entry["session"] for entry in listed} == {"111-1", "222-1"}
         assert {entry["instanceId"] for entry in listed} == {"inst-a", "inst-b"}

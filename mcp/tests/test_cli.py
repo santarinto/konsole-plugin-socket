@@ -8,6 +8,7 @@ from pathlib import Path
 from fake_session import FakeSession
 
 from konsole_agent_mcp import cli
+from konsole_agent_mcp.protocol import AgentSocketError
 
 
 def _session(runtime_dir: Path, directory: str, project: str, agent: str, instance: str) -> FakeSession:
@@ -97,3 +98,20 @@ def test_cli_resolve_requires_a_label(monkeypatch, tmp_path: Path, capsys) -> No
     code, result = _run(monkeypatch, tmp_path, capsys, ["resolve"])
     assert code == 1
     assert result["error"] == "bad-request"
+
+
+def test_cli_ambiguous_candidates_come_from_resolution(monkeypatch, tmp_path: Path, capsys) -> None:
+    candidates = [{"session": "111-1", "instanceId": "inst-1"}]
+
+    def ambiguous_resolve(self, **kwargs):
+        raise AgentSocketError("ambiguous-session", "two matches", candidates=candidates)
+
+    def must_not_rescan(self, **kwargs):
+        raise AssertionError("CLI must not rescan after ambiguous-session")
+
+    monkeypatch.setattr(cli.AgentSockets, "resolve_labels", ambiguous_resolve)
+    monkeypatch.setattr(cli.AgentSockets, "list_sessions", must_not_rescan)
+    code, result = _run(monkeypatch, tmp_path, capsys, ["resolve", "--project", "x"])
+    assert code == 1
+    assert result["error"] == "ambiguous-session"
+    assert result["candidates"] == candidates

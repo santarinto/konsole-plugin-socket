@@ -60,10 +60,17 @@ _KNOWN_KEYS = frozenset(KNOWN_KEYS)
 class AgentSocketError(Exception):
     """A protocol, permission or session error with a stable machine code."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        candidates: list[dict[str, Any]] | None = None,
+    ):
         super().__init__(message)
         self.code = code
         self.message = message
+        self.candidates = candidates
 
     def as_dict(self) -> dict[str, str]:
         return {"error": self.code, "message": self.message}
@@ -781,6 +788,7 @@ class AgentSockets:
                 "ambiguous-session",
                 f"labels {filters!r} match several live sessions ({names}); "
                 "pass the discovery directory name or the instanceId from list_sessions",
+                candidates=live,
             )
 
         def session_changed(previous: tuple[str, str]) -> AgentSocketError:

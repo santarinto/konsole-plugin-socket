@@ -67,18 +67,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     client.resolve_labels(project=args.project, role=args.role, agent=args.agent)
                 )
             except AgentSocketError as error:
-                candidates = None
-                if error.code == "ambiguous-session":
-                    candidates = [
-                        record
-                        for record in client.list_sessions(
-                            project=args.project,
-                            role=args.role,
-                            agent=args.agent,
-                        )
-                        if record.get("live") and not record.get("stale")
-                    ]
-                print(json.dumps(_error_payload(error, candidates), ensure_ascii=False, indent=2))
+                print(json.dumps(_error_payload(error, error.candidates), ensure_ascii=False, indent=2))
                 return 1
     except AgentSocketError as error:
         print(json.dumps(_error_payload(error), ensure_ascii=False, indent=2))
