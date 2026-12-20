@@ -127,6 +127,13 @@ bool AgentSessionBridge::start(QString *error)
     _instanceId = AgentRuntime::createInstanceId();
     _startedAt = AgentRuntime::currentStartedAt();
     _sessionName = chooseSessionName(_controller->session());
+    _labels = AgentRuntime::labelsFromEnvironment(
+        _controller->session() ? _controller->session()->environment() : QStringList(),
+        {
+            {QStringLiteral("KONSOLE_AGENT_PROJECT"), qEnvironmentVariable("KONSOLE_AGENT_PROJECT")},
+            {QStringLiteral("KONSOLE_AGENT_ROLE"), qEnvironmentVariable("KONSOLE_AGENT_ROLE")},
+            {QStringLiteral("KONSOLE_AGENT_AGENT"), qEnvironmentVariable("KONSOLE_AGENT_AGENT")},
+        });
     _started = true;
     _coalescer.prime(initialState);
     if (!writeMetadata(error)) {
@@ -685,6 +692,9 @@ bool AgentSessionBridge::writeMetadata(QString *error)
     metadata.insert(QStringLiteral("instanceId"), _instanceId);
     metadata.insert(QStringLiteral("startedAt"), _startedAt);
     metadata.insert(QStringLiteral("name"), _sessionName);
+    if (!_labels.isEmpty()) {
+        metadata.insert(QStringLiteral("labels"), _labels);
+    }
     QString title = session->getDynamicTitle().simplified();
     if (title.isEmpty()) {
         title = session->title(Konsole::Session::NameRole);

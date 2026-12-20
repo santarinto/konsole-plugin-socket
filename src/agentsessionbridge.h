@@ -11,6 +11,7 @@
 
 #include <QElapsedTimer>
 #include <QHash>
+#include <QJsonObject>
 #include <QLocalServer>
 #include <QPointer>
 #include <QString>
@@ -85,6 +86,7 @@ private:
     QString _instanceId;
     QString _startedAt;
     QString _sessionName;
+    QJsonObject _labels;
     QLocalServer _inServer;
     QLocalServer _outServer;
     QList<AgentSocketWriter *> _outClients;

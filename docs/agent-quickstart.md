@@ -37,6 +37,20 @@ paths under `docs`. The `in` and `out` files are Unix stream sockets carrying
 accepts `text`, `key`, `snapshot` and `lines`; `out` first sends `snapshot`, then
 updates and other enabled events.
 
+To tell tabs apart without reading screens, set explicit labels in the session
+environment before enabling Agent sockets (for example in the Konsole profile
+or the environment Konsole was started with): `KONSOLE_AGENT_PROJECT`,
+`KONSOLE_AGENT_ROLE`, `KONSOLE_AGENT_AGENT`. They appear as an optional
+`labels` object in `meta.json` for that socket lifetime only. MCP
+`list_sessions(project="ai-server", agent="deepseek")` filters by them; the JSON
+CLI `konsole-agent-discover list|resolve --project ... --role ... --agent ...`
+uses the same code: `list` returns duplicate matches as separate entries, while
+`resolve` refuses ambiguous matches. Replacement detection
+(`session-changed`) applies to repeated calls on one `AgentSockets` client
+instance; the CLI is one-shot, so use the returned `instanceId` when addressing
+that exact socket lifetime. See
+[Explicit discovery labels](https://github.com/santarinto/konsole-plugin-socket/blob/main/docs/protocol.md#explicit-discovery-labels).
+
 ## socat
 
 Read the initial visible snapshot (one NDJSON frame):

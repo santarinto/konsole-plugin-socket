@@ -22,6 +22,8 @@ private Q_SLOTS:
     void slugify();
     void reservedSessionName();
     void preferredSessionName();
+    void normalizeLabel();
+    void labelsFromEnvironment();
     void uniqueSessionName();
     void animalNames();
     void ensureRoot();
@@ -97,6 +99,55 @@ void AgentRuntimeTest::preferredSessionName()
              QStringLiteral("konsole-window"));
     QCOMPARE(AgentRuntime::preferredSessionName(QStringLiteral("/home/u/проект"), QStringLiteral("проект")),
              QStringLiteral("session"));
+}
+
+void AgentRuntimeTest::normalizeLabel()
+{
+    QCOMPARE(AgentRuntime::normalizeLabel(QStringLiteral("  benchmark  ")), QStringLiteral("benchmark"));
+    QCOMPARE(AgentRuntime::normalizeLabel(QStringLiteral("qwen4-fast-sm75/deepseek")), QStringLiteral("qwen4-fast-sm75/deepseek"));
+    QCOMPARE(AgentRuntime::normalizeLabel(QStringLiteral("проект")), QStringLiteral("проект"));
+    QCOMPARE(AgentRuntime::normalizeLabel(QStringLiteral("   ")), QString());
+    QCOMPARE(AgentRuntime::normalizeLabel(QStringLiteral("a\nb")), QString());
+    QCOMPARE(AgentRuntime::normalizeLabel(QStringLiteral("a\tb")), QString());
+    QCOMPARE(AgentRuntime::normalizeLabel(QStringLiteral("a\u202eb")), QString());
+    QCOMPARE(AgentRuntime::normalizeLabel(QStringLiteral("a\u200eb")), QString());
+    QCOMPARE(AgentRuntime::normalizeLabel(QStringLiteral("a\u2028b")), QString());
+    QCOMPARE(AgentRuntime::normalizeLabel(QStringLiteral("a\u061cb")), QString());
+    QCOMPARE(AgentRuntime::normalizeLabel(QString(129, QLatin1Char('x'))), QString());
+    QCOMPARE(AgentRuntime::normalizeLabel(QString(128, QLatin1Char('x'))), QString(128, QLatin1Char('x')));
+    const QString emoji = QString::fromUtf8("\xf0\x9f\x98\x80");
+    QCOMPARE(AgentRuntime::normalizeLabel(emoji.repeated(64)), emoji.repeated(64));
+    QCOMPARE(AgentRuntime::normalizeLabel(emoji.repeated(65)), QString());
+}
+
+void AgentRuntimeTest::labelsFromEnvironment()
+{
+    const QHash<QString, QString> fallback{
+        {QStringLiteral("KONSOLE_AGENT_PROJECT"), QStringLiteral("fallback-project")},
+        {QStringLiteral("KONSOLE_AGENT_AGENT"), QStringLiteral("fallback-agent")},
+    };
+    const QJsonObject fromSession = AgentRuntime::labelsFromEnvironment(
+        {QStringLiteral("PATH=/usr/bin"),
+         QStringLiteral("KONSOLE_AGENT_PROJECT= ai-server "),
+         QStringLiteral("KONSOLE_AGENT_ROLE=deepseek"),
+         QStringLiteral("KONSOLE_AGENT_AGENT=")},
+        fallback);
+    QCOMPARE(fromSession.value(QStringLiteral("project")).toString(), QStringLiteral("ai-server"));
+    QCOMPARE(fromSession.value(QStringLiteral("role")).toString(), QStringLiteral("deepseek"));
+    // A key present in the session environment overrides the fallback, even empty.
+    QVERIFY(!fromSession.contains(QStringLiteral("agent")));
+
+    const QJsonObject fromFallback = AgentRuntime::labelsFromEnvironment({}, fallback);
+    QCOMPARE(fromFallback.value(QStringLiteral("project")).toString(), QStringLiteral("fallback-project"));
+    QVERIFY(!fromFallback.contains(QStringLiteral("role")));
+    QCOMPARE(fromFallback.value(QStringLiteral("agent")).toString(), QStringLiteral("fallback-agent"));
+
+    // Invalid explicit labels are omitted, never guessed from other data.
+    const QJsonObject invalid = AgentRuntime::labelsFromEnvironment(
+        {QStringLiteral("KONSOLE_AGENT_PROJECT=bad\nlabel"), QStringLiteral("KONSOLE_AGENT_ROLE=  ")}, fallback);
+    QVERIFY(!invalid.contains(QStringLiteral("project")));
+    QVERIFY(!invalid.contains(QStringLiteral("role")));
+    QCOMPARE(invalid.value(QStringLiteral("agent")).toString(), QStringLiteral("fallback-agent"));
 }
 
 void AgentRuntimeTest::uniqueSessionName()

@@ -56,6 +56,34 @@ A name that would shadow an identity is never used: a `<pid>-<id>` directory nam
 
 A name is assigned when the sockets are enabled and stays stable: renaming the tab or changing the directory does not rename it, and a restart assigns a fresh name from the current directory. The name is best effort across Konsole processes that start at the same instant; the MCP server refuses an ambiguous name instead of guessing. `list_sessions` returns it, and every MCP tool accepts it as `session` next to the directory name, the path, the session id and the `instanceId`.
 
+### Explicit discovery labels
+
+A session may carry optional explicit labels for its current project, role
+and agent. They are read only from `KONSOLE_AGENT_PROJECT`,
+`KONSOLE_AGENT_ROLE` and `KONSOLE_AGENT_AGENT` in the session environment
+(Konsole profile or the environment Konsole itself was started with; an
+`export` inside the tab's shell is not visible) when Agent sockets are
+enabled. Values are trimmed, must be 1–128 UTF-16 code units, and control,
+bidi-mark/override or line/paragraph separator characters make the label
+invalid and it is omitted. Labels are
+never guessed from the working directory, title, command line, history or
+screen contents; this makes them useful when a tab is an SSH session whose
+local cwd does not name the remote project.
+
+If at least one label is set, `meta.json` contains an additive `labels` object
+(absent otherwise):
+
+```json
+"labels": {"project": "ai-server", "role": "deepseek", "agent": "astra"}
+```
+
+Labels belong to one enabled-socket lifetime: disabling sockets removes the
+discovery directory and its labels, re-enabling reads the current environment
+again, and a restart creates a fresh `instanceId` without inheriting old
+labels. Old metadata without `labels` remains valid and simply has no labels;
+the metadata `version` stays `1` and older clients ignore the new field.
+Discovery never enables a tab that has Agent sockets disabled.
+
 ### Animal tab titles
 
 By default the plugin also prepends a short English animal name to the tab title format of every enabled session (`fox`, `owl`, `lynx`, …), so a person can tell tabs apart at a glance: the default format `%d : %n` becomes e.g. `fox — %d : %n`. The name is allocated when the sockets are enabled, stays stable while they are enabled, and is unique among currently enabled sessions in this Konsole process. It is display-only: the `name`, ids and socket paths in `meta.json` are unchanged, and the window title follows the active tab title as usual. Turning Agent sockets off for a tab restores its previous title format, unless the user renamed the tab meanwhile; a tab renamed manually before enabling is left alone. Opt out in `konsolerc`:
