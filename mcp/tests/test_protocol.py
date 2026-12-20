@@ -9,6 +9,7 @@ import socket
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -1118,6 +1119,7 @@ def _labeled(
     role: str | None = None,
     agent: str | None = None,
     instance_id: str,
+    snapshot: dict[str, Any] | None = None,
     **meta: object,
 ) -> FakeSession:
     labels = {
@@ -1129,7 +1131,7 @@ def _labeled(
     if labels:
         values["labels"] = labels
     values.update(meta)
-    return FakeSession(runtime_dir, directory, meta=values)
+    return FakeSession(runtime_dir, directory, meta=values, snapshot=snapshot)
 
 
 def test_list_sessions_filters_labels_and_returns_live_identity(
@@ -1322,6 +1324,7 @@ def test_labels_are_explicit_not_inferred_from_ssh_cwd_or_title(
         },
     )
     try:
+        assert "secret-screen-text" in ssh_tab.snapshot["lines"][0]
         selected = client.list_sessions(project="ai-server", agent="astra")
         assert [entry["session"] for entry in selected] == ["111-1"]
         assert selected[0]["cwd"] == "/home/user/local-checkout"
