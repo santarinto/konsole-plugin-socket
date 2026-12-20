@@ -729,6 +729,19 @@ class AgentSockets:
                     if not _socket_ok(entry / channel):
                         raise AgentSocketError("stale", f"the {channel} socket is missing")
                 record["live"] = self._probe(entry / "out")
+                if record["live"]:
+                    # The directory may be re-enabled between the metadata
+                    # read and the probe, so the probe could have talked to a
+                    # successor. Only report live when its identity and labels
+                    # still match the record being returned.
+                    current_meta = _read_meta(entry)
+                    current_labels = _meta_labels(current_meta)
+                    current_identity = Session(name=entry.name, directory=entry, meta=current_meta).identity
+                    if current_identity != record["identity"] or current_labels != labels:
+                        raise AgentSocketError(
+                            "stale",
+                            "the session changed while its out socket was probed",
+                        )
                 if not record["live"]:
                     record["stale"] = True
                     record["reason"] = "the out socket did not answer with a snapshot"

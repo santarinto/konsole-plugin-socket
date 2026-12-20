@@ -1262,6 +1262,41 @@ def test_label_whitespace_matches_qt_trimmed(client: AgentSockets, runtime_dir: 
         session.close()
 
 
+def test_list_sessions_rejects_replacement_during_probe(
+    client: AgentSockets, runtime_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = _labeled(runtime_dir, "1234-1", project="old", instance_id="before")
+    replacement: list[FakeSession] = []
+    original_probe = client._probe
+    replaced = False
+
+    def replace_before_probe(path: Path) -> bool:
+        nonlocal replaced
+        if not replaced:
+            replaced = True
+            session.close()
+            shutil.rmtree(session.directory)
+            replacement.append(_labeled(runtime_dir, "1234-1", project="new", instance_id="after"))
+        return original_probe(path)
+
+    monkeypatch.setattr(client, "_probe", replace_before_probe)
+    try:
+        old = client.list_sessions(project="old")
+        assert len(old) == 1
+        assert old[0]["session"] == "1234-1"
+        assert old[0]["identity"] == "before"
+        assert old[0]["live"] is False and old[0]["stale"] is True
+        assert "changed" in old[0]["reason"]
+        current = client.list_sessions(project="new")
+        assert len(current) == 1
+        assert current[0]["identity"] == "after"
+        assert current[0]["live"] is True and current[0]["stale"] is False
+    finally:
+        session.close()
+        for item in replacement:
+            item.close()
+
+
 def test_labels_are_explicit_not_inferred_from_ssh_cwd_or_title(
     client: AgentSockets, runtime_dir: Path
 ) -> None:
