@@ -17,10 +17,11 @@ built against; see README.
   object in `meta.json` for that socket lifetime only (metadata version stays
   `1`; old metadata and clients stay compatible). MCP
   `list_sessions(project=..., role=..., agent=...)` filters by labels and
-  returns `name`, `instanceId`, `live` and `labels` without reading terminal
-  contents; duplicate live matches remain explicit, and the JSON CLI
+  returns `name`, `instanceId`, `live` and `labels` without inspecting screen
+  text or history; duplicate live matches remain explicit, and the JSON CLI
   `konsole-agent-discover list|resolve` resolves labels only when unique and
-  refuses ambiguous or replaced sessions (KPLS-50).
+  refuses ambiguous matches (the module `resolve_labels()` helper also refuses
+  a replaced session with `session-changed`) (KPLS-50).
 - Enabled tabs get a short English animal name prepended to their tab title
   format by default (`fox — %d : %n`), so a person can tell many tabs apart;
   disable with `AnimalTabTitles=false` in the `konsolerc` `[AgentSockets]`

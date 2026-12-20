@@ -9,7 +9,7 @@ uv run --project mcp konsole-agent-mcp
 
 Tools:
 
-- `list_sessions(project=None, role=None, agent=None)` - walks `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` and returns the discovery directory, session id, `instanceId`, `startedAt`, the human-readable `name`, explicit `labels`, title, cwd, terminal size, `windowId` and whether the `out` socket answers (`live`); stale directories are marked with a reason. Optional `project`, `role` and `agent` filters match explicit labels from `meta.json` (trimmed exact match, all given filters must agree). Filtering reads discovery metadata only, never terminal contents or history; metadata without labels never matches a filter. Duplicate live matches are returned as separate entries and nothing is chosen automatically; disabled tabs are never listed or enabled by discovery.
+- `list_sessions(project=None, role=None, agent=None)` - walks `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` and returns the discovery directory, session id, `instanceId`, `startedAt`, the human-readable `name`, explicit `labels`, title, cwd, terminal size, `windowId` and whether the `out` socket answers (`live`); stale directories are marked with a reason. Optional `project`, `role` and `agent` filters match explicit labels from `meta.json` (trimmed exact match, all given filters must agree). Filtering does not inspect screen text or history (liveness probing still discards the initial `out` snapshot frame, as before); metadata without labels never matches a filter. Duplicate live matches are returned as separate entries and nothing is chosen automatically; disabled tabs are never listed or enabled by discovery.
 - `create_session(session, cwd, command="", profile="")` - creates a tab in the parent session's Konsole window through D-Bus, enables Agent sockets and waits for discovery. The optional command is submitted through the new `in` socket after it is ready; `commandSent` does not mean completion. Returns `sessionId`, `instanceId`, the discovery session/path, name and cwd. Requires `qdbus6` and a numeric `windowId` in the parent `meta.json`; a missing or malformed id is rejected before D-Bus instead of assuming `/Windows/1`. The absolute cwd must already exist.
 - `read_screen(session)` - reads the current `snapshot` from `out`. `bracketedPaste` comes from that snapshot when the plugin sends it, and from `meta.json` otherwise. Protocol docs and input hints still come from `meta.json`; `list_sessions` exposes the same discovery metadata.
 - `send_text(session, text, enter=false)` - types text through `in` as one frame, multi-line text included (see [Text input](protocol.md#text-input)). When the terminal application enabled bracketed paste, non-empty text (single-line included) is delivered as one bracketed paste; without it, single-line text is typed directly and multiline text is refused with `paste-unavailable`. Control characters are rejected; a trailing newline is content, and `enter=true` submits with a separate key event. Advertised `ok`/`id` acknowledgements are used when available, with a snapshot-barrier fallback for older plugins.
@@ -41,13 +41,14 @@ uv run --project /absolute/path/to/konsole-plugin-socket/mcp \
 `resolve` requires at least one of `--project`, `--role` or `--agent`, returns
 one live session object (with `name`, `session`, `instanceId`, `live`,
 `labels`, `path`) only when the match is unique, and exits non-zero with
-`ambiguous-session` and a `candidates` list when several live tabs match.
-Within one long-lived `AgentSockets` client (such as the MCP server or a
-program using the module), resolving the same labels again after a session was
-closed, re-enabled or the Konsole instance restarted fails with
-`session-changed` instead of silently moving to the replacement; existing
-session operations keep the same guard for a remembered `name` or `instanceId`.
-Use the returned `name`/`session` or `instanceId` with the other MCP tools.
+`ambiguous-session` and a `candidates` list when several live tabs match. The
+CLI is one-shot and does not remember previous choices between invocations; use
+the returned `name`/`session` or `instanceId` with the other MCP tools.
+The module helper `AgentSockets.resolve_labels()` keeps a `session-changed`
+guard for repeated calls on one client instance (a session closed, re-enabled
+or replaced by a Konsole restart is refused instead of silently switching);
+existing MCP session operations keep the same guard for a remembered `name` or
+`instanceId`. `list_sessions` remains a pure listing and never picks one match.
 Labels in `meta.json` are documented in
 [Socket protocol](protocol.md#explicit-discovery-labels).
 

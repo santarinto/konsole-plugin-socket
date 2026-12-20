@@ -110,8 +110,14 @@ void AgentRuntimeTest::normalizeLabel()
     QCOMPARE(AgentRuntime::normalizeLabel(QStringLiteral("a\nb")), QString());
     QCOMPARE(AgentRuntime::normalizeLabel(QStringLiteral("a\tb")), QString());
     QCOMPARE(AgentRuntime::normalizeLabel(QStringLiteral("a\xe2\x80\xae""b")), QString());
+    QCOMPARE(AgentRuntime::normalizeLabel(QStringLiteral("a\xe2\x80\x8e""b")), QString());
+    QCOMPARE(AgentRuntime::normalizeLabel(QStringLiteral("a\xe2\x80\xa8""b")), QString());
+    QCOMPARE(AgentRuntime::normalizeLabel(QStringLiteral("a\xd8\x9c""b")), QString());
     QCOMPARE(AgentRuntime::normalizeLabel(QString(129, QLatin1Char('x'))), QString());
     QCOMPARE(AgentRuntime::normalizeLabel(QString(128, QLatin1Char('x'))), QString(128, QLatin1Char('x')));
+    const QString emoji = QString::fromUtf8("\xf0\x9f\x98\x80");
+    QCOMPARE(AgentRuntime::normalizeLabel(emoji.repeated(64)), emoji.repeated(64));
+    QCOMPARE(AgentRuntime::normalizeLabel(emoji.repeated(65)), QString());
 }
 
 void AgentRuntimeTest::labelsFromEnvironment()

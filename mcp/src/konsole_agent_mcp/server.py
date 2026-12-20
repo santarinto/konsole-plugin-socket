@@ -49,10 +49,11 @@ def list_sessions(
 
     Optional `project`, `role` and `agent` filters match explicit labels from
     meta.json (exact match, trimmed, all given filters must agree). Filtering
-    reads discovery metadata only and never reads terminal contents or history;
-    old metadata without labels never matches. Duplicate live matches are
-    returned as separate entries - nothing is chosen automatically. Sessions
-    whose sockets are disabled are never enabled or listed.
+    does not inspect screen text or history (liveness probing still discards
+    the initial out snapshot frame, as before); old metadata without labels
+    never matches. Duplicate live matches are returned as separate entries -
+    nothing is chosen automatically. Sessions whose sockets are disabled are
+    never enabled or listed.
     """
     return _call(_client.list_sessions, project=project, role=role, agent=agent)
 

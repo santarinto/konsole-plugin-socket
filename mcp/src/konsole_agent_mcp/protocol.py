@@ -100,16 +100,39 @@ def _is_control(character: str) -> bool:
 
 LABEL_KEYS = ("project", "role", "agent")
 MAX_LABEL_LENGTH = 128
+_BAD_LABEL_CODEPOINTS = frozenset({0x061C, 0x200E, 0x200F, 0x2028, 0x2029})
+
+
+def _is_qt_space(character: str) -> bool:
+    """Whitespace trimmed by QString::trimmed (not U+001C..U+001F)."""
+    if character in "\t\n\v\f\r":
+        return True
+    return unicodedata.category(character) in ("Zs", "Zl", "Zp")
+
+
+def _trim_label(value: str) -> str:
+    start = 0
+    end = len(value)
+    while start < end and _is_qt_space(value[start]):
+        start += 1
+    while end > start and _is_qt_space(value[end - 1]):
+        end -= 1
+    return value[start:end]
+
+
+def _utf16_length(text: str) -> int:
+    """Length in UTF-16 code units, matching QString::size()."""
+    return sum(2 if ord(character) > 0xFFFF else 1 for character in text)
 
 
 def _normalize_label(value: Any) -> str | None:
     """Validate an explicit discovery label; mirrors AgentRuntime::normalizeLabel."""
     if not isinstance(value, str):
         return None
-    text = value.strip()
-    if not text or len(text) > MAX_LABEL_LENGTH:
+    text = _trim_label(value)
+    if not text or _utf16_length(text) > MAX_LABEL_LENGTH:
         return None
-    if any(_is_control(character) for character in text):
+    if any(_is_control(character) or ord(character) in _BAD_LABEL_CODEPOINTS for character in text):
         return None
     return text
 
@@ -139,8 +162,8 @@ def _normalize_label_filters(
         if normalized is None:
             raise AgentSocketError(
                 "bad-request",
-                f"label filter {key!r} must be a non-empty string of at most "
-                f"{MAX_LABEL_LENGTH} printable characters",
+                f"label filter {key!r} must be a non-empty label of at most "
+                f"{MAX_LABEL_LENGTH} UTF-16 code units without control, bidi or line-separator characters",
             )
         filters[key] = normalized
     return filters
@@ -647,10 +670,12 @@ class AgentSockets:
     ) -> list[dict[str, Any]]:
         """List discovery entries, optionally filtered by explicit labels.
 
-        Labels come from meta.json only; filtering never reads the terminal.
-        Entries without labels (old plugins or unlabeled tabs) never match a
-        label filter. Multiple live matches are returned as separate entries;
-        this method never picks one of them.
+        Labels come from meta.json only; filtering does not inspect screen
+        contents or history. Liveness of matching entries is still probed by
+        connecting to `out` and discarding the initial snapshot frame, as
+        before. Entries without labels (old plugins or unlabeled tabs) never
+        match a label filter. Multiple live matches are returned as separate
+        entries; this method never picks one of them.
         """
         filters = _normalize_label_filters(project, role, agent)
         if self.root.exists():
@@ -744,15 +769,19 @@ class AgentSockets:
                 f"labels {filters!r} match several live sessions ({names}); "
                 "pass the discovery directory name or the instanceId from list_sessions",
             )
+
+        def session_changed(previous: tuple[str, str]) -> AgentSocketError:
+            return AgentSocketError(
+                "session-changed",
+                f"labeled session {filters!r} no longer resolves to {previous[0]!r} "
+                f"(instance {previous[1]}): it was closed, restarted or replaced. "
+                "Call list_sessions and use the new directory name or instanceId.",
+            )
+
         previous = self._identities.get(key)
         if not live:
             if previous is not None:
-                raise AgentSocketError(
-                    "session-changed",
-                    f"labeled session {filters!r} no longer resolves to {previous[0]!r} "
-                    f"(instance {previous[1]}): it was closed, restarted or replaced. "
-                    "Call list_sessions and use the new directory name or instanceId.",
-                )
+                raise session_changed(previous)
             stale = [record for record in records if record.get("stale")]
             if stale:
                 names = ", ".join(record["session"] for record in stale)
@@ -765,12 +794,7 @@ class AgentSockets:
             target = self._session(live[0]["session"])
         except AgentSocketError as error:
             if previous is not None and error.code == "not-found":
-                raise AgentSocketError(
-                    "session-changed",
-                    f"labeled session {filters!r} no longer resolves to {previous[0]!r} "
-                    f"(instance {previous[1]}): it was closed, restarted or replaced. "
-                    "Call list_sessions and use the new directory name or instanceId.",
-                ) from error
+                raise session_changed(previous) from error
             raise
         self._check_identity(key, target)
         return target

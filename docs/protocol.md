@@ -63,8 +63,9 @@ and agent. They are read only from `KONSOLE_AGENT_PROJECT`,
 `KONSOLE_AGENT_ROLE` and `KONSOLE_AGENT_AGENT` in the session environment
 (Konsole profile or the environment Konsole itself was started with; an
 `export` inside the tab's shell is not visible) when Agent sockets are
-enabled. Values are trimmed, must be 1–128 characters, and control or
-bidi-override characters make the label invalid and it is omitted. Labels are
+enabled. Values are trimmed, must be 1–128 UTF-16 code units, and control,
+bidi-mark/override or line/paragraph separator characters make the label
+invalid and it is omitted. Labels are
 never guessed from the working directory, title, command line, history or
 screen contents; this makes them useful when a tab is an SSH session whose
 local cwd does not name the remote project.

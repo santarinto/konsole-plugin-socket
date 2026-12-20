@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import socket
 import threading
 import time
@@ -1214,6 +1215,39 @@ def test_list_sessions_label_filters_are_exact_and_trimmed(
         session.close()
 
 
+def test_label_validation_matches_plugin_rules(client: AgentSockets, runtime_dir: Path) -> None:
+    emoji = "\U0001f600"
+    valid = emoji * 64
+    session = _labeled(runtime_dir, "111-1", project=valid, instance_id="inst-1")
+    invalid_fields = FakeSession(
+        runtime_dir,
+        "222-1",
+        meta={
+            "instanceId": "inst-2",
+            "labels": {
+                "project": "a\u200eb",
+                "role": "a\u2028b",
+                "agent": "\x1cbenchmark",
+            },
+        },
+    )
+    try:
+        entry = client.list_sessions(project=valid)[0]
+        assert entry["labels"] == {"project": valid}
+        with pytest.raises(AgentSocketError) as error:
+            client.list_sessions(project=emoji * 65)
+        assert error.value.code == "bad-request"
+        for invalid in ("\u200e", "\u2028", "\x1cbenchmark"):
+            with pytest.raises(AgentSocketError) as invalid_filter:
+                client.list_sessions(agent=invalid)
+            assert invalid_filter.value.code == "bad-request"
+        labels = {item["session"]: item["labels"] for item in client.list_sessions()}
+        assert labels["222-1"] == {}
+    finally:
+        session.close()
+        invalid_fields.close()
+
+
 def test_labels_are_explicit_not_inferred_from_ssh_cwd_or_title(
     client: AgentSockets, runtime_dir: Path
 ) -> None:
@@ -1329,8 +1363,6 @@ def test_resolve_labels_unique_and_ambiguous_duplicates(client: AgentSockets, ru
         first.close()
         duplicate.close()
 
-    import shutil
-
     shutil.rmtree(first.directory)
     shutil.rmtree(duplicate.directory)
     remaining = _labeled(
@@ -1350,13 +1382,28 @@ def test_resolve_labels_unique_and_ambiguous_duplicates(client: AgentSockets, ru
         with pytest.raises(AgentSocketError) as missing:
             client.resolve_labels()
         assert missing.value.code == "bad-request"
+        # A duplicate appearing after a successful resolution makes the next
+        # call ambiguous instead of reusing the remembered session.
+        late_duplicate = _labeled(
+            runtime_dir,
+            "222-1",
+            project="benchmark",
+            agent="deepseek",
+            instance_id="inst-late",
+        )
+        try:
+            with pytest.raises(AgentSocketError) as late:
+                client.resolve_labels(project="benchmark", agent="deepseek")
+            assert late.value.code == "ambiguous-session"
+            assert "222-1" in late.value.message and "inst-late" in late.value.message
+        finally:
+            late_duplicate.close()
+            shutil.rmtree(late_duplicate.directory)
     finally:
         remaining.close()
 
 
 def test_resolve_labels_detects_reenable_with_new_instance(client: AgentSockets, runtime_dir: Path) -> None:
-    import shutil
-
     session = _labeled(
         runtime_dir,
         "1234-1",
@@ -1390,8 +1437,6 @@ def test_resolve_labels_detects_reenable_with_new_instance(client: AgentSockets,
 
 
 def test_resolve_labels_detects_restart_and_labels_do_not_leak(client: AgentSockets, runtime_dir: Path) -> None:
-    import shutil
-
     old = _labeled(
         runtime_dir,
         "111-1",

@@ -104,8 +104,10 @@ qa_close_session 3
 qa_wait_process_exit
 wait "$KONSOLE_PID"
 KONSOLE_PID=
+# Restart with labels supplied through the Konsole process environment
+# (the session-environment path was covered by set_labels above).
+export KONSOLE_AGENT_PROJECT=after-restart KONSOLE_AGENT_ROLE=astra KONSOLE_AGENT_AGENT=astra
 qa_start_konsole --show-tabbar
-set_labels 1 KONSOLE_AGENT_PROJECT=after-restart KONSOLE_AGENT_ROLE=astra KONSOLE_AGENT_AGENT=astra
 qa_enable_session 1 1 450 200
 dir1c=$(session_dir 1)
 instance1c=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["instanceId"])' "$dir1c/meta.json")

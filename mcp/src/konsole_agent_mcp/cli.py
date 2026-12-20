@@ -28,7 +28,7 @@ def _parser() -> argparse.ArgumentParser:
     _label_arguments(list_parser)
     resolve_parser = subparsers.add_parser(
         "resolve",
-        help="resolve labels to exactly one live session as JSON; ambiguous or replaced sessions are errors",
+        help="resolve labels to exactly one live session as JSON; ambiguous matches are errors",
     )
     _label_arguments(resolve_parser)
     return parser
