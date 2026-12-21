@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "agentsocketsplugin.h"
 
+#include "agentdetect.h"
 #include "agentprotocol.h"
 #include "agentruntime.h"
 #include "agentsessionbridge.h"
@@ -21,13 +22,17 @@
 #include <QAction>
 #include <QClipboard>
 #include <QDBusConnection>
+#include <QDir>
+#include <QFileInfo>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QInputDialog>
 #include <QKeySequence>
 #include <QLineEdit>
 #include <QLoggingCategory>
 #include <QMessageBox>
 #include <QSignalBlocker>
+#include <QStandardPaths>
 #include <QTimer>
 
 Q_LOGGING_CATEGORY(agentSocketsLog, "org.kde.konsole.agentsockets")
@@ -50,10 +55,33 @@ AgentSocketsPlugin::AgentSocketsPlugin(QObject *parent, const QVariantList &args
                                                       QDBusConnection::ExportAllSlots)) {
         qCWarning(agentSocketsLog) << "Failed to register the Agent Sockets D-Bus object";
     }
+
+    installAgentIconThemePath();
+    _agentIconTimer = new QTimer(this);
+    _agentIconTimer->setInterval(500);
+    connect(_agentIconTimer, &QTimer::timeout, this, &AgentSocketsPlugin::refreshAgentIcons);
+    _agentIconTimer->start();
+    QTimer::singleShot(0, this, &AgentSocketsPlugin::refreshAgentIcons);
 }
 
 AgentSocketsPlugin::~AgentSocketsPlugin()
 {
+    if (_agentIconTimer) {
+        _agentIconTimer->stop();
+    }
+    _settingAgentIcon = true;
+    for (auto it = _agentIconStates.begin(); it != _agentIconStates.end(); ++it) {
+        if (it.key() && it.key()->iconName() == it.value().iconName) {
+            it.key()->setIconName(it.value().previousIconName);
+        }
+    }
+    _agentIconStates.clear();
+    if (!_agentIconThemePath.isEmpty()) {
+        auto paths = QIcon::themeSearchPaths();
+        if (paths.removeAll(_agentIconThemePath) > 0) {
+            QIcon::setThemeSearchPaths(paths);
+        }
+    }
     QDBusConnection::sessionBus().unregisterObject(QStringLiteral("/AgentSockets"));
 }
 
@@ -690,6 +718,169 @@ void AgentSocketsPlugin::updateWindowToggleActions() const
         if (it.key()) {
             updateWindowToggleAction(it.key());
         }
+    }
+}
+
+void AgentSocketsPlugin::installAgentIconThemePath()
+{
+    if (_agentIconThemePath.isEmpty()) {
+        QString iconRoot = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+                                                  QStringLiteral("konsole-plugin-socket/icons"),
+                                                  QStandardPaths::LocateDirectory);
+        if (iconRoot.isEmpty() || !QFileInfo::exists(iconRoot + QStringLiteral("/hicolor/scalable/apps"))) {
+            iconRoot = QDir(QStringLiteral(AGENT_SOCKETS_SOURCE_DIR)).absoluteFilePath(QStringLiteral("icons"));
+        }
+        if (QFileInfo::exists(iconRoot + QStringLiteral("/hicolor/scalable/apps"))) {
+            _agentIconThemePath = QDir::cleanPath(iconRoot);
+        }
+    }
+    if (_agentIconThemePath.isEmpty()) {
+        return;
+    }
+    auto paths = QIcon::themeSearchPaths();
+    if (!paths.contains(_agentIconThemePath)) {
+        paths.prepend(_agentIconThemePath);
+        QIcon::setThemeSearchPaths(paths);
+    }
+}
+
+void AgentSocketsPlugin::hookAgentIconSession(Konsole::Session *session)
+{
+    if (!session || _agentIconHooked.contains(session)) {
+        return;
+    }
+    _agentIconHooked.insert(session);
+    connect(session, &Konsole::Session::sessionAttributeChanged, this, [this, session]() {
+        handleSessionAttributeChanged(session);
+    });
+    connect(session, &QObject::destroyed, this, [this, session](QObject *) {
+        _agentIconStates.remove(session);
+        _agentIconHooked.remove(session);
+    });
+}
+
+void AgentSocketsPlugin::handleSessionAttributeChanged(Konsole::Session *session)
+{
+    if (_settingAgentIcon || !session) {
+        return;
+    }
+    auto it = _agentIconStates.find(session);
+    if (it == _agentIconStates.constEnd()) {
+        return;
+    }
+    if (session->iconName() == it->iconName) {
+        return;
+    }
+    // External icon change (profile apply or OSC 32): remember the new base
+    // icon and show the agent icon again immediately.
+    it->previousIconName = session->iconName();
+    _settingAgentIcon = true;
+    session->setIconName(it->iconName);
+    _settingAgentIcon = false;
+}
+
+void AgentSocketsPlugin::syncSessionAgentIcon(Konsole::Session *session, const QString &slug)
+{
+    if (!session) {
+        return;
+    }
+    auto it = _agentIconStates.find(session);
+    if (slug.isEmpty()) {
+        if (it == _agentIconStates.constEnd()) {
+            return;
+        }
+        const QString iconName = it->iconName;
+        const QString previous = it->previousIconName;
+        _agentIconStates.erase(it);
+        if (session->iconName() == iconName) {
+            _settingAgentIcon = true;
+            session->setIconName(previous);
+            _settingAgentIcon = false;
+        }
+        return;
+    }
+
+    const QString iconName = AgentRuntime::agentIconName(slug);
+    if (iconName.isEmpty()) {
+        return;
+    }
+    if (it == _agentIconStates.end()) {
+        const QString previous = session->iconName();
+        _agentIconStates.insert(session, AgentIconState{slug, iconName, previous});
+        if (session->iconName() != iconName) {
+            _settingAgentIcon = true;
+            session->setIconName(iconName);
+            _settingAgentIcon = false;
+        }
+        return;
+    }
+    if (it->slug != slug || it->iconName != iconName) {
+        it->slug = slug;
+        it->iconName = iconName;
+        if (session->iconName() != iconName) {
+            _settingAgentIcon = true;
+            session->setIconName(iconName);
+            _settingAgentIcon = false;
+        }
+        return;
+    }
+    if (session->iconName() != iconName) {
+        // A profile apply or OSC 32 replaced the icon between two polls.
+        it->previousIconName = session->iconName();
+        _settingAgentIcon = true;
+        session->setIconName(iconName);
+        _settingAgentIcon = false;
+    }
+}
+
+void AgentSocketsPlugin::refreshAgentIcons()
+{
+    installAgentIconThemePath();
+    auto *manager = Konsole::SessionManager::instance();
+    if (!manager) {
+        return;
+    }
+    const auto sessions = manager->sessions();
+    if (sessions.isEmpty()) {
+        return;
+    }
+    QHash<Konsole::Session *, qint64> foregroundBySession;
+    QList<qint64> foregroundGroups;
+    for (auto *session : sessions) {
+        if (!session) {
+            continue;
+        }
+        hookAgentIconSession(session);
+        const qint64 shellPid = session->processId();
+        const qint64 shellGroup = AgentRuntime::processGroupOf(shellPid);
+        qint64 foregroundPid = AgentRuntime::foregroundProcessGroupOf(shellPid);
+        if (foregroundPid <= 0) {
+            foregroundPid = session->foregroundProcessId();
+        }
+        if (foregroundPid <= 0) {
+            syncSessionAgentIcon(session, QString());
+            continue;
+        }
+        if (shellPid > 0 && foregroundPid == shellGroup) {
+            // The shell's own group is foreground: either an idle prompt or a
+            // foreground agent when job control is off (set +m). Inspect only
+            // the shell and its descendants that remain in that group.
+            const auto members = AgentRuntime::readGroupMembers(shellPid, shellGroup);
+            syncSessionAgentIcon(session, AgentRuntime::detectAgent(members));
+            continue;
+        }
+        foregroundBySession.insert(session, foregroundPid);
+        if (!foregroundGroups.contains(foregroundPid)) {
+            foregroundGroups.append(foregroundPid);
+        }
+    }
+    if (foregroundGroups.isEmpty()) {
+        return;
+    }
+    const auto table = AgentRuntime::readForegroundProcesses(foregroundGroups);
+    for (auto it = foregroundBySession.cbegin(); it != foregroundBySession.cend(); ++it) {
+        const auto related = AgentRuntime::relatedProcesses(table, it.value());
+        syncSessionAgentIcon(it.key(), AgentRuntime::detectAgent(related));
     }
 }
 

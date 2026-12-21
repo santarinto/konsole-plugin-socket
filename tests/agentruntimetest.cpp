@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com>
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "agentdetect.h"
 #include "agentruntime.h"
 
 #include <QCoreApplication>
@@ -28,6 +29,11 @@ private Q_SLOTS:
     void labelsFromEnvironment();
     void uniqueSessionName();
     void animalNames();
+    void supportedAgents();
+    void detectAgentProcesses();
+    void relatedProcessSelection();
+    void readProcessTable();
+    void procStatHelpers();
     void ensureRoot();
     void cleanupStaleEntries();
 
@@ -270,6 +276,287 @@ void AgentRuntimeTest::animalNames()
     QSet<QString> exhausted(animals.begin(), animals.end());
     exhausted.insert(animals.first() + QStringLiteral("-2"));
     QCOMPARE(AgentRuntime::nextAnimalName(exhausted), animals.at(1) + QStringLiteral("-2"));
+}
+
+void AgentRuntimeTest::supportedAgents()
+{
+    const auto &agents = AgentRuntime::supportedAgents();
+    QCOMPARE(agents.size(), 7);
+    QSet<QString> slugs;
+    QSet<QString> icons;
+    for (const auto &agent : agents) {
+        QVERIFY(!agent.slug.isEmpty());
+        QVERIFY(!agent.displayName.isEmpty());
+        QVERIFY(agent.iconName.startsWith(QStringLiteral("kpls-agent-")));
+        QVERIFY(agent.iconName != QStringLiteral("utilities-terminal"));
+        QCOMPARE(AgentRuntime::agentIconName(agent.slug), agent.iconName);
+        QCOMPARE(AgentRuntime::agentDisplayName(agent.slug), agent.displayName);
+        slugs.insert(agent.slug);
+        icons.insert(agent.iconName);
+    }
+    QCOMPARE(slugs.size(), agents.size());
+    QCOMPARE(icons.size(), agents.size());
+    QCOMPARE(AgentRuntime::agentIconName(QStringLiteral("unknown")), QString());
+}
+
+void AgentRuntimeTest::detectAgentProcesses()
+{
+    auto process = [](const QString &name, const QString &executable, const QStringList &arguments) {
+        AgentRuntime::ProcessEntry entry;
+        entry.pid = 42;
+        entry.name = name;
+        entry.executable = executable;
+        entry.arguments = arguments;
+        return entry;
+    };
+
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("claude"), QStringLiteral("/home/u/.local/bin/claude"),
+                                                   {QStringLiteral("claude")})}),
+             QStringLiteral("claude"));
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("2.1.332"),
+                                                   QStringLiteral("/home/u/.local/share/claude/versions/2.1.332"),
+                                                   {QStringLiteral("/home/u/.local/bin/claude")})}),
+             QStringLiteral("claude"));
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("node"), QStringLiteral("/usr/bin/node"),
+                                                   {QStringLiteral("node"),
+                                                    QStringLiteral("/usr/lib/node_modules/@openai/codex/bin/codex.js")})}),
+             QStringLiteral("codex"));
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("codex-x86_64-unknown-linux-musl"),
+                                                   QStringLiteral("/home/u/.npm/@openai/codex-linux-x64/vendor/codex"),
+                                                   {QStringLiteral("codex")})}),
+             QStringLiteral("codex"));
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("opencode"), QStringLiteral("/usr/bin/opencode"),
+                                                   {QStringLiteral("opencode")})}),
+             QStringLiteral("opencode"));
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("node"), QStringLiteral("/usr/bin/node"),
+                                                   {QStringLiteral("node"),
+                                                    QStringLiteral("/home/u/.npm/@google/gemini-cli/bundle/gemini.js")})}),
+             QStringLiteral("gemini"));
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("kimi"), QStringLiteral("/home/u/.kimi-code/bin/kimi"),
+                                                   {QStringLiteral("/home/u/.kimi-code/bin/kimi")})}),
+             QStringLiteral("kimi"));
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("python"), QStringLiteral("/home/u/.local/pipx/venvs/kimi-cli/bin/python"),
+                                                   {QStringLiteral("/home/u/.local/pipx/venvs/kimi-cli/bin/python"),
+                                                    QStringLiteral("/home/u/.local/bin/kimi-cli")})}),
+             QStringLiteral("kimi"));
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("grok-1.0.112-li"),
+                                                   QStringLiteral("/home/u/.grok/downloads/grok-1.0.112-linux-x86_64"),
+                                                   {QStringLiteral("grok")})}),
+             QStringLiteral("grok"));
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("hermes"), QStringLiteral("/home/u/.local/bin/hermes"),
+                                                   {QStringLiteral("hermes")})}),
+             QStringLiteral("hermes"));
+
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("bash"), QStringLiteral("/usr/bin/bash"),
+                                                   {QStringLiteral("bash")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("node"), QStringLiteral("/usr/bin/node"),
+                                                   {QStringLiteral("node"), QStringLiteral("/home/u/app/server.js")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("vim"), QStringLiteral("/usr/bin/vim"),
+                                                   {QStringLiteral("vim"),
+                                                    QStringLiteral("/home/u/projects/claude/notes.md")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("bash"), QStringLiteral("/usr/bin/bash"),
+                                                   {QStringLiteral("bash"),
+                                                    QStringLiteral("/home/u/projects/claude/run.sh")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("grok-bot"), QStringLiteral("/opt/Grok Bot/grok-bot"),
+                                                   {QStringLiteral("grok-bot")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("bash"), QStringLiteral("/usr/bin/bash"),
+                                                   {QStringLiteral("bash"),
+                                                    QStringLiteral("/home/u/repos/gemini-cli/run.sh")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("bash"), QStringLiteral("/usr/bin/bash"),
+                                                   {QStringLiteral("bash"),
+                                                    QStringLiteral("/home/u/.opencode/run.sh")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("bash"), QStringLiteral("/usr/bin/bash"),
+                                                   {QStringLiteral("bash"),
+                                                    QStringLiteral("/home/u/hermes-agent/run.sh")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("node"), QStringLiteral("/usr/bin/node"),
+                                                   {QStringLiteral("node"), QStringLiteral("--require"),
+                                                    QStringLiteral("/home/u/hook.js"),
+                                                    QStringLiteral("/home/u/node_modules/@openai/codex/bin/codex.js")})}),
+             QStringLiteral("codex"));
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("node"), QStringLiteral("/usr/bin/node"),
+                                                   {QStringLiteral("node"), QStringLiteral("--require"),
+                                                    QStringLiteral("/home/u/hook.js"),
+                                                    QStringLiteral("/home/u/app/server.js")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("python3"),
+                                                   QStringLiteral("/home/u/.local/pipx/venvs/kimi-cli/bin/python3"),
+                                                   {QStringLiteral("python3"), QStringLiteral("-m"),
+                                                    QStringLiteral("kimi_cli")})}),
+             QStringLiteral("kimi"));
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("node"), QStringLiteral("/usr/bin/node"),
+                                                   {QStringLiteral("node"), QStringLiteral("-e"),
+                                                    QStringLiteral("setTimeout(()=>{},60000)"),
+                                                    QStringLiteral("codex")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("node"), QStringLiteral("/usr/bin/node"),
+                                                   {QStringLiteral("node"),
+                                                    QStringLiteral("--eval=setTimeout(()=>{},60000)"),
+                                                    QStringLiteral("codex")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("bash"), QStringLiteral("/usr/bin/bash"),
+                                                   {QStringLiteral("bash"), QStringLiteral("-c"),
+                                                    QStringLiteral("echo"), QStringLiteral("codex")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("python3"),
+                                                   QStringLiteral("/home/u/.local/pipx/venvs/kimi-cli/bin/python3"),
+                                                   {QStringLiteral("python3"), QStringLiteral("-m"),
+                                                    QStringLiteral("pip"), QStringLiteral("list")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("python3"),
+                                                   QStringLiteral("/home/u/projects/hermes-agent/.venv/bin/python3"),
+                                                   {QStringLiteral("python3"), QStringLiteral("-c"),
+                                                    QStringLiteral("import time; time.sleep(60)")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("node"), QStringLiteral("/usr/bin/node"),
+                                                   {QStringLiteral("node"),
+                                                    QStringLiteral("/home/u/node_modules/@anthropic-ai/claude-code/cli.js")})}),
+             QStringLiteral("claude"));
+}
+
+void AgentRuntimeTest::relatedProcessSelection()
+{
+    auto process = [](qint64 pid, qint64 parentPid, qint64 group, const QString &name) {
+        AgentRuntime::ProcessEntry entry;
+        entry.pid = pid;
+        entry.parentPid = parentPid;
+        entry.processGroup = group;
+        entry.name = name;
+        entry.arguments = {name};
+        return entry;
+    };
+    const QList<AgentRuntime::ProcessEntry> table{
+        process(100, 1, 100, QStringLiteral("zsh")),
+        process(200, 100, 200, QStringLiteral("node")),
+        process(201, 200, 200, QStringLiteral("codex")),
+        process(300, 1, 300, QStringLiteral("vim")),
+        process(400, 100, 400, QStringLiteral("claude")),
+        process(500, 100, 500, QStringLiteral("opencode")),
+        process(501, 500, 500, QStringLiteral("codex")),
+        process(600, 100, 600, QStringLiteral("node")),
+        process(601, 600, 600, QStringLiteral("codex")),
+    };
+    const auto related = AgentRuntime::relatedProcesses(table, 200);
+    QSet<qint64> pids;
+    for (const auto &entry : related) {
+        pids.insert(entry.pid);
+    }
+    QCOMPARE(pids, (QSet<qint64>{200, 201}));
+    QVERIFY(AgentRuntime::relatedProcesses(table, 0).isEmpty());
+    QCOMPARE(AgentRuntime::detectAgent(related), QStringLiteral("codex"));
+
+    // A background job in the shell's tab is in its own process group and must
+    // not leak an agent icon while the shell prompt is in the foreground.
+    const auto shellForeground = AgentRuntime::relatedProcesses(table, 100);
+    QCOMPARE(shellForeground.size(), 1);
+    QCOMPARE(shellForeground.constFirst().pid, 100);
+    QCOMPARE(AgentRuntime::detectAgent(shellForeground), QString());
+
+    // The foreground job leader wins over a child that looks like another agent.
+    QCOMPARE(AgentRuntime::detectAgent(AgentRuntime::relatedProcesses(table, 500)), QStringLiteral("opencode"));
+    // An unknown wrapper leader does not hide the agent child in its job.
+    QCOMPARE(AgentRuntime::detectAgent(AgentRuntime::relatedProcesses(table, 600)), QStringLiteral("codex"));
+}
+
+void AgentRuntimeTest::readProcessTable()
+{
+    const auto table = AgentRuntime::readProcessTable();
+    QVERIFY(!table.isEmpty());
+    bool found = false;
+    for (const auto &entry : table) {
+        if (entry.pid == QCoreApplication::applicationPid()) {
+            found = true;
+            QVERIFY(!entry.arguments.isEmpty());
+            break;
+        }
+    }
+    QVERIFY(found);
+
+    const auto foreground = AgentRuntime::readForegroundProcesses({QCoreApplication::applicationPid()});
+    QVERIFY(!foreground.isEmpty());
+    bool foundCurrent = false;
+    for (const auto &entry : foreground) {
+        if (entry.pid == QCoreApplication::applicationPid()) {
+            foundCurrent = true;
+            QVERIFY(!entry.arguments.isEmpty());
+        }
+    }
+    QVERIFY(foundCurrent);
+    QVERIFY(AgentRuntime::readForegroundProcesses({}).isEmpty());
+    QVERIFY(AgentRuntime::readForegroundProcesses({-1, 0}).isEmpty());
+}
+
+void AgentRuntimeTest::procStatHelpers()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString root = temporary.path();
+    QVERIFY(QDir().mkpath(root + QStringLiteral("/123")));
+    QFile stat(root + QStringLiteral("/123/stat"));
+    QVERIFY(stat.open(QIODevice::WriteOnly));
+    stat.write("123 (fake proc) S 10 20 30 0 42 0 0 0 0\n");
+    stat.close();
+    QFile comm(root + QStringLiteral("/123/comm"));
+    QVERIFY(comm.open(QIODevice::WriteOnly));
+    comm.write("fake proc\n");
+    comm.close();
+
+    QCOMPARE(AgentRuntime::processGroupOf(123, root), 20);
+    QCOMPARE(AgentRuntime::foregroundProcessGroupOf(123, root), 42);
+    QCOMPARE(AgentRuntime::processNameOf(123, root), QStringLiteral("fake proc"));
+    QCOMPARE(AgentRuntime::processGroupOf(999, root), 0);
+    QCOMPARE(AgentRuntime::foregroundProcessGroupOf(999, root), -1);
+    QVERIFY(AgentRuntime::processNameOf(999, root).isEmpty());
+
+    auto fakeProcess = [&](qint64 pid, qint64 group, const QString &name, const QList<qint64> &children) {
+        const QString base = root + QLatin1Char('/') + QString::number(pid);
+        QVERIFY(QDir().mkpath(base + QStringLiteral("/task/") + QString::number(pid)));
+        QFile statFile(base + QStringLiteral("/stat"));
+        QVERIFY(statFile.open(QIODevice::WriteOnly));
+        statFile.write(QStringLiteral("%1 (%2) S 1 %3 %3 0 %3 0 0 0 0\n")
+                           .arg(pid)
+                           .arg(name)
+                           .arg(group)
+                           .toUtf8());
+        statFile.close();
+        QFile commFile(base + QStringLiteral("/comm"));
+        QVERIFY(commFile.open(QIODevice::WriteOnly));
+        commFile.write(name.toUtf8() + '\n');
+        commFile.close();
+        QFile cmdlineFile(base + QStringLiteral("/cmdline"));
+        QVERIFY(cmdlineFile.open(QIODevice::WriteOnly));
+        cmdlineFile.write(name.toUtf8() + '\0');
+        cmdlineFile.close();
+        QStringList childText;
+        for (const qint64 child : children) {
+            childText.append(QString::number(child));
+        }
+        QFile childrenFile(base + QStringLiteral("/task/%1/children").arg(pid));
+        QVERIFY(childrenFile.open(QIODevice::WriteOnly));
+        childrenFile.write(childText.join(QLatin1Char(' ')).toUtf8());
+        childrenFile.close();
+    };
+    fakeProcess(100, 100, QStringLiteral("bash"), {200, 300});
+    fakeProcess(200, 200, QStringLiteral("claude"), {201});
+    fakeProcess(201, 200, QStringLiteral("claude"), {});
+    fakeProcess(300, 100, QStringLiteral("codex"), {301});
+    fakeProcess(301, 100, QStringLiteral("node"), {});
+
+    const auto members = AgentRuntime::readGroupMembers(100, 100, root);
+    QSet<qint64> pids;
+    for (const auto &entry : members) {
+        pids.insert(entry.pid);
+    }
+    QCOMPARE(pids, (QSet<qint64>{100, 300, 301}));
+    QCOMPARE(AgentRuntime::detectAgent(members), QStringLiteral("codex"));
+    QVERIFY(AgentRuntime::readGroupMembers(0, 100, root).isEmpty());
 }
 
 void AgentRuntimeTest::ensureRoot()

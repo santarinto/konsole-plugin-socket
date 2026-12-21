@@ -11,6 +11,12 @@ built against; see README.
 
 ### Added
 
+- Tabs show the icon of the AI agent running in the foreground (Claude Code,
+  Codex, OpenCode, Gemini CLI, Kimi Code, Grok CLI and Hermes Agent), detected
+  from the local foreground process group rather than the tab title or screen
+  text. Icons are private `hicolor` theme assets installed with the plugin,
+  restored when the agent exits and re-applied after a profile change; free
+  icon sources and licenses are recorded in `icons/NOTICE.md` (KPLS-40).
 - Explicit discovery labels: optional `KONSOLE_AGENT_PROJECT`,
   `KONSOLE_AGENT_ROLE` and `KONSOLE_AGENT_AGENT` session environment values are
   captured when Agent sockets are enabled and written as an additive `labels`

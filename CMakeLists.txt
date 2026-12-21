@@ -48,6 +48,8 @@ target_link_libraries(agentprotocol PUBLIC Qt6::Core)
 add_library(agentruntime STATIC
     src/agentruntime.cpp
     src/agentruntime.h
+    src/agentdetect.cpp
+    src/agentdetect.h
 )
 set_target_properties(agentruntime PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(agentruntime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -219,6 +221,24 @@ install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/agent-quickstart.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/arch.md"
     DESTINATION "${KDE_INSTALL_DATADIR}/doc/konsole-plugin-socket/docs"
+)
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/icons/hicolor"
+    DESTINATION "${KDE_INSTALL_DATADIR}/konsole-plugin-socket/icons"
+)
+install(FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/icons/NOTICE.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/icons/LICENSE-Hermes-MIT.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/icons/LICENSE-Lobe-Icons-MIT.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/icons/LICENSE-Simple-Icons-CC0-1.0.txt"
+    DESTINATION "${KDE_INSTALL_DATADIR}/konsole-plugin-socket/icons"
+)
+# namcap requires a license file under share/licenses for the MIT identifier.
+install(FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/icons/NOTICE.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/icons/LICENSE-Hermes-MIT.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/icons/LICENSE-Lobe-Icons-MIT.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/icons/LICENSE-Simple-Icons-CC0-1.0.txt"
+    DESTINATION "${KDE_INSTALL_DATADIR}/licenses/konsole-plugin-socket"
 )
 
 message(STATUS "Agent Sockets product version: ${AGENT_SOCKETS_PRODUCT_VERSION}")
