@@ -95,11 +95,15 @@ bool AgentSessionBridge::start(QString *error)
         return false;
     }
 
-    // The hash is unique per enabled-socket lifetime, so a remembered path
-    // never silently points at another tab or a restarted Konsole.
+    // The hash is generated per enabled-socket lifetime; clients resuming a
+    // remembered path still verify instanceId in meta.json.
     _instanceId = AgentRuntime::createInstanceId();
     _startedAt = AgentRuntime::currentStartedAt();
-    const QString directoryBase = AgentRuntime::sessionDirectoryBase(sessionNameBase(_controller->session()));
+    const QString directoryBase = AgentRuntime::sessionDirectoryBase(sessionNameBase(_controller->session()), _runtimeRoot);
+    if (directoryBase.isEmpty()) {
+        *error = QStringLiteral("Runtime path %1 is too long for a Unix socket").arg(_runtimeRoot);
+        return false;
+    }
     QString directoryPath;
     QString candidate;
     for (int attempt = 0; attempt < 16; ++attempt) {

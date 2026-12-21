@@ -85,9 +85,10 @@ qa_new_session 1 4
 set_labels 4 KONSOLE_AGENT_PROJECT=ai-server KONSOLE_AGENT_ROLE=deepseek KONSOLE_AGENT_AGENT=deepseek
 qa_enable_session 1 4 450 200
 discovery_check ambiguous "$RUNTIME_ROOT"
+dir4=$(session_dir 4)
 qa_close_session 4
 qa_wait_until "сессия 4 закрылась" qa_session_closed 4
-[[ ! -e $(session_dir 4) ]] || qa_fail "каталог закрытой вкладки 4 остался"
+[[ ! -e $dir4 ]] || qa_fail "каталог закрытой вкладки 4 остался"
 
 stage re-enable-labels
 qa_disable_session 1 1 450 200

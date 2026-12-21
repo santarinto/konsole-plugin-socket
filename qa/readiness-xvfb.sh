@@ -41,8 +41,9 @@ stage initial-enable
 qa_enable_session 1 1 450 200
 assert_no_err_socket 1
 stage disable-enable
+dir1=$(session_dir 1)
 qa_disable_session 1 1 450 200
-[[ ! -e "$(session_dir 1)" ]] || qa_fail "runtime-каталог остался после disable"
+[[ ! -e "$dir1" ]] || qa_fail "runtime-каталог остался после disable"
 qa_enable_session 1 1 450 200
 assert_no_err_socket 1
 

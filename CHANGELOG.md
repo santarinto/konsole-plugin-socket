@@ -57,9 +57,12 @@ built against; see README.
   directory name changes: `in`, `out` and `meta.json` keep their fixed names,
   the socket frames and metadata version stay unchanged, and legacy
   `<konsolePid>-<sessionId>` and bare-id directories are still discovered.
-  The MCP server resolves the new names by metadata and `create_session` finds
-  the new tab by its session id and Konsole pid instead of assuming the old
-  directory name (KPLS-39).
+  The base is fitted to the complete Unix socket path budget, and
+  directory-shaped names are reserved so retired directory identifiers cannot
+  alias another tab. The MCP server resolves the new names by metadata,
+  tracks the created session identity even without a command, and
+  `create_session` finds the new tab by its session id and Konsole pid instead
+  of assuming the old directory name (KPLS-39).
 
 ### Fixed
 

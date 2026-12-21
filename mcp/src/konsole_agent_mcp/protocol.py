@@ -442,14 +442,17 @@ def _check_owner(path: Path) -> None:
 def _read_meta(directory: Path) -> dict[str, Any]:
     meta_path = directory / "meta.json"
     _check_owner(meta_path)
-    info = meta_path.lstat()
-    if not stat.S_ISREG(info.st_mode):
-        raise AgentSocketError("protocol", f"{meta_path} is not a regular file")
-    descriptor = os.open(meta_path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
-        raw = os.read(descriptor, 1024 * 1024)
-    finally:
-        os.close(descriptor)
+        info = meta_path.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            raise AgentSocketError("protocol", f"{meta_path} is not a regular file")
+        descriptor = os.open(meta_path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            raw = os.read(descriptor, 1024 * 1024)
+        finally:
+            os.close(descriptor)
+    except OSError as error:
+        raise AgentSocketError("not-found", f"{meta_path} is not accessible: {error.strerror or error}") from error
     try:
         meta = json.loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -504,7 +507,8 @@ def _pid_alive(pid: int) -> bool:
 
 
 _RESERVED_NAME = re.compile(
-    r"^(\d+-\d+|\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+    r"^(?:\d+-\d+|\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|"
+    r"[a-z0-9_][a-z0-9._-]{0,31}-[0-9a-f]{8})$"
 )
 
 
@@ -627,7 +631,7 @@ class AgentSockets:
                     if not entry.is_dir():
                         continue
                     meta = _read_meta(entry)
-                except AgentSocketError:
+                except (AgentSocketError, OSError):
                     continue
                 if session in (
                     str(meta.get("id", "")),
@@ -664,7 +668,7 @@ class AgentSockets:
                 if not entry.is_dir():
                     continue
                 meta = _read_meta(entry)
-            except AgentSocketError:
+            except (AgentSocketError, OSError):
                 continue
             if _meta_pid(meta) != konsole_pid:
                 continue
@@ -938,6 +942,10 @@ class AgentSockets:
                     f"session {session_id} was created, but its Agent sockets did not become ready",
                 )
             time.sleep(0.05)
+
+        # Remember the created session even when no command is sent, so later
+        # calls on its returned identifier detect a closed or replaced session.
+        self._check_identity(target.name, target)
 
         if command:
             try:

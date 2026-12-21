@@ -43,7 +43,8 @@ stage initial-split
 qa_create_split 1 3
 if [[ $MODE == plugin ]]; then
     qa_enable_session 1 3 650 200
-    start_out "$(session_dir 3)" "$TMP_DIR/out-initial-3.jsonl"
+    dir3=$(session_dir 3)
+    start_out "$dir3" "$TMP_DIR/out-initial-3.jsonl"
 fi
 
 stage initial-split-close
@@ -53,7 +54,7 @@ qa_wait_until "GUI close не закрыл D-Bus session 3" qa_session_closed 3
 if [[ $MODE == plugin ]]; then
     qa_wait_for_bye "$TMP_DIR/out-initial-3.jsonl"
     stop_out
-    qa_wait_for_missing "$(session_dir 3)"
+    qa_wait_for_missing "$dir3"
 fi
 
 stage detach

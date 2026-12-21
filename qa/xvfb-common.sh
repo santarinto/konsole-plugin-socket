@@ -261,7 +261,7 @@ qa_verify_loaded_plugins() {
 
 qa_start_konsole() {
     stage window-wait
-    local -a environment=(env -u WAYLAND_DISPLAY)
+    local -a environment=(env -u WAYLAND_DISPLAY -u KONSOLE_AGENT_SESSION_NAME)
     if [[ $MODE != plugin ]]; then
         environment+=(-u QT_PLUGIN_PATH)
     fi
@@ -527,21 +527,26 @@ qa_session_command() {
     fi
 }
 
+qa_session_in_ready() {
+    [[ -S $(session_dir "$1")/in ]]
+}
+
 qa_enable_session() {
     local window=$1 session=$2 x=$3 y=$4
     qa_dbus "/Windows/$window" org.kde.konsole.Window.setCurrentSession "$session"
     qa_open_context_menu "$x" "$y"
     qa_click_menu_item "Agent sockets"
-    qa_wait_for_path "$(session_dir "$session")/in"
+    qa_wait_until "не появился путь in сессии $session" qa_session_in_ready "$session"
     qa_wait_until "меню не закрылось после включения" qa_menu_closed
 }
 
 qa_disable_session() {
-    local window=$1 session=$2 x=$3 y=$4
+    local window=$1 session=$2 x=$3 y=$4 directory
+    directory=$(session_dir "$session")
     qa_dbus "/Windows/$window" org.kde.konsole.Window.setCurrentSession "$session"
     qa_open_context_menu "$x" "$y"
     qa_click_menu_item "Agent sockets"
-    qa_wait_for_missing "$(session_dir "$session")"
+    qa_wait_for_missing "$directory"
     qa_wait_until "меню не закрылось после выключения" qa_menu_closed
 }
 
@@ -588,10 +593,14 @@ qa_create_split() {
 }
 
 qa_close_session() {
+    local directory=
+    if [[ $MODE == plugin ]]; then
+        directory=$(session_dir "$1")
+    fi
     qa_session_command "$1" exit
     qa_wait_until "D-Bus session $1 не закрылась" qa_session_closed "$1"
     if [[ $MODE == plugin ]]; then
-        qa_wait_for_missing "$(session_dir "$1")"
+        qa_wait_for_missing "$directory"
     fi
 }
 
