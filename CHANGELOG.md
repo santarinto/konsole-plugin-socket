@@ -27,6 +27,12 @@ built against; see README.
   disable with `AnimalTabTitles=false` in the `konsolerc` `[AgentSockets]`
   group. Turning Agent sockets off for a tab restores its previous title
   format, and tabs renamed manually are respected (KPLS-48).
+- Native checkable **Agent sockets** action in the Konsole **Plugins** menu
+  (also in the hamburger menu): its checkmark tracks the active pane, and
+  toggling manually enables or disables only that session. It can be assigned
+  a shortcut in Configure Keyboard Shortcuts (none by default). Shift+right
+  click and the Context Menu key remain working ways to open the context menu
+  while a TUI captures right clicks with mouse tracking (KPLS-51).
 - Self-describing `meta.json`: NDJSON framing, local and GitHub documentation
   links, supported input frames and short usage hints. Added an agent quickstart
   with MCP, socat and Python examples. The metadata version remains `1`.

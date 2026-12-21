@@ -148,6 +148,6 @@ The choice between several views of one `Session` is not covered automatically: 
 
 Actions set on a `ViewManager` before the plugin loads are lost on the first menu refresh: the stock API provides no getter for the existing list, and the change signal does not repeat the previous value. Stock Konsole has no source of such a list; the limitation applies to external plugins and KPart hosts that installed actions before AgentSockets.
 
-The "Copy socket path" item copies the session directory (the same path shown next to the toggle), not the individual `in`/`out` files.
+The "Copy socket path" item copies the session directory (the same path shown next to the toggle), not the individual `in`/`out` files. The Plugins → Agent sockets action is registered through `IKonsolePlugin::menuBarActions`; KPart hosts that do not call it keep the per-session context menu action and the D-Bus `enableSession` path.
 
 Earlier, on Konsole 26.08.2 with Qt 6.12, a SIGSEGV was observed in the `QLayout::activate` → `QToolBarAreaLayoutInfo` chain if, after a cross-window drag, the context menu of the moved session was opened and the sessions were then closed. The original split-view transfer scenario crashed 5 out of 5 runs without the plugin. This is an upstream Konsole/Qt limitation, not the plugin's; on Konsole 26.08.3 `qa/repro-drag-close.sh` passes.

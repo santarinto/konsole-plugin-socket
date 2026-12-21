@@ -14,6 +14,7 @@
 #include "widgets/ViewContainer.h"
 #include "widgets/ViewSplitter.h"
 
+#include <KActionCollection>
 #include <KConfig>
 #include <KConfigGroup>
 #include <KPluginFactory>
@@ -22,6 +23,7 @@
 #include <QDBusConnection>
 #include <QGuiApplication>
 #include <QInputDialog>
+#include <QKeySequence>
 #include <QLineEdit>
 #include <QLoggingCategory>
 #include <QMessageBox>
@@ -68,6 +70,7 @@ void AgentSocketsPlugin::activeViewChanged(Konsole::SessionController *controlle
     if (mainWindow) {
         registerViewManager(mainWindow->viewManager());
         scheduleViewManagerUpdate(mainWindow->viewManager());
+        updateWindowToggleAction(mainWindow);
     }
     if (!controller || !controller->session()) {
         return;
@@ -77,6 +80,65 @@ void AgentSocketsPlugin::activeViewChanged(Konsole::SessionController *controlle
     if (_bridges.contains(session)) {
         _bridges.value(session)->updateController(controller);
     }
+}
+
+QList<QAction *> AgentSocketsPlugin::menuBarActions(Konsole::MainWindow *mainWindow) const
+{
+    auto *action = const_cast<AgentSocketsPlugin *>(this)->ensureWindowToggleAction(mainWindow);
+    return action ? QList<QAction *>{action} : QList<QAction *>{};
+}
+
+QAction *AgentSocketsPlugin::ensureWindowToggleAction(Konsole::MainWindow *mainWindow)
+{
+    if (!mainWindow) {
+        return nullptr;
+    }
+    if (auto *existing = _windowToggleActions.value(mainWindow).data()) {
+        return existing;
+    }
+
+    auto *collection = mainWindow->actionCollection();
+    if (auto *existing = collection->action(QStringLiteral("agent-sockets-toggle"))) {
+        _windowToggleActions.insert(mainWindow, existing);
+        updateWindowToggleAction(mainWindow);
+        return existing;
+    }
+
+    auto *action = new QAction(QStringLiteral("Agent sockets"), mainWindow);
+    action->setObjectName(QStringLiteral("agent-sockets-toggle"));
+    action->setCheckable(true);
+    collection->addAction(action->objectName(), action);
+    // No default shortcut: the user may assign one in Configure Shortcuts.
+    collection->setDefaultShortcut(action, QKeySequence());
+    collection->setShortcutsConfigurable(action, true);
+    _windowToggleActions.insert(mainWindow, action);
+
+    const QPointer<Konsole::MainWindow> guardedWindow(mainWindow);
+    connect(action, &QAction::toggled, this, [this, guardedWindow](bool checked) {
+        if (!guardedWindow) {
+            return;
+        }
+        auto *window = guardedWindow.data();
+        QPointer<Konsole::SessionController> controller(activeController(window));
+        if (!controller) {
+            updateWindowToggleAction(window);
+            return;
+        }
+        const QString error = setBridgeEnabled(controller.data(), checked);
+        if (!error.isEmpty()) {
+            QWidget *parent = controller ? controller->view() : nullptr;
+            QMessageBox::warning(parent, QStringLiteral("Agent sockets"), error);
+        }
+        if (guardedWindow) {
+            updateWindowToggleAction(window);
+        }
+    });
+    connect(mainWindow, &QObject::destroyed, this, [this, mainWindow]() {
+        _windowToggleActions.remove(mainWindow);
+    });
+
+    updateWindowToggleAction(mainWindow);
+    return action;
 }
 
 void AgentSocketsPlugin::registerViewManager(Konsole::ViewManager *manager)
@@ -168,6 +230,9 @@ void AgentSocketsPlugin::updateViewManager(Konsole::ViewManager *manager)
             }
         }
         controller->setContextMenuAdditionalActions(actions);
+    }
+    if (auto *mainWindow = qobject_cast<Konsole::MainWindow *>(manager->parent())) {
+        updateWindowToggleAction(mainWindow);
     }
 }
 
@@ -538,6 +603,7 @@ void AgentSocketsPlugin::removeBridge(Konsole::Session *session)
     _actions.remove(session);
     _copyActions.remove(session);
     _renameActions.remove(session);
+    updateWindowToggleActions();
 }
 
 void AgentSocketsPlugin::updateActions(Konsole::Session *session)
@@ -572,6 +638,58 @@ void AgentSocketsPlugin::updateActions(Konsole::Session *session)
         action->setEnabled(started);
         action->setText(started ? QStringLiteral("Rename Agent session…\n%1").arg(bridge->sessionName())
                                : QStringLiteral("Rename Agent session…"));
+    }
+    updateWindowToggleActions();
+}
+
+Konsole::SessionController *AgentSocketsPlugin::activeController(Konsole::MainWindow *mainWindow) const
+{
+    if (!mainWindow) {
+        return nullptr;
+    }
+    auto *manager = mainWindow->viewManager();
+    if (!manager) {
+        return nullptr;
+    }
+    auto *controller = manager->activeViewController();
+    if (!controller || !controller->session()) {
+        return nullptr;
+    }
+    return controller;
+}
+
+void AgentSocketsPlugin::updateWindowToggleAction(Konsole::MainWindow *mainWindow) const
+{
+    if (!mainWindow) {
+        return;
+    }
+    auto *action = _windowToggleActions.value(mainWindow).data();
+    if (!action) {
+        return;
+    }
+    auto *controller = activeController(mainWindow);
+    auto *session = controller ? controller->session().data() : nullptr;
+    const auto *bridge = session ? _bridges.value(session) : nullptr;
+    const bool started = bridge && bridge->isStarted();
+    const QSignalBlocker blocker(action);
+    action->setEnabled(session != nullptr);
+    action->setChecked(started);
+    if (!session) {
+        action->setToolTip(QStringLiteral("No active session"));
+    } else if (started) {
+        action->setToolTip(QStringLiteral("Agent sockets are enabled for the active session\n%1\n%2")
+                               .arg(bridge->sessionName(), bridge->directoryPath()));
+    } else {
+        action->setToolTip(QStringLiteral("Agent sockets are disabled for the active session"));
+    }
+}
+
+void AgentSocketsPlugin::updateWindowToggleActions() const
+{
+    for (auto it = _windowToggleActions.cbegin(); it != _windowToggleActions.cend(); ++it) {
+        if (it.key()) {
+            updateWindowToggleAction(it.key());
+        }
     }
 }
 

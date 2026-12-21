@@ -5,6 +5,7 @@
 #include <pluginsystem/IKonsolePlugin.h>
 
 #include <QHash>
+#include <QList>
 #include <QPointer>
 #include <QSet>
 
@@ -13,6 +14,7 @@ class AgentSessionBridge;
 
 namespace Konsole
 {
+class MainWindow;
 class Session;
 class SessionController;
 class ViewSplitter;
@@ -30,6 +32,7 @@ public:
 
     void createWidgetsForMainWindow(Konsole::MainWindow *mainWindow) override;
     void activeViewChanged(Konsole::SessionController *controller, Konsole::MainWindow *mainWindow) override;
+    QList<QAction *> menuBarActions(Konsole::MainWindow *mainWindow) const override;
 
 public Q_SLOTS:
     QString enableSession(int sessionId);
@@ -51,6 +54,10 @@ private:
     void applyAnimalTabTitle(Konsole::Session *session, Konsole::SessionController *controller);
     void releaseAnimalTitle(Konsole::Session *session, bool restoreFormats, Konsole::SessionController *controller = nullptr);
     void updateActions(Konsole::Session *session);
+    QAction *ensureWindowToggleAction(Konsole::MainWindow *mainWindow);
+    Konsole::SessionController *activeController(Konsole::MainWindow *mainWindow) const;
+    void updateWindowToggleAction(Konsole::MainWindow *mainWindow) const;
+    void updateWindowToggleActions() const;
 
     QString _runtimeRoot;
     QString _runtimeError;
@@ -59,6 +66,7 @@ private:
     QHash<Konsole::Session *, QList<QPointer<QAction>>> _actions;
     QHash<Konsole::Session *, QList<QPointer<QAction>>> _copyActions;
     QHash<Konsole::Session *, QList<QPointer<QAction>>> _renameActions;
+    QHash<Konsole::MainWindow *, QPointer<QAction>> _windowToggleActions;
     QSet<QString> _usedAnimalNames;
     struct AnimalTitle {
         QString animal;
