@@ -18,7 +18,7 @@ What that unlocks:
 - **Work across tabs and windows.** `list_sessions` discovers every enabled session (directory, id, `instanceId`, human-readable name, cwd, window, and optional explicit `project`/`role`/`agent` labels for filtering without reading screens), and `create_session` opens a tab with sockets already on. Enabled tabs also carry a short animal name in their title (`fox`, `owl`, `lynx`, …) so a person can tell them apart at a glance. Background and inactive tabs keep working: the `out` stream tracks the last focused view of the session.
 - **Automate without a multiplexer.** Direct `socat` or Python clients use the same NDJSON sockets. There is no tmux/screen session to create, attach or clean up, and Konsole's own split, detach and close semantics stay untouched.
 
-Why a Konsole plugin rather than a generic terminal socket? Because the useful facts live in Konsole's emulation, not in a pty byte stream: which buffer is showing (`primary`/`alternate`, with `epoch` changes), whether the program enabled bracketed paste, where the cursor is, and what the last focused view printed after you switched windows. The plugin subclasses the stock `IKonsolePlugin` — it works with an unpatched Konsole, there is no extra daemon inside the session, and each tab opts in from its context menu (disabling sends `bye` and removes the discovery directory). It is also a complete small system — plugin, socket protocol, MCP server, unit tests and Xvfb QA for every scenario.
+Why a Konsole plugin rather than a generic terminal socket? Because the useful facts live in Konsole's emulation, not in a pty byte stream: which buffer is showing (`primary`/`alternate`, with `epoch` changes), whether the program enabled bracketed paste, where the cursor is, and what the last focused view printed after you switched windows. The plugin subclasses the stock `IKonsolePlugin` — it works with an unpatched Konsole, there is no extra daemon inside the session, and each tab opts in from its context menu or the **Plugins → Agent sockets** action (disabling sends `bye` and removes the discovery directory). It is also a complete small system — plugin, socket protocol, MCP server, unit tests and Xvfb QA for every scenario.
 
 ## Quick start
 
@@ -34,7 +34,7 @@ cmake --build build
 QT_PLUGIN_PATH="$PWD/build" konsole
 ```
 
-Details (including the pinned source-cache commit) are in [Build, install and QA](docs/build.md). In the new Konsole, open a tab's context menu and enable **Agent sockets**; **Copy socket path** copies the session's discovery directory while sockets are enabled.
+Details (including the pinned source-cache commit) are in [Build, install and QA](docs/build.md). In the new Konsole, enable **Agent sockets** for the active pane from **Plugins → Agent sockets** (also in the hamburger menu, with an optional shortcut in Configure Keyboard Shortcuts) or from a tab's context menu; its checkmark shows the active pane's state. **Copy socket path** copies the session's discovery directory while sockets are enabled. If a TUI captures right clicks with mouse tracking, open the Konsole menu with Shift+right-click, the Context Menu key, or Shift+F10 for the hamburger menu.
 
 <p align="center"><img src="docs/screenshots/agent-sockets-menu.png" alt="Session context menu with the Agent sockets path and Copy socket path"></p>
 

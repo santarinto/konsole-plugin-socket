@@ -22,7 +22,14 @@ for client configuration.
 
 ## Find a session
 
-Enable **Agent sockets** in the session context menu. Its discovery directory is
+Enable **Agent sockets** for the active pane from **Plugins → Agent sockets**
+(also available in the hamburger menu; the checkmark follows the active pane)
+or from the session context menu. The Plugins action can be given a shortcut
+in **Settings → Configure Keyboard Shortcuts**; none is assigned by default.
+When a TUI has xterm mouse tracking enabled and captures right clicks, open
+the Konsole context menu with **Shift+right-click** or the **Context Menu /
+Menu** key, or use **Shift+F10** for the hamburger menu and **Plugins → Agent
+sockets**. Its discovery directory is
 `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<session-base>-<hash>`,
 for example `my-project-a1b2c3d4`: the slug of the working-directory name (or
 `KONSOLE_AGENT_SESSION_NAME`), else the slug of the title, else `session` (leading dots
