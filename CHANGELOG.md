@@ -17,8 +17,9 @@ built against; see README.
   version is `0.2.0` (single source in `konsole_agent_mcp.__version__`);
   installation notes cover Arch, Debian/Ubuntu and Fedora with Python 3.11+
   and keep the Konsole plugin as a separate install. `uv build --project mcp`
-  produces the wheel and sdist; publishing to PyPI stays with the maintainer
-  (KPLS-42).
+  produces the wheel and sdist; version `0.2.0` is published on
+  [PyPI](https://pypi.org/project/konsole-agent-mcp/) and publishing stays with
+  the maintainer (KPLS-42).
 - Tabs show the icon of the AI agent running in the foreground (Claude Code,
   Codex, OpenCode, Gemini CLI, Kimi Code, Grok CLI and Hermes Agent), detected
   from the local foreground process group rather than the tab title or screen

@@ -2,7 +2,7 @@
 
 <p align="center"><img src="docs/logo.png" width="128" alt="Konsole Agent Sockets logo"></p>
 
-<p align="center"><a href="https://github.com/santarinto/konsole-plugin-socket/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/santarinto/konsole-plugin-socket/ci.yml?branch=main&label=CI" alt="CI"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue" alt="License: GPL-2.0-or-later"></a> <a href="https://github.com/santarinto/konsole-plugin-socket/releases"><img src="https://img.shields.io/github/v/release/santarinto/konsole-plugin-socket" alt="Latest release"></a> <a href="https://www.opendesktop.org/p/2383462/"><img src="https://img.shields.io/badge/KDE%20Store-opendesktop-1d99f3" alt="KDE Store"></a> <img src="https://img.shields.io/badge/Qt%206-KF6-green" alt="Qt 6 / KF6"> <img src="https://img.shields.io/badge/Linux-KDE%20Plasma-1d99f3" alt="Linux / KDE Plasma"> <a href="mcp/README.md"><img src="https://img.shields.io/badge/MCP-server-purple" alt="MCP server"></a></p>
+<p align="center"><a href="https://github.com/santarinto/konsole-plugin-socket/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/santarinto/konsole-plugin-socket/ci.yml?branch=main&label=CI" alt="CI"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue" alt="License: GPL-2.0-or-later"></a> <a href="https://github.com/santarinto/konsole-plugin-socket/releases"><img src="https://img.shields.io/github/v/release/santarinto/konsole-plugin-socket" alt="Latest release"></a> <a href="https://www.opendesktop.org/p/2383462/"><img src="https://img.shields.io/badge/KDE%20Store-opendesktop-1d99f3" alt="KDE Store"></a> <a href="https://pypi.org/project/konsole-agent-mcp/"><img src="https://img.shields.io/pypi/v/konsole-agent-mcp?label=PyPI" alt="PyPI"></a> <a href="https://pypi.org/project/konsole-agent-mcp/"><img src="https://img.shields.io/pypi/pyversions/konsole-agent-mcp" alt="Python 3.11+"></a> <img src="https://img.shields.io/badge/Qt%206-KF6-green" alt="Qt 6 / KF6"> <img src="https://img.shields.io/badge/Linux-KDE%20Plasma-1d99f3" alt="Linux / KDE Plasma"> <a href="mcp/README.md"><img src="https://img.shields.io/badge/MCP-server-purple" alt="MCP server"></a></p>
 <!-- CodeRabbit badge: add it here when the app is enabled for the repository. -->
 
 **Version 1.1.0.** External Konsole plugin that lets an agent read a tab's screen and type into it through two local Unix sockets — no screenshots, no OCR, no multiplexer. This is the English version; the Russian one is [readme_ru.md](readme_ru.md). Get it on the [KDE Store](https://www.opendesktop.org/p/2383462/).
@@ -40,7 +40,7 @@ Details (including the pinned source-cache commit) are in [Build, install and QA
 
 Without sockets enabled, the same menu shows neither item; both screenshots and the logo variants are in [docs/screenshots/](docs/screenshots/README.md).
 
-The MCP server is a separate Python package. Start it with one command using `uvx`, or install it with `pip` (Python 3.11+; the Konsole plugin is installed separately):
+The MCP server is published on PyPI as [`konsole-agent-mcp`](https://pypi.org/project/konsole-agent-mcp/). It is a separate Python package: start it with one command using `uvx`, or install it with `pip` (Python 3.11+; the Konsole plugin is installed separately):
 
 ```sh
 uvx konsole-agent-mcp

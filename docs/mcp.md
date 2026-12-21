@@ -1,6 +1,6 @@
 # MCP server
 
-`mcp/` is a stdio [MCP](https://modelcontextprotocol.io) server that lets an AI agent drive Konsole tabs with Agent sockets enabled. It is written in Python (3.11+) and managed with `uv`; it uses the official `mcp` SDK and never links or imports Konsole, only the socket protocol described in the [socket protocol](protocol.md).
+`mcp/` is a stdio [MCP](https://modelcontextprotocol.io) server that lets an AI agent drive Konsole tabs with Agent sockets enabled. It is published on PyPI as [`konsole-agent-mcp`](https://pypi.org/project/konsole-agent-mcp/). It is written in Python (3.11+) and managed with `uv`; it uses the official `mcp` SDK and never links or imports Konsole, only the socket protocol described in the [socket protocol](protocol.md).
 
 ## Install
 
