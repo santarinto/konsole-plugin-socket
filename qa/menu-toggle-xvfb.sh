@@ -70,6 +70,7 @@ open_plugins_menu() {
 menu_agent_sockets_checked() {
     local base=$TMP_DIR/checked-$RANDOM shot scaled tsv coords crop_w crop_h crop_y dark
     shot=$base.png scaled=$base-3x.png tsv=$base
+    sleep "${QA_ACTION_DELAY:-0.2}"
     DISPLAY=$QA_DISPLAY import -window "$MENU_WINDOW_ID" "$shot"
     convert "$shot" -resize 300% "$scaled"
     tesseract "$scaled" "$tsv" -l rus+eng tsv 2>/dev/null
@@ -127,12 +128,19 @@ press_hotkey() {
 
 right_click_count() {
     python3 - "$TMP_DIR/work/fake-tui.log" <<'PY'
+import re
 import sys
+
+raw = bytearray()
 try:
-    data = open(sys.argv[1], "rb").read()
+    with open(sys.argv[1], "rb") as handle:
+        for line in handle:
+            parts = line.rstrip(b"\n").split(b" ", 2)
+            if len(parts) == 3 and parts[1] == b"DATA":
+                raw.extend(bytes.fromhex(parts[2].decode()))
 except FileNotFoundError:
-    data = b""
-print(data.count(b"\\x1b[<2;"))
+    pass
+print(len(re.findall(rb"\x1b\[<2;\d+;\d+M", raw)))
 PY
 }
 
@@ -175,7 +183,11 @@ assert_menu_state 0
 qa_click_menu_item "Agent sockets"
 qa_wait_until "меню не закрылось после повторного включения" qa_menu_closed
 wait_session_enabled 1
+[[ -f $(session_dir 1)/meta.json ]] || qa_fail "meta.json не создан после повторного включения"
 [[ -S $(session_dir 1)/in && -S $(session_dir 1)/out ]] || qa_fail "in/out не созданы после повторного включения"
+open_plugins_menu
+assert_menu_state 1
+qa_close_menu
 
 stage stop-fake-tui
 printf '%s\n' '{"type":"key","key":"ctrl-c"}' | socat -t 0.2 - UNIX-CONNECT:"$(session_dir 1)/in"
@@ -230,6 +242,21 @@ cat > "$TMP_DIR/data/kxmlgui5/konsole/konsoleui.rc" <<'EOF'
 </gui>
 EOF
 qa_start_konsole --show-tabbar
+
+stage configured-hotkey-tui
+qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
+qa_session_command 1 "python3 $SCRIPT_DIR/fake_mouse_tui.py $TMP_DIR/work/fake-tui-hotkey.log"
+qa_wait_until "fake TUI (hotkey) не написал ready" sh -c 'grep -q "<ready>" "$1" 2>/dev/null' _ "$TMP_DIR/work/fake-tui-hotkey.log"
+sleep 0.3
+press_hotkey "$WINDOW_ID"
+wait_session_enabled 1
+[[ -f $(session_dir 1)/meta.json ]] || qa_fail "хоткей не создал meta.json при mouse tracking TUI"
+printf '%s\n' '{"type":"key","key":"ctrl-c"}' | socat -t 0.2 - UNIX-CONNECT:"$(session_dir 1)/in"
+qa_wait_until "fake TUI (hotkey) не завершился" qa_foreground_is_shell 1
+dir1=$(session_dir 1)
+press_hotkey "$WINDOW_ID"
+qa_wait_for_missing "$dir1"
+[[ ! -e $dir1 ]] || qa_fail "хоткей не выключил сессию с mouse tracking TUI"
 
 stage configured-hotkey-split
 qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1

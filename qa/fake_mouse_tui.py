@@ -21,6 +21,10 @@ def note(data: bytes) -> None:
     log.write(b"%.3f " % (time.time() - start) + repr(data).encode() + b"\n")
 
 
+def data(chunk: bytes) -> None:
+    log.write(b"%.3f DATA " % (time.time() - start) + chunk.hex().encode() + b"\n")
+
+
 fd = sys.stdin.fileno()
 old = termios.tcgetattr(fd)
 tty.setraw(fd)
@@ -34,7 +38,7 @@ try:
         chunk = os.read(fd, 65536)
         if not chunk:
             break
-        note(chunk)
+        data(chunk)
         if chunk == b"\x03":
             break
 finally:
