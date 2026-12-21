@@ -95,6 +95,28 @@ AnimalTabTitles=false
 
 The setting is read when a session's sockets are enabled; disabling it stops new titles from being applied but does not rename tabs already titled — turn Agent sockets off for a tab to restore its previous format.
 
+### Agent tab icons
+
+The plugin identifies the AI agent running in the foreground of every Konsole
+tab and sets that tab's icon to the agent's mark. Detection uses the local
+process table (the session's foreground process group and its descendants,
+including interpreter script paths and executables such as `node .../codex.js`);
+it never reads the tab title or the screen text. Supported agents are Claude
+Code, Codex, OpenCode, Gemini CLI, Kimi Code, Grok CLI and Hermes Agent.
+
+The icons are private theme icons named `kpls-agent-<slug>` (SVG and a 48×48
+PNG) installed under `share/konsole-plugin-socket/icons/hicolor`; their sources
+and licenses are recorded in `icons/NOTICE.md`. The plugin prepends that icon
+root to `QIcon::themeSearchPaths` and calls `Session::setIconName` with the
+unique name (never `utilities-terminal`). The icon is applied regardless of
+whether Agent sockets are enabled for the tab. It is restored to the session's
+previous icon when the agent exits, and re-applied if a profile change or OSC 32
+replaces it while the agent is still running. Konsole's bell, activity, silence,
+read-only and copy-input states still replace only the painted icon for the
+duration of that state and then show the agent icon again. Detection is local:
+an agent running on the far side of an `ssh` session is not distinguished from
+`ssh`.
+
 ## Client examples
 
 `examples/` contains a minimal Python client and a socat helper. Both talk to the discovery directory of an enabled session (for example `$XDG_RUNTIME_DIR/konsole-agent/my-project-a1b2c3d4`).

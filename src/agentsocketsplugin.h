@@ -10,6 +10,7 @@
 #include <QSet>
 
 class QAction;
+class QTimer;
 class AgentSessionBridge;
 
 namespace Konsole
@@ -58,6 +59,11 @@ private:
     Konsole::SessionController *activeController(Konsole::MainWindow *mainWindow) const;
     void updateWindowToggleAction(Konsole::MainWindow *mainWindow) const;
     void updateWindowToggleActions() const;
+    void installAgentIconThemePath();
+    void refreshAgentIcons();
+    void hookAgentIconSession(Konsole::Session *session);
+    void handleSessionAttributeChanged(Konsole::Session *session);
+    void syncSessionAgentIcon(Konsole::Session *session, const QString &slug);
 
     QString _runtimeRoot;
     QString _runtimeError;
@@ -74,4 +80,14 @@ private:
         QString remoteFormat;
     };
     QHash<Konsole::Session *, AnimalTitle> _animalTitles;
+    struct AgentIconState {
+        QString slug;
+        QString iconName;
+        QString previousIconName;
+    };
+    QHash<Konsole::Session *, AgentIconState> _agentIconStates;
+    QSet<Konsole::Session *> _agentIconHooked;
+    QTimer *_agentIconTimer = nullptr;
+    QString _agentIconThemePath;
+    bool _settingAgentIcon = false;
 };
