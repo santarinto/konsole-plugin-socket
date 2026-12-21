@@ -10,8 +10,10 @@
 
 namespace AgentRuntime
 {
-/// Directory name of one enabled session: unique per Konsole process.
-QString sessionDirectoryName(qint64 konsolePid, int sessionId);
+/// Discovery directory name: readable session base plus a unique short hash.
+QString sessionDirectoryName(const QString &base, const QString &hash);
+/// Random 8-hex-character token for one enabled-socket lifetime's directory.
+QString createDirectoryHash();
 /// New opaque identifier of one enabled-socket lifetime.
 QString createInstanceId();
 /// UTC ISO-8601 timestamp of the current moment.

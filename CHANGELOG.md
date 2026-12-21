@@ -50,6 +50,17 @@ built against; see README.
   takes that flag from the `out` snapshot when the plugin sends it, and from
   `meta.json` otherwise. `list_sessions` still reads discovery metadata.
 
+### Changed
+
+- Discovery directories are now named `<session-base>-<hash>` (for example
+  `my-project-a1b2c3d4`) instead of `<konsolePid>-<sessionId>`. Only the
+  directory name changes: `in`, `out` and `meta.json` keep their fixed names,
+  the socket frames and metadata version stay unchanged, and legacy
+  `<konsolePid>-<sessionId>` and bare-id directories are still discovered.
+  The MCP server resolves the new names by metadata and `create_session` finds
+  the new tab by its session id and Konsole pid instead of assuming the old
+  directory name (KPLS-39).
+
 ### Fixed
 
 - The Russian MCP documentation now describes one bracketed paste for multiline

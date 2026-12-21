@@ -8,6 +8,7 @@ Run under qa/mcp-xvfb.sh with the plugin loaded and Agent sockets enabled.
 from __future__ import annotations
 
 import asyncio
+import re
 import sys
 import time
 from pathlib import Path
@@ -33,6 +34,14 @@ def direct_checks(root: Path) -> None:
     check(bool(session.get("instanceId")), f"session 1 has no instanceId: {session}")
     check(bool(session.get("startedAt")), f"session 1 has no startedAt: {session}")
     check(bool(session.get("name")), f"session 1 has no name: {session}")
+    check(
+        re.fullmatch(r"work-[0-9a-f]{8}", session["session"]) is not None,
+        f"session 1 directory is not <cwd>-<hash>: {session['session']}",
+    )
+    check(
+        sorted(path.name for path in (root / session["session"]).iterdir()) == ["in", "meta.json", "out"],
+        f"session 1 directory does not keep in/out/meta.json: {session['session']}",
+    )
     check(session.get("framing") == "ndjson", f"session 1 has no framing: {session}")
     check(bool(session.get("docs", {}).get("quickstart")), f"session 1 has no docs: {session}")
     check(len(session.get("in", {}).get("hints", [])) >= 3, f"session 1 has no hints: {session}")
@@ -91,6 +100,10 @@ def direct_checks(root: Path) -> None:
     created_marker = f"MCP-CREATE-{time.time_ns()}"
     created = client.create_session("1", "/tmp", f"echo {created_marker}")
     check(created["sessionId"] != 1, f"create_session reused session 1: {created}")
+    check(
+        re.fullmatch(r"tmp-[0-9a-f]{8}", created["session"]) is not None,
+        f"created session directory is not <cwd>-<hash>: {created['session']}",
+    )
     check(bool(created["instanceId"]), f"created session has no instanceId: {created}")
     check(created["cwd"] == "/tmp", f"created session has the wrong cwd: {created}")
     check(created["commandSent"] is True, f"created session command was not sent: {created}")

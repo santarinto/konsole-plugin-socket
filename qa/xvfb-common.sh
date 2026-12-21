@@ -15,8 +15,9 @@ fi
 RUNTIME_ROOT=$RUNTIME_DIR/konsole-agent
 XVFB_PID=
 
-# Discovery directory of a Konsole session id. The plugin names directories
-# <konsolePid>-<sessionId>; older layouts used the bare session id.
+# Discovery directory of a Konsole session id. New plugins name directories
+# <session-base>-<hash>; older layouts used <konsolePid>-<sessionId> or the
+# bare session id. Always fall back to meta.json's session id.
 session_dir() {
     local id=$1 entry meta_id
     if [[ -d $RUNTIME_ROOT ]]; then

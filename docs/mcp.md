@@ -18,7 +18,7 @@ Tools:
 - `wait_for(session, pattern|silence, timeout_s)` - waits for a regular expression on screen, or until output has been quiet for `quiet_s`.
 - `tail_lines(session, n)` - returns up to 2,000 existing completed lines, including scrollback, through `in:snapshot` history. With an older plugin it briefly enables the lines stream for new lines and falls back to the visible snapshot.
 
-`session` is the discovery directory name (for example `4242-1`), its full path, the session id from `meta.json`, the `instanceId`, or the human-readable `name`. If a bare session id or a name matches several Konsole processes the server refuses with `ambiguous-session` and lists the directories. When a remembered name now resolves to another instance (Konsole restarted, sockets re-enabled), the server answers `session-changed` instead of silently driving the new session.
+`session` is the discovery directory name (for example `my-project-a1b2c3d4`), its full path, the session id from `meta.json`, the `instanceId`, or the human-readable `name`. If a bare session id or a name matches several Konsole processes the server refuses with `ambiguous-session` and lists the directories. When a remembered name now resolves to another instance (Konsole restarted, sockets re-enabled), the server answers `session-changed` instead of silently driving the new session.
 
 Explicit labels (`KONSOLE_AGENT_PROJECT`, `KONSOLE_AGENT_ROLE` and
 `KONSOLE_AGENT_AGENT` in the session environment at enable time) let a client

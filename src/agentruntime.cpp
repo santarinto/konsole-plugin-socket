@@ -62,9 +62,14 @@ void cleanupEntry(const QFileInfo &entry)
 }
 }
 
-QString sessionDirectoryName(qint64 konsolePid, int sessionId)
+QString sessionDirectoryName(const QString &base, const QString &hash)
 {
-    return QStringLiteral("%1-%2").arg(konsolePid).arg(sessionId);
+    return QStringLiteral("%1-%2").arg(base, hash);
+}
+
+QString createDirectoryHash()
+{
+    return QUuid::createUuid().toString(QUuid::WithoutBraces).remove(QLatin1Char('-')).left(8).toLower();
 }
 
 QString createInstanceId()

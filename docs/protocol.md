@@ -35,26 +35,26 @@ sequenceDiagram
 
 ## Discovery and meta.json
 
-Each enabled session has its own discovery directory, named after the Konsole process and the session id (for example `4242-1`). The pid makes the path unique across Konsole processes, so a path remembered by a client never silently points at a session of a restarted Konsole. `meta.json` additionally carries `sessionId`, `instanceId` (a UUID of this enabled-socket lifetime), `startedAt` and `windowId` (the Konsole `/Windows/N` D-Bus object). The legacy `id` field keeps the Konsole session id for older clients; new clients should use `instanceId` when they need an unambiguous identity. At plugin start, discovery directories whose `konsolePid` is no longer running are removed.
+Each enabled session has its own discovery directory, named after the session plus a unique hash (for example `my-project-a1b2c3d4`). The base is the slug of the working-directory name (or `KONSOLE_AGENT_SESSION_NAME`), else the slug of the terminal title, else `session`, capped at 32 characters so Unix socket paths stay short; the hash is 8 lowercase hex characters generated for each enabled-socket lifetime. The hash makes the path unique across Konsole processes and tabs with the same directory name, so a path remembered by a client never silently points at a session of a restarted Konsole. `meta.json` additionally carries `sessionId`, `instanceId` (a UUID of this enabled-socket lifetime), `startedAt` and `windowId` (the Konsole `/Windows/N` D-Bus object). The legacy `id` field keeps the Konsole session id for older clients; new clients should use `instanceId` when they need an unambiguous identity. At plugin start, discovery directories whose `konsolePid` is no longer running are removed.
 
 On Unix, Qt's `QLocalServer::UserAccessOption` briefly creates a hidden `.XXXXXX/s` temporary socket and renames it into place. This plugin instead uses `NoOptions` inside the session directory (`0700`) and explicitly sets each final socket to `0600`, so those temporary discovery entries are not created. MCP discovery also ignores hidden entries.
 
-**Compatibility.** The socket frames and `meta.json` version are unchanged; the new fields are additive and older clients ignore them. The directory name is no longer the bare session id, so a client that hard-coded `<id>` must discover directories (for example `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json`) or use `list_sessions`. Legacy directories named with the bare session id are still discovered and read.
+**Compatibility.** Only the discovery directory name changed. Inside it, `in`, `out` and `meta.json` keep their fixed names, so a client that already discovered a directory opens `<dir>/in` and `<dir>/out` unchanged; the socket frames and `meta.json` version are unchanged and no metadata fields were renamed or removed. Clients must discover directories (for example `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json`) or use `list_sessions`; the directory name is a readable path, not a stable identity. Legacy directories named with a bare session id or `<konsolePid>-<sessionId>` are still discovered and read. The MCP server resolves the directory name, full path, session id, `instanceId` and human-readable `name` as before, and `create_session` locates the new tab by its metadata instead of constructing `<konsolePid>-<sessionId>`.
 
 `meta.json` is self-describing: `framing` is `ndjson`, `docs` contains absolute local paths to this README and the quickstart plus their GitHub URLs, and `in.frames` lists `text`, `key`, `snapshot` and `lines`. `in.hints` summarizes separate Enter frames, atomic text+submit frames, one-frame bracketed paste, opt-in acknowledgements and error frames. `bracketedPaste` is refreshed with the other dynamic metadata. The metadata `version` remains `1` because these fields and the protocol additions below are backward-compatible.
 
 ### Session names
 
-Every enabled session also gets a human-readable `name` in `meta.json`, so an agent can tell tabs apart without decoding `<konsolePid>-<sessionId>`:
+Every enabled session also gets a human-readable `name` in `meta.json`, so an agent can tell tabs apart without decoding `<session-base>-<hash>`:
 
 - the base is the last component of the working directory (`my-project`), else the slug of the terminal title, else `session`;
 - if another live session already uses that name, a numeric suffix is added (`my-project-2`, `my-project-3`);
 - the environment variable `KONSOLE_AGENT_SESSION_NAME` (slugified) overrides the base. It is read from the session environment, that is a Konsole profile or the environment Konsole itself was started with; an export inside the tab's shell is not visible to the plugin. The value applies to every tab that inherits it, and the numeric suffix still keeps the names unique;
 - the "Rename Agent session…" context menu item changes the name of a running session. The new name is written to `meta.json` immediately; if the write fails the old name is kept and the error is shown.
 
-A name that would shadow an identity is never used: a `<pid>-<id>` directory name, a bare number or a UUID is replaced by `session` for an automatic name, and a manual rename is refused with an explanation. Otherwise a client that resolves the directory name first could address the wrong tab.
+A name that would shadow an identity is never used: a legacy `<pid>-<id>` directory name, a bare number or a UUID is replaced by `session` for an automatic name, and a manual rename is refused with an explanation. Otherwise a client that resolves the directory name first could address the wrong tab.
 
-A name is assigned when the sockets are enabled and stays stable: renaming the tab or changing the directory does not rename it, and a restart assigns a fresh name from the current directory. The name is best effort across Konsole processes that start at the same instant; the MCP server refuses an ambiguous name instead of guessing. `list_sessions` returns it, and every MCP tool accepts it as `session` next to the directory name, the path, the session id and the `instanceId`.
+A name is assigned when the sockets are enabled and stays stable: renaming the tab or changing the directory does not rename it, and a restart assigns a fresh name from the current directory. The discovery directory is assigned at the same moment and its hash changes when sockets are re-enabled or Konsole restarts. The name is best effort across Konsole processes that start at the same instant; the MCP server refuses an ambiguous name instead of guessing. `list_sessions` returns it, and every MCP tool accepts it as `session` next to the directory name, the path, the session id and the `instanceId`.
 
 ### Explicit discovery labels
 
@@ -97,11 +97,11 @@ The setting is read when a session's sockets are enabled; disabling it stops new
 
 ## Client examples
 
-`examples/` contains a minimal Python client and a socat helper. Both talk to the discovery directory of an enabled session (for example `$XDG_RUNTIME_DIR/konsole-agent/1234-1`).
+`examples/` contains a minimal Python client and a socat helper. Both talk to the discovery directory of an enabled session (for example `$XDG_RUNTIME_DIR/konsole-agent/my-project-a1b2c3d4`).
 
 ```sh
-python3 examples/python_client.py "$XDG_RUNTIME_DIR/konsole-agent/1234-1" --run "echo hello"
-ROOT="$XDG_RUNTIME_DIR/konsole-agent/1234-1" examples/socat.sh "echo hello"
+python3 examples/python_client.py "$XDG_RUNTIME_DIR/konsole-agent/my-project-a1b2c3d4" --run "echo hello"
+ROOT="$XDG_RUNTIME_DIR/konsole-agent/my-project-a1b2c3d4" examples/socat.sh "echo hello"
 ```
 
 The Python client reads the initial `snapshot` from `out` and can send a shell command to `in` as `text` + `key:enter`. The socat helper does the same with `socat`. Both are exercised by `qa/examples-xvfb.sh`.

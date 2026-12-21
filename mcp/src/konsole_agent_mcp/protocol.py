@@ -656,6 +656,26 @@ class AgentSockets:
                 return self._session(matches[0].name)
             raise original
 
+    def _find_live_session(self, konsole_pid: int, session_id: int) -> Session | None:
+        """Find a live session by Konsole pid and session id, whatever its directory is named."""
+        for entry in self._entries():
+            try:
+                _check_owner(entry)
+                if not entry.is_dir():
+                    continue
+                meta = _read_meta(entry)
+            except AgentSocketError:
+                continue
+            if _meta_pid(meta) != konsole_pid:
+                continue
+            if _safe_int(meta.get("sessionId", meta.get("id"))) != session_id:
+                continue
+            try:
+                return self._session(entry.name)
+            except AgentSocketError:
+                continue
+        return None
+
     def _check_identity(self, key: str, target: Session) -> None:
         current = (target.name, target.identity)
         previous = self._identities.get(key)
@@ -905,21 +925,19 @@ class AgentSockets:
         if enable_error:
             raise AgentSocketError("create-failed", f"session {session_id} was created, but Agent sockets: {enable_error}")
 
-        target_name = f"{pid}-{session_id}"
+        # New plugins name the directory <session-base>-<hash>, not
+        # <konsolePid>-<sessionId>, so find the new tab by its metadata.
         deadline = time.monotonic() + 5
         while True:
-            try:
-                target = self.resolve(target_name)
+            target = self._find_live_session(pid, session_id)
+            if target is not None:
                 break
-            except AgentSocketError as error:
-                if error.code != "not-found":
-                    raise
-                if time.monotonic() >= deadline:
-                    raise AgentSocketError(
-                        "timeout",
-                        f"session {target_name} was created, but its Agent sockets did not become ready",
-                    ) from error
-                time.sleep(0.05)
+            if time.monotonic() >= deadline:
+                raise AgentSocketError(
+                    "timeout",
+                    f"session {session_id} was created, but its Agent sockets did not become ready",
+                )
+            time.sleep(0.05)
 
         if command:
             try:

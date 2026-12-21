@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -43,10 +44,15 @@ void AgentRuntimeTest::writeMeta(const QString &directory, const QJsonObject &me
 
 void AgentRuntimeTest::sessionDirectoryName()
 {
-    QCOMPARE(AgentRuntime::sessionDirectoryName(1234, 7), QStringLiteral("1234-7"));
-    QCOMPARE(AgentRuntime::sessionDirectoryName(1, 1), QStringLiteral("1-1"));
-    QVERIFY(AgentRuntime::sessionDirectoryName(1234, 7) != AgentRuntime::sessionDirectoryName(1235, 7));
-    QVERIFY(AgentRuntime::sessionDirectoryName(1234, 7) != AgentRuntime::sessionDirectoryName(1234, 8));
+    QCOMPARE(AgentRuntime::sessionDirectoryName(QStringLiteral("my-project"), QStringLiteral("a1b2c3d4")),
+             QStringLiteral("my-project-a1b2c3d4"));
+    QCOMPARE(AgentRuntime::sessionDirectoryName(QStringLiteral("session"), QStringLiteral("00000000")),
+             QStringLiteral("session-00000000"));
+
+    const QString hash = AgentRuntime::createDirectoryHash();
+    QCOMPARE(hash.size(), 8);
+    QVERIFY(QRegularExpression(QStringLiteral("^[0-9a-f]{8}$")).match(hash).hasMatch());
+    QVERIFY(AgentRuntime::createDirectoryHash() != hash);
 }
 
 void AgentRuntimeTest::instanceIdentity()

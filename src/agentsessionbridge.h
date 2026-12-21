@@ -52,6 +52,7 @@ public:
 private:
     bool failStart(const QString &message, QString *error);
     bool writeMetadata(QString *error);
+    QString sessionNameBase(Konsole::Session *session) const;
     QString chooseSessionName(Konsole::Session *session) const;
     void acceptPending();
     void acceptInput();
