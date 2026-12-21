@@ -7,6 +7,8 @@
 #include <QFileInfo>
 #include <QSet>
 
+#include <initializer_list>
+
 namespace AgentRuntime
 {
 namespace
@@ -33,6 +35,97 @@ bool isInterpreter(const QString &base)
     }
     return base == QLatin1String("python") || base.startsWith(QLatin1String("python3"))
         || base.startsWith(QLatin1String("python2"));
+}
+
+QString interpreterScriptPath(const ProcessEntry &entry, const QString &comm, const QString &exeBase,
+                              const QString &argv0Base)
+{
+    QString interpreter;
+    for (const QString &candidate : {comm, exeBase, argv0Base}) {
+        if (isInterpreter(candidate)) {
+            interpreter = candidate;
+            break;
+        }
+    }
+    if (interpreter.isEmpty()) {
+        return {};
+    }
+    const bool python = interpreter == QLatin1String("python") || interpreter.startsWith(QLatin1String("python3"))
+        || interpreter.startsWith(QLatin1String("python2"));
+    const bool deno = interpreter == QLatin1String("deno");
+    static const QSet<QString> valueOptions{
+        QStringLiteral("-r"), QStringLiteral("--require"), QStringLiteral("--import"),
+        QStringLiteral("--loader"), QStringLiteral("--experimental-loader"), QStringLiteral("--conditions"),
+        QStringLiteral("-C"), QStringLiteral("--title"), QStringLiteral("--env-file"),
+        QStringLiteral("--env-file-if-exists"), QStringLiteral("--input-type"), QStringLiteral("--inspect-port"),
+        QStringLiteral("--debug-port"), QStringLiteral("--max-old-space-size"),
+        QStringLiteral("--max-http-header-size"), QStringLiteral("--openssl-config"),
+        QStringLiteral("--icu-data-dir"), QStringLiteral("--redirect-warnings"),
+        QStringLiteral("--diagnostic-dir"), QStringLiteral("--report-dir"), QStringLiteral("--report-signal"),
+        QStringLiteral("--watch-path"), QStringLiteral("-e"), QStringLiteral("--eval"), QStringLiteral("-p"),
+        QStringLiteral("--print"), QStringLiteral("-W"), QStringLiteral("-X"), QStringLiteral("-c"),
+    };
+    for (int index = 1; index < entry.arguments.size() && index <= 32; ++index) {
+        const QString &argument = entry.arguments.at(index);
+        if (argument.isEmpty()) {
+            continue;
+        }
+        if (argument == QLatin1String("--")) {
+            continue;
+        }
+        if (argument.startsWith(QLatin1Char('-'))) {
+            if (argument.contains(QLatin1Char('='))) {
+                continue;
+            }
+            if (python && argument == QLatin1String("-m")) {
+                return index + 1 < entry.arguments.size() ? entry.arguments.at(index + 1) : QString();
+            }
+            if (python && argument == QLatin1String("-c")) {
+                return {};
+            }
+            if (valueOptions.contains(argument)) {
+                ++index;
+            }
+            continue;
+        }
+        if (interpreter == QLatin1String("env") && argument.contains(QLatin1Char('='))) {
+            continue;
+        }
+        if (deno
+            && (argument == QLatin1String("run") || argument == QLatin1String("test")
+                || argument == QLatin1String("bench") || argument == QLatin1String("task")
+                || argument == QLatin1String("eval") || argument == QLatin1String("repl")
+                || argument == QLatin1String("compile") || argument == QLatin1String("install"))) {
+            continue;
+        }
+        return argument;
+    }
+    return {};
+}
+
+bool codexPlatformBinary(const QString &base)
+{
+    return base.startsWith(QLatin1String("codex-"))
+        && (base.contains(QLatin1String("x86_64")) || base.contains(QLatin1String("aarch64"))
+            || base.contains(QLatin1String("arm64")) || base.contains(QLatin1String("linux"))
+            || base.contains(QLatin1String("darwin")) || base.contains(QLatin1String("musl")));
+}
+
+bool grokVersionBinary(const QString &base)
+{
+    return base.startsWith(QLatin1String("grok-")) && base.size() > 5 && base.at(5).isDigit();
+}
+
+bool baseIsAny(const QStringList &bases, std::initializer_list<QString> names)
+{
+    for (const QString &base : bases) {
+        for (const QString &name : names) {
+            if (base == name) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 QString readProcFile(const QString &path, qsizetype maxBytes)
@@ -90,65 +183,53 @@ bool matchesAgent(const ProcessEntry &entry, const QString &slug)
     const QString argv0Base = baseNameLower(argv0);
     const QString exePath = entry.executable.toLower();
     const QString argv0Path = argv0.toLower();
-
-    QString scriptPath;
-    if (isInterpreter(comm) || isInterpreter(exeBase) || isInterpreter(argv0Base)) {
-        for (int index = 1; index < entry.arguments.size() && index <= 4; ++index) {
-            const QString &argument = entry.arguments.at(index);
-            if (argument.isEmpty() || argument.startsWith(QLatin1Char('-'))) {
-                continue;
-            }
-            if (index == 1 && argv0Base == QLatin1String("env") && argument.contains(QLatin1Char('='))) {
-                continue;
-            }
-            scriptPath = argument.toLower();
-            break;
-        }
-    }
+    const QString scriptPath = interpreterScriptPath(entry, comm, exeBase, argv0Base).toLower();
     const QString scriptBase = baseNameLower(scriptPath);
+    const QStringList bases{comm, exeBase, argv0Base, scriptBase};
 
-    const auto baseIs = [&](const QString &value) {
-        return comm == value || exeBase == value || argv0Base == value || scriptBase == value;
+    const auto exePathContains = [&](const QString &needle) {
+        return exePath.contains(needle) || argv0Path.contains(needle);
     };
-    const auto baseStartsWith = [&](const QString &prefix) {
-        return comm.startsWith(prefix) || exeBase.startsWith(prefix) || argv0Base.startsWith(prefix)
-            || scriptBase.startsWith(prefix);
-    };
-    const auto pathContains = [&](const QString &needle) {
+    const auto packagePathContains = [&](const QString &needle) {
         return exePath.contains(needle) || argv0Path.contains(needle) || scriptPath.contains(needle);
     };
 
     if (slug == QLatin1String("claude")) {
-        return baseIs(QStringLiteral("claude")) || baseIs(QStringLiteral("claude-code"))
-            || pathContains(QStringLiteral("/claude/versions/"));
+        return baseIsAny(bases, {QStringLiteral("claude"), QStringLiteral("claude-code"), QStringLiteral("claude.js")})
+            || exePathContains(QStringLiteral("/claude/versions/"))
+            || packagePathContains(QStringLiteral("/@anthropic-ai/claude-code"));
     }
     if (slug == QLatin1String("codex")) {
-        return baseIs(QStringLiteral("codex")) || baseIs(QStringLiteral("codex.js"))
-            || baseStartsWith(QStringLiteral("codex-")) || pathContains(QStringLiteral("/@openai/codex"));
+        return baseIsAny(bases, {QStringLiteral("codex"), QStringLiteral("codex.js"), QStringLiteral("codex-cli")})
+            || codexPlatformBinary(comm) || codexPlatformBinary(exeBase)
+            || codexPlatformBinary(argv0Base) || codexPlatformBinary(scriptBase)
+            || packagePathContains(QStringLiteral("/@openai/codex"));
     }
     if (slug == QLatin1String("opencode")) {
-        return baseIs(QStringLiteral("opencode")) || baseIs(QStringLiteral("opencode.js"))
-            || baseStartsWith(QStringLiteral("opencode-")) || pathContains(QStringLiteral("/.opencode/"));
+        return baseIsAny(bases, {QStringLiteral("opencode"), QStringLiteral("opencode.js"),
+                                 QStringLiteral("opencode-cli")})
+            || exePathContains(QStringLiteral("/.opencode/"));
     }
     if (slug == QLatin1String("gemini")) {
-        return baseIs(QStringLiteral("gemini")) || baseIs(QStringLiteral("gemini.js"))
-            || baseStartsWith(QStringLiteral("gemini-")) || pathContains(QStringLiteral("/@google/gemini-cli"))
-            || pathContains(QStringLiteral("/gemini-cli/"));
+        return baseIsAny(bases, {QStringLiteral("gemini"), QStringLiteral("gemini.js"), QStringLiteral("gemini-cli")})
+            || packagePathContains(QStringLiteral("/@google/gemini-cli"));
     }
     if (slug == QLatin1String("kimi")) {
-        return baseIs(QStringLiteral("kimi")) || baseStartsWith(QStringLiteral("kimi-"))
-            || baseStartsWith(QStringLiteral("kimi_")) || pathContains(QStringLiteral("/kimi-cli/"))
-            || pathContains(QStringLiteral("/kimi-code/")) || pathContains(QStringLiteral("/kimi_cli/"))
-            || pathContains(QStringLiteral("/.kimi/"));
+        return baseIsAny(bases, {QStringLiteral("kimi"), QStringLiteral("kimi-cli"), QStringLiteral("kimi-legacy"),
+                                 QStringLiteral("kimi-code"), QStringLiteral("kimi_cli"), QStringLiteral("kimi_code")})
+            || exePathContains(QStringLiteral("/kimi-cli/")) || exePathContains(QStringLiteral("/kimi-code/"))
+            || exePathContains(QStringLiteral("/kimi_cli/")) || exePathContains(QStringLiteral("/.kimi/"));
     }
     if (slug == QLatin1String("grok")) {
-        return baseIs(QStringLiteral("grok")) || baseStartsWith(QStringLiteral("grok-"))
-            || baseStartsWith(QStringLiteral("grok_")) || pathContains(QStringLiteral("/.grok/"));
+        return baseIsAny(bases, {QStringLiteral("grok"), QStringLiteral("grok-cli")})
+            || grokVersionBinary(comm) || grokVersionBinary(exeBase) || grokVersionBinary(argv0Base)
+            || grokVersionBinary(scriptBase) || exePathContains(QStringLiteral("/.grok/"));
     }
     if (slug == QLatin1String("hermes")) {
-        return baseIs(QStringLiteral("hermes")) || baseStartsWith(QStringLiteral("hermes-"))
-            || baseStartsWith(QStringLiteral("hermes_")) || pathContains(QStringLiteral("/hermes-agent/"))
-            || pathContains(QStringLiteral("/hermes_agent/"));
+        return baseIsAny(bases, {QStringLiteral("hermes"), QStringLiteral("hermes-agent"),
+                                 QStringLiteral("hermes_agent"), QStringLiteral("hermes-cli"),
+                                 QStringLiteral("hermes_cli")})
+            || exePathContains(QStringLiteral("/hermes-agent/")) || exePathContains(QStringLiteral("/hermes_agent/"));
     }
     return false;
 }
@@ -223,31 +304,60 @@ QList<ProcessEntry> readProcessTable(const QString &procRoot)
     return table;
 }
 
+QList<ProcessEntry> readForegroundProcesses(const QList<qint64> &processGroups, const QString &procRoot)
+{
+    QSet<qint64> wanted;
+    for (const qint64 group : processGroups) {
+        if (group > 0) {
+            wanted.insert(group);
+        }
+    }
+    if (wanted.isEmpty()) {
+        return {};
+    }
+    QList<ProcessEntry> table;
+    const QDir procDir(procRoot);
+    const QStringList names = procDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QString &name : names) {
+        bool numeric = false;
+        const qint64 pid = name.toLongLong(&numeric);
+        if (!numeric || pid <= 0) {
+            continue;
+        }
+        const QString root = procDir.absoluteFilePath(name);
+        const QString stat = readProcFile(root + QStringLiteral("/stat"), 4096);
+        if (stat.isEmpty()) {
+            continue;
+        }
+        ProcessEntry entry;
+        entry.pid = pid;
+        if (!parseProcStat(stat, &entry)) {
+            continue;
+        }
+        if (!wanted.contains(pid) && !wanted.contains(entry.processGroup)) {
+            continue;
+        }
+        entry.name = readProcFile(root + QStringLiteral("/comm"), 256).trimmed();
+        entry.executable = QFile::symLinkTarget(root + QStringLiteral("/exe"));
+        QFile cmdline(root + QStringLiteral("/cmdline"));
+        if (cmdline.open(QIODevice::ReadOnly)) {
+            entry.arguments = splitCmdline(cmdline.read(65536));
+        }
+        table.append(entry);
+    }
+    return table;
+}
+
 QList<ProcessEntry> relatedProcesses(const QList<ProcessEntry> &processes, qint64 foregroundPid)
 {
     if (foregroundPid <= 0) {
         return {};
     }
-    QSet<qint64> included;
-    included.insert(foregroundPid);
-    for (const auto &entry : processes) {
-        if (entry.processGroup == foregroundPid) {
-            included.insert(entry.pid);
-        }
-    }
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (const auto &entry : processes) {
-            if (!included.contains(entry.pid) && included.contains(entry.parentPid)) {
-                included.insert(entry.pid);
-                changed = true;
-            }
-        }
-    }
     QList<ProcessEntry> related;
     for (const auto &entry : processes) {
-        if (included.contains(entry.pid)) {
+        if (entry.pid == foregroundPid) {
+            related.prepend(entry);
+        } else if (entry.processGroup == foregroundPid) {
             related.append(entry);
         }
     }
@@ -256,8 +366,8 @@ QList<ProcessEntry> relatedProcesses(const QList<ProcessEntry> &processes, qint6
 
 QString detectAgent(const QList<ProcessEntry> &processes)
 {
-    for (const auto &agent : supportedAgents()) {
-        for (const auto &entry : processes) {
+    for (const auto &entry : processes) {
+        for (const auto &agent : supportedAgents()) {
             if (matchesAgent(entry, agent.slug)) {
                 return agent.slug;
             }

@@ -76,6 +76,12 @@ AgentSocketsPlugin::~AgentSocketsPlugin()
         }
     }
     _agentIconStates.clear();
+    if (!_agentIconThemePath.isEmpty()) {
+        auto paths = QIcon::themeSearchPaths();
+        if (paths.removeAll(_agentIconThemePath) > 0) {
+            QIcon::setThemeSearchPaths(paths);
+        }
+    }
     QDBusConnection::sessionBus().unregisterObject(QStringLiteral("/AgentSockets"));
 }
 
@@ -765,11 +771,9 @@ void AgentSocketsPlugin::handleSessionAttributeChanged(Konsole::Session *session
     if (session->iconName() == it->iconName) {
         return;
     }
-    QString external = session->iconName();
-    if (external == QStringLiteral("utilities-terminal")) {
-        external.clear();
-    }
-    it->previousIconName = external;
+    // External icon change (profile apply or OSC 32): remember the new base
+    // icon and show the agent icon again immediately.
+    it->previousIconName = session->iconName();
     _settingAgentIcon = true;
     session->setIconName(it->iconName);
     _settingAgentIcon = false;
@@ -801,10 +805,7 @@ void AgentSocketsPlugin::syncSessionAgentIcon(Konsole::Session *session, const Q
         return;
     }
     if (it == _agentIconStates.end()) {
-        QString previous = session->iconName();
-        if (previous == QStringLiteral("utilities-terminal")) {
-            previous.clear();
-        }
+        const QString previous = session->iconName();
         _agentIconStates.insert(session, AgentIconState{slug, iconName, previous});
         if (session->iconName() != iconName) {
             _settingAgentIcon = true;
@@ -825,11 +826,7 @@ void AgentSocketsPlugin::syncSessionAgentIcon(Konsole::Session *session, const Q
     }
     if (session->iconName() != iconName) {
         // A profile apply or OSC 32 replaced the icon between two polls.
-        QString previous = session->iconName();
-        if (previous == QStringLiteral("utilities-terminal")) {
-            previous.clear();
-        }
-        it->previousIconName = previous;
+        it->previousIconName = session->iconName();
         _settingAgentIcon = true;
         session->setIconName(iconName);
         _settingAgentIcon = false;
@@ -847,14 +844,25 @@ void AgentSocketsPlugin::refreshAgentIcons()
     if (sessions.isEmpty()) {
         return;
     }
-    const auto table = AgentRuntime::readProcessTable();
+    QHash<Konsole::Session *, qint64> foregroundBySession;
+    QList<qint64> foregroundGroups;
     for (auto *session : sessions) {
         if (!session) {
             continue;
         }
         hookAgentIconSession(session);
         const qint64 foregroundPid = session->foregroundProcessId();
-        const auto related = AgentRuntime::relatedProcesses(table, foregroundPid);
+        foregroundBySession.insert(session, foregroundPid);
+        if (foregroundPid > 0 && !foregroundGroups.contains(foregroundPid)) {
+            foregroundGroups.append(foregroundPid);
+        }
+    }
+    const auto table = AgentRuntime::readForegroundProcesses(foregroundGroups);
+    for (auto *session : sessions) {
+        if (!session) {
+            continue;
+        }
+        const auto related = AgentRuntime::relatedProcesses(table, foregroundBySession.value(session));
         syncSessionAgentIcon(session, AgentRuntime::detectAgent(related));
     }
 }

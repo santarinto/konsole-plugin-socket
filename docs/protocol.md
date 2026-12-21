@@ -109,13 +109,15 @@ PNG) installed under `share/konsole-plugin-socket/icons/hicolor`; their sources
 and licenses are recorded in `icons/NOTICE.md`. The plugin prepends that icon
 root to `QIcon::themeSearchPaths` and calls `Session::setIconName` with the
 unique name (never `utilities-terminal`). The icon is applied regardless of
-whether Agent sockets are enabled for the tab. It is restored to the session's
-previous icon when the agent exits, and re-applied if a profile change or OSC 32
-replaces it while the agent is still running. Konsole's bell, activity, silence,
-read-only and copy-input states still replace only the painted icon for the
-duration of that state and then show the agent icon again. Detection is local:
-an agent running on the far side of an `ssh` session is not distinguished from
-`ssh`.
+whether Agent sockets are enabled for the tab. When the agent exits, the
+session's previous icon name is restored verbatim, and the agent icon is
+re-applied if a profile change or OSC 32 replaces it while the agent is still
+running. Konsole's bell, activity, silence, read-only and copy-input states
+still replace only the painted icon for the duration of that state and then
+show the agent icon again. In a split, Konsole paints one tab icon and the view
+that last emitted an icon change sets it; the plugin does not override that
+stock behaviour. Detection is local: an agent running on the far side of an
+`ssh` session is not distinguished from `ssh`.
 
 ## Client examples
 

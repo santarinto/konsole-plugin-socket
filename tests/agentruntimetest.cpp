@@ -360,6 +360,36 @@ void AgentRuntimeTest::detectAgentProcesses()
                                                    {QStringLiteral("bash"),
                                                     QStringLiteral("/home/u/projects/claude/run.sh")})}),
              QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("grok-bot"), QStringLiteral("/opt/Grok Bot/grok-bot"),
+                                                   {QStringLiteral("grok-bot")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("bash"), QStringLiteral("/usr/bin/bash"),
+                                                   {QStringLiteral("bash"),
+                                                    QStringLiteral("/home/u/repos/gemini-cli/run.sh")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("bash"), QStringLiteral("/usr/bin/bash"),
+                                                   {QStringLiteral("bash"),
+                                                    QStringLiteral("/home/u/.opencode/run.sh")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("bash"), QStringLiteral("/usr/bin/bash"),
+                                                   {QStringLiteral("bash"),
+                                                    QStringLiteral("/home/u/hermes-agent/run.sh")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("node"), QStringLiteral("/usr/bin/node"),
+                                                   {QStringLiteral("node"), QStringLiteral("--require"),
+                                                    QStringLiteral("/home/u/hook.js"),
+                                                    QStringLiteral("/home/u/node_modules/@openai/codex/bin/codex.js")})}),
+             QStringLiteral("codex"));
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("node"), QStringLiteral("/usr/bin/node"),
+                                                   {QStringLiteral("node"), QStringLiteral("--require"),
+                                                    QStringLiteral("/home/u/hook.js"),
+                                                    QStringLiteral("/home/u/app/server.js")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("python3"),
+                                                   QStringLiteral("/home/u/.local/pipx/venvs/kimi-cli/bin/python3"),
+                                                   {QStringLiteral("python3"), QStringLiteral("-m"),
+                                                    QStringLiteral("kimi_cli")})}),
+             QStringLiteral("kimi"));
 }
 
 void AgentRuntimeTest::relatedProcessSelection()
@@ -378,6 +408,11 @@ void AgentRuntimeTest::relatedProcessSelection()
         process(200, 100, 200, QStringLiteral("node")),
         process(201, 200, 200, QStringLiteral("codex")),
         process(300, 1, 300, QStringLiteral("vim")),
+        process(400, 100, 400, QStringLiteral("claude")),
+        process(500, 100, 500, QStringLiteral("opencode")),
+        process(501, 500, 500, QStringLiteral("codex")),
+        process(600, 100, 600, QStringLiteral("node")),
+        process(601, 600, 600, QStringLiteral("codex")),
     };
     const auto related = AgentRuntime::relatedProcesses(table, 200);
     QSet<qint64> pids;
@@ -387,6 +422,18 @@ void AgentRuntimeTest::relatedProcessSelection()
     QCOMPARE(pids, (QSet<qint64>{200, 201}));
     QVERIFY(AgentRuntime::relatedProcesses(table, 0).isEmpty());
     QCOMPARE(AgentRuntime::detectAgent(related), QStringLiteral("codex"));
+
+    // A background job in the shell's tab is in its own process group and must
+    // not leak an agent icon while the shell prompt is in the foreground.
+    const auto shellForeground = AgentRuntime::relatedProcesses(table, 100);
+    QCOMPARE(shellForeground.size(), 1);
+    QCOMPARE(shellForeground.constFirst().pid, 100);
+    QCOMPARE(AgentRuntime::detectAgent(shellForeground), QString());
+
+    // The foreground job leader wins over a child that looks like another agent.
+    QCOMPARE(AgentRuntime::detectAgent(AgentRuntime::relatedProcesses(table, 500)), QStringLiteral("opencode"));
+    // An unknown wrapper leader does not hide the agent child in its job.
+    QCOMPARE(AgentRuntime::detectAgent(AgentRuntime::relatedProcesses(table, 600)), QStringLiteral("codex"));
 }
 
 void AgentRuntimeTest::readProcessTable()
@@ -402,6 +449,19 @@ void AgentRuntimeTest::readProcessTable()
         }
     }
     QVERIFY(found);
+
+    const auto foreground = AgentRuntime::readForegroundProcesses({QCoreApplication::applicationPid()});
+    QVERIFY(!foreground.isEmpty());
+    bool foundCurrent = false;
+    for (const auto &entry : foreground) {
+        if (entry.pid == QCoreApplication::applicationPid()) {
+            foundCurrent = true;
+            QVERIFY(!entry.arguments.isEmpty());
+        }
+    }
+    QVERIFY(foundCurrent);
+    QVERIFY(AgentRuntime::readForegroundProcesses({}).isEmpty());
+    QVERIFY(AgentRuntime::readForegroundProcesses({-1, 0}).isEmpty());
 }
 
 void AgentRuntimeTest::ensureRoot()

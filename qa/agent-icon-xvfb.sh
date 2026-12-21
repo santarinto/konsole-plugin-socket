@@ -25,9 +25,9 @@ qa_start_xvfb
 qa_start_konsole --show-tabbar
 
 ICON_X=4
-ICON_Y=76
+ICON_Y=60
 ICON_W=22
-ICON_H=28
+ICON_H=60
 ICON_DIFF_PRESENT=60
 ICON_DIFF_ABSENT=15
 BASELINE=$TMP_DIR/baseline.png
@@ -103,6 +103,13 @@ run_fake_agent() {
     qa_session_command 1 "$TMP_DIR/work/bin/$slug 30"
 }
 
+icon_has_color() {
+    local color=$1 tolerance=$2 minimum=$3 count
+    count=$(python3 "$SCRIPT_DIR/agent_icon_check.py" color "$SHOT" \
+        "$ICON_X" "$ICON_Y" "$ICON_W" "$ICON_H" "$color" "$tolerance")
+    [[ $count -ge $minimum ]]
+}
+
 stop_fake_agent() {
     local pid
     pid=$(sleep_pid)
@@ -125,10 +132,27 @@ icon_absent || qa_fail "иконка появилась для посторон�
 stop_fake_agent
 wait_icon_absent "после постороннего процесса"
 
+stage background-job-ignored
+ln -sf /bin/sleep "$TMP_DIR/work/bin/claude"
+qa_session_command 1 "$TMP_DIR/work/bin/claude 30 & echo \$! > $TMP_DIR/work/bg.pid"
+qa_wait_for_path "$TMP_DIR/work/bg.pid"
+sleep 1
+icon_absent || qa_fail "фоновая работа дала иконку вкладке"
+bg_pid=$(cat "$TMP_DIR/work/bg.pid")
+[[ $bg_pid =~ ^[0-9]+$ ]] || qa_fail "не удалось получить PID фоновой работы"
+kill -TERM "$bg_pid" 2>/dev/null || true
+
 for slug in claude codex opencode gemini kimi grok hermes; do
     stage "agent-$slug"
     run_fake_agent "$slug"
     wait_icon_present "$slug"
+
+    case $slug in
+        claude)   icon_has_color "#D97757" 45 5 || qa_fail "нет цвета иконки Claude в области вкладки" ;;
+        gemini)   icon_has_color "#8E75B2" 45 3 || qa_fail "нет цвета иконки Gemini в области вкладки" ;;
+        hermes)   icon_has_color "#000000" 60 3 || qa_fail "нет цвета иконки Hermes в области вкладки" ;;
+        *)        icon_has_color "#111827" 45 3 || qa_fail "нет тёмного глифа иконки $slug в области вкладки" ;;
+    esac
 
     if [[ $slug == claude ]]; then
         stage profile-reapply
@@ -139,11 +163,25 @@ for slug in claude codex opencode gemini kimi grok hermes; do
         snapshot "$SHOT"
         count=$(icon_diff "$SHOT")
         [[ $count -gt $ICON_DIFF_PRESENT ]] || qa_fail "после setProfile иконка агента не переустановлена (diff=$count)"
+        icon_has_color "#D97757" 45 5 || qa_fail "после setProfile пропал цвет иконки Claude"
     fi
 
     stop_fake_agent
     wait_icon_absent "$slug"
 done
+
+stage interpreter-wrapper
+cat > "$TMP_DIR/work/codex.js" <<'PY'
+#!/usr/bin/env python3
+import time
+time.sleep(30)
+PY
+chmod +x "$TMP_DIR/work/codex.js"
+qa_session_command 1 "$TMP_DIR/work/codex.js"
+wait_icon_present "codex.js через python-интерпретатор"
+icon_has_color "#111827" 45 3 || qa_fail "нет глифа иконки Codex из interpreter-обёртки"
+stop_fake_agent
+wait_icon_absent "codex.js через python-интерпретатор"
 
 stage close
 qa_close_session 1

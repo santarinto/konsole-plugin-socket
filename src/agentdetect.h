@@ -33,8 +33,11 @@ struct ProcessEntry {
 
 /// Read a process table from procRoot (default /proc) using Linux /proc layout.
 QList<ProcessEntry> readProcessTable(const QString &procRoot = QStringLiteral("/proc"));
-/// Processes in foregroundPid's process group or below it in the process tree.
+/// Read details only for processes in the given foreground process groups (or with that pid).
+QList<ProcessEntry> readForegroundProcesses(const QList<qint64> &processGroups,
+                                            const QString &procRoot = QStringLiteral("/proc"));
+/// Processes in foregroundPid's foreground process group, leader first.
 QList<ProcessEntry> relatedProcesses(const QList<ProcessEntry> &processes, qint64 foregroundPid);
-/// Identify one of the supported agents among the related processes; empty if none.
+/// Identify one of the supported agents among the foreground processes; empty if none.
 QString detectAgent(const QList<ProcessEntry> &processes);
 }
