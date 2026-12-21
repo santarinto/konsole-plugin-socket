@@ -60,11 +60,59 @@ void cleanupEntry(const QFileInfo &entry)
         removeEntry(entry);
     }
 }
+
+constexpr qsizetype directoryHashLength = 8;
+// Linux sockaddr_un.sun_path is 108 bytes including the terminating NUL.
+constexpr qsizetype maxUnixSocketPathBytes = 107;
+// "/out" is the longer of the two socket suffixes ("/in" is shorter).
+constexpr qsizetype socketPathSuffixBytes = 4;
+
+bool isReservedIdentityName(const QString &name)
+{
+    static const QRegularExpression directoryName(QStringLiteral("^\\d+-\\d+$"));
+    static const QRegularExpression number(QStringLiteral("^\\d+$"));
+    static const QRegularExpression uuid(
+        QStringLiteral("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"));
+    return directoryName.match(name).hasMatch() || number.match(name).hasMatch() || uuid.match(name).hasMatch();
+}
 }
 
-QString sessionDirectoryName(qint64 konsolePid, int sessionId)
+QString sessionDirectoryName(const QString &base, const QString &hash)
 {
-    return QStringLiteral("%1-%2").arg(konsolePid).arg(sessionId);
+    return QStringLiteral("%1-%2").arg(base, hash);
+}
+
+QString sessionDirectoryBase(const QString &base, const QString &runtimeRoot)
+{
+    const qsizetype rootBytes = QFile::encodeName(runtimeRoot).size();
+    // runtimeRoot + "/" + base + "-" + hash + "/out"
+    const qsizetype overhead = 1 + 1 + directoryHashLength + socketPathSuffixBytes;
+    const qsizetype maxBaseBytes = maxUnixSocketPathBytes - rootBytes - overhead;
+    if (maxBaseBytes < 1) {
+        return {};
+    }
+    const int maxBaseLength = static_cast<int>(qMin<qsizetype>(32, maxBaseBytes));
+    const auto fallback = [maxBaseLength]() {
+        return slugify(QStringLiteral("session"), maxBaseLength);
+    };
+
+    QString result = slugify(base);
+    while (result.startsWith(QLatin1Char('.')) || result.startsWith(QLatin1Char('-'))) {
+        result.remove(0, 1);
+    }
+    if (result.isEmpty() || isReservedIdentityName(result)) {
+        return fallback();
+    }
+    result = slugify(result, maxBaseLength);
+    if (result.isEmpty() || isReservedIdentityName(result)) {
+        return fallback();
+    }
+    return result;
+}
+
+QString createDirectoryHash()
+{
+    return QUuid::createUuid().toString(QUuid::WithoutBraces).remove(QLatin1Char('-')).left(directoryHashLength).toLower();
 }
 
 QString createInstanceId()
@@ -123,11 +171,9 @@ QString slugify(const QString &text, int maxLength)
 
 bool isReservedSessionName(const QString &name)
 {
-    static const QRegularExpression directoryName(QStringLiteral("^\\d+-\\d+$"));
-    static const QRegularExpression number(QStringLiteral("^\\d+$"));
-    static const QRegularExpression uuid(
-        QStringLiteral("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"));
-    return directoryName.match(name).hasMatch() || number.match(name).hasMatch() || uuid.match(name).hasMatch();
+    static const QRegularExpression hashedDirectory(
+        QStringLiteral("^[a-z0-9_][a-z0-9._-]{0,31}-[0-9a-f]{8}$"));
+    return isReservedIdentityName(name) || hashedDirectory.match(name).hasMatch();
 }
 
 QString preferredSessionName(const QString &cwd, const QString &title)
@@ -162,6 +208,9 @@ QString uniqueSessionName(const QString &rootPath, const QString &base, const QS
         if (!processAlive(metadata.value(QStringLiteral("konsolePid")).toInteger(-1))) {
             continue;
         }
+        // Another live directory name is an identity too: a human name must
+        // not resolve to it through the directory-first lookup.
+        taken.append(entry.fileName());
         const QString name = metadata.value(QStringLiteral("name")).toString();
         if (!name.isEmpty()) {
             taken.append(name);

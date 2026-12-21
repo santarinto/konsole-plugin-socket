@@ -10,8 +10,15 @@
 
 namespace AgentRuntime
 {
-/// Directory name of one enabled session: unique per Konsole process.
-QString sessionDirectoryName(qint64 konsolePid, int sessionId);
+/// Discovery directory name: readable session base plus a unique short hash.
+QString sessionDirectoryName(const QString &base, const QString &hash);
+/// Safe directory base for runtimeRoot: slug capped at 32 chars and to the
+/// remaining Unix socket path budget (runtimeRoot/<base>-<hash>/out), no leading
+/// dots/dashes, and a base that would shadow an identity becomes "session".
+/// Returns an empty string when the runtime path cannot fit even one-char base.
+QString sessionDirectoryBase(const QString &base, const QString &runtimeRoot);
+/// Random 8-hex-character token for one enabled-socket lifetime's directory.
+QString createDirectoryHash();
 /// New opaque identifier of one enabled-socket lifetime.
 QString createInstanceId();
 /// UTC ISO-8601 timestamp of the current moment.
@@ -21,7 +28,7 @@ QString instanceIdentity(const QJsonObject &metadata);
 /// Lowercase ASCII slug safe for a directory or JSON name; may be empty.
 QString slugify(const QString &text, int maxLength = 48);
 /// True for names that would collide with a directory name, a session id or an
-/// instance id (pure numbers, <pid>-<id>, UUID).
+/// instance id (pure numbers, legacy <pid>-<id>, UUID or <base>-<8-hex-hash>).
 bool isReservedSessionName(const QString &name);
 /// Auto name base: the cwd's last component, else the title, else "session".
 QString preferredSessionName(const QString &cwd, const QString &title);

@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -18,6 +19,7 @@ class AgentRuntimeTest final : public QObject
 
 private Q_SLOTS:
     void sessionDirectoryName();
+    void sessionDirectoryBase();
     void instanceIdentity();
     void slugify();
     void reservedSessionName();
@@ -43,10 +45,55 @@ void AgentRuntimeTest::writeMeta(const QString &directory, const QJsonObject &me
 
 void AgentRuntimeTest::sessionDirectoryName()
 {
-    QCOMPARE(AgentRuntime::sessionDirectoryName(1234, 7), QStringLiteral("1234-7"));
-    QCOMPARE(AgentRuntime::sessionDirectoryName(1, 1), QStringLiteral("1-1"));
-    QVERIFY(AgentRuntime::sessionDirectoryName(1234, 7) != AgentRuntime::sessionDirectoryName(1235, 7));
-    QVERIFY(AgentRuntime::sessionDirectoryName(1234, 7) != AgentRuntime::sessionDirectoryName(1234, 8));
+    QCOMPARE(AgentRuntime::sessionDirectoryName(QStringLiteral("my-project"), QStringLiteral("a1b2c3d4")),
+             QStringLiteral("my-project-a1b2c3d4"));
+    QCOMPARE(AgentRuntime::sessionDirectoryName(QStringLiteral("session"), QStringLiteral("00000000")),
+             QStringLiteral("session-00000000"));
+
+    const QString hash = AgentRuntime::createDirectoryHash();
+    QCOMPARE(hash.size(), 8);
+    QVERIFY(QRegularExpression(QStringLiteral("^[0-9a-f]{8}$")).match(hash).hasMatch());
+    QVERIFY(AgentRuntime::createDirectoryHash() != hash);
+}
+
+void AgentRuntimeTest::sessionDirectoryBase()
+{
+    const QString root = QStringLiteral("/run/user/1000/konsole-agent");
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral("my-project"), root), QStringLiteral("my-project"));
+    // A leading dot would make the directory hidden from discovery.
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral(".dotfiles"), root), QStringLiteral("dotfiles"));
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral(".-hidden"), root), QStringLiteral("hidden"));
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral("..."), root), QStringLiteral("session"));
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral("---"), root), QStringLiteral("session"));
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QString(40, QLatin1Char('a')), root).size(), 32);
+    // Reserved identities never become a directory base.
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral("1234-1"), root), QStringLiteral("session"));
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral("7"), root), QStringLiteral("session"));
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral("6f1d2c3b-4a5e-6f70-8192-a3b4c5d6e7f8"), root),
+             QStringLiteral("session"));
+    // A long slug whose capped prefix alone looks like an identity is refused too.
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QString(32, QLatin1Char('1')) + QStringLiteral("a"), root),
+             QStringLiteral("session"));
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QString(15, QLatin1Char('1')) + QLatin1Char('-')
+                                                 + QString(16, QLatin1Char('2')) + QStringLiteral("a"), root),
+             QStringLiteral("session"));
+    // A directory-shaped base stays a directory base; only human names reserve it.
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral("work-a1b2c3d4"), root),
+             QStringLiteral("work-a1b2c3d4"));
+
+    // The base must leave room for runtimeRoot + "/" + base + "-" + hash + "/out".
+    const QString root74 = QStringLiteral("/") + QString(73, QLatin1Char('r'));
+    const QString capped = AgentRuntime::sessionDirectoryBase(QStringLiteral("abcdefghijklmnopqrstuvwxyz"), root74);
+    QCOMPARE(capped, QStringLiteral("abcdefghijklmnopqrs"));
+    QCOMPARE(root74.size() + 1 + capped.size() + 1 + 8 + 4, 107);
+
+    const QString root92 = QStringLiteral("/") + QString(91, QLatin1Char('r'));
+    const QString oneChar = AgentRuntime::sessionDirectoryBase(QStringLiteral("my-project"), root92);
+    QCOMPARE(oneChar, QStringLiteral("m"));
+    QCOMPARE(root92.size() + 1 + oneChar.size() + 1 + 8 + 4, 107);
+
+    const QString root93 = QStringLiteral("/") + QString(92, QLatin1Char('r'));
+    QVERIFY(AgentRuntime::sessionDirectoryBase(QStringLiteral("my-project"), root93).isEmpty());
 }
 
 void AgentRuntimeTest::instanceIdentity()
@@ -85,9 +132,14 @@ void AgentRuntimeTest::reservedSessionName()
     QVERIFY(AgentRuntime::isReservedSessionName(QStringLiteral("1234-1")));
     QVERIFY(AgentRuntime::isReservedSessionName(QStringLiteral("7")));
     QVERIFY(AgentRuntime::isReservedSessionName(QStringLiteral("6f1d2c3b-4a5e-6f70-8192-a3b4c5d6e7f8")));
+    QVERIFY(AgentRuntime::isReservedSessionName(QStringLiteral("my-project-a1b2c3d4")));
+    QVERIFY(AgentRuntime::isReservedSessionName(QStringLiteral("work-deadbeef")));
     QVERIFY(!AgentRuntime::isReservedSessionName(QStringLiteral("my-project")));
     QVERIFY(!AgentRuntime::isReservedSessionName(QStringLiteral("my-project-2")));
     QVERIFY(!AgentRuntime::isReservedSessionName(QStringLiteral("1234-1-2")));
+    QVERIFY(!AgentRuntime::isReservedSessionName(QStringLiteral("my-project-a1b2c3d45")));
+    QVERIFY(!AgentRuntime::isReservedSessionName(QStringLiteral("my-project-A1B2C3D4")));
+    QVERIFY(!AgentRuntime::isReservedSessionName(QStringLiteral("work-a1b2c3d4-session")));
     QVERIFY(!AgentRuntime::isReservedSessionName(QStringLiteral("session")));
 }
 
@@ -166,6 +218,16 @@ void AgentRuntimeTest::uniqueSessionName()
     second.insert(QStringLiteral("name"), QStringLiteral("project-2"));
     writeMeta(root + QStringLiteral("/100-2"), second);
 
+    QJsonObject hashed;
+    hashed.insert(QStringLiteral("konsolePid"), ::getppid());
+    hashed.insert(QStringLiteral("name"), QStringLiteral("work"));
+    writeMeta(root + QStringLiteral("/work-a1b2c3d4"), hashed);
+
+    QJsonObject plain;
+    plain.insert(QStringLiteral("konsolePid"), ::getppid());
+    plain.insert(QStringLiteral("name"), QStringLiteral("plain"));
+    writeMeta(root + QStringLiteral("/plain-dir"), plain);
+
     QJsonObject dead;
     dead.insert(QStringLiteral("konsolePid"), 2147483647);
     dead.insert(QStringLiteral("name"), QStringLiteral("project-3"));
@@ -183,6 +245,12 @@ void AgentRuntimeTest::uniqueSessionName()
              QStringLiteral("1234-1-session"));
     QCOMPARE(AgentRuntime::uniqueSessionName(root, QStringLiteral("7"), QStringLiteral("100-3")),
              QStringLiteral("7-session"));
+    // A directory-shaped human name never becomes a directory alias.
+    QCOMPARE(AgentRuntime::uniqueSessionName(root, QStringLiteral("work-a1b2c3d4"), QStringLiteral("100-3")),
+             QStringLiteral("work-a1b2c3d4-session"));
+    // A legacy non-reserved directory name still occupies its path.
+    QCOMPARE(AgentRuntime::uniqueSessionName(root, QStringLiteral("plain-dir"), QStringLiteral("100-3")),
+             QStringLiteral("plain-dir-2"));
 }
 
 void AgentRuntimeTest::animalNames()

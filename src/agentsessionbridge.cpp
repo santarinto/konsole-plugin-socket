@@ -95,10 +95,30 @@ bool AgentSessionBridge::start(QString *error)
         return false;
     }
 
-    const QString directoryPath = _runtimeRoot + QLatin1Char('/')
-        + AgentRuntime::sessionDirectoryName(QCoreApplication::applicationPid(), _controller->session()->sessionId());
-    if (!QDir(_runtimeRoot).mkdir(directoryPath)) {
-        *error = QStringLiteral("Failed to create directory %1").arg(directoryPath);
+    // The hash is generated per enabled-socket lifetime; clients resuming a
+    // remembered path still verify instanceId in meta.json.
+    _instanceId = AgentRuntime::createInstanceId();
+    _startedAt = AgentRuntime::currentStartedAt();
+    const QString directoryBase = AgentRuntime::sessionDirectoryBase(sessionNameBase(_controller->session()), _runtimeRoot);
+    if (directoryBase.isEmpty()) {
+        *error = QStringLiteral("Runtime path %1 is too long for a Unix socket").arg(_runtimeRoot);
+        return false;
+    }
+    QString directoryPath;
+    QString candidate;
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        candidate = _runtimeRoot + QLatin1Char('/')
+            + AgentRuntime::sessionDirectoryName(directoryBase, AgentRuntime::createDirectoryHash());
+        if (QDir(_runtimeRoot).mkdir(candidate)) {
+            directoryPath = candidate;
+            break;
+        }
+        if (!QFileInfo::exists(candidate)) {
+            break;
+        }
+    }
+    if (directoryPath.isEmpty()) {
+        *error = QStringLiteral("Failed to create directory %1").arg(candidate);
         return false;
     }
     _directoryPath = directoryPath;
@@ -124,8 +144,6 @@ bool AgentSessionBridge::start(QString *error)
     }
 
     const auto initialState = currentState();
-    _instanceId = AgentRuntime::createInstanceId();
-    _startedAt = AgentRuntime::currentStartedAt();
     _sessionName = chooseSessionName(_controller->session());
     _labels = AgentRuntime::labelsFromEnvironment(
         _controller->session() ? _controller->session()->environment() : QStringList(),
@@ -765,7 +783,7 @@ bool AgentSessionBridge::writeMetadata(QString *error)
     return true;
 }
 
-QString AgentSessionBridge::chooseSessionName(Konsole::Session *session) const
+QString AgentSessionBridge::sessionNameBase(Konsole::Session *session) const
 {
     // The override comes from the session environment (Konsole profile or the
     // environment Konsole was started with). An export inside the tab's shell
@@ -792,7 +810,12 @@ QString AgentSessionBridge::chooseSessionName(Konsole::Session *session) const
     if (base.isEmpty() || AgentRuntime::isReservedSessionName(base)) {
         base = QStringLiteral("session");
     }
-    return AgentRuntime::uniqueSessionName(_runtimeRoot, base, QFileInfo(_directoryPath).fileName());
+    return base;
+}
+
+QString AgentSessionBridge::chooseSessionName(Konsole::Session *session) const
+{
+    return AgentRuntime::uniqueSessionName(_runtimeRoot, sessionNameBase(session), QFileInfo(_directoryPath).fileName());
 }
 
 bool AgentSessionBridge::renameSession(const QString &name, QString *error)

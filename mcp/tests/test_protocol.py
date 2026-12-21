@@ -749,7 +749,7 @@ def test_create_session(client: AgentSockets, fake: FakeSession, runtime_dir: Pa
         if method.endswith("enableSession"):
             created = FakeSession(
                 runtime_dir,
-                f"{os.getpid()}-2",
+                "tmp-a1b2c3d4",
                 meta={"id": 2, "sessionId": 2, "instanceId": "new-instance", "cwd": "/tmp"},
             )
             return ""
@@ -760,21 +760,85 @@ def test_create_session(client: AgentSockets, fake: FakeSession, runtime_dir: Pa
     try:
         result = client.create_session("1", "/tmp", "echo created")
         assert result == {
-            "session": f"{os.getpid()}-2",
+            "session": "tmp-a1b2c3d4",
             "sessionId": 2,
             "instanceId": "new-instance",
-            "path": str(runtime_dir / "konsole-agent" / f"{os.getpid()}-2"),
+            "path": str(runtime_dir / "konsole-agent" / "tmp-a1b2c3d4"),
             "name": None,
             "cwd": "/tmp",
             "commandSent": True,
         }
-        assert sent == [(f"{os.getpid()}-2", "echo created", True)]
+        assert sent == [("tmp-a1b2c3d4", "echo created", True)]
         assert calls[0] == (
             f"org.kde.konsole-{os.getpid()}",
             "/Windows/1",
             "org.kde.konsole.Window.newSession",
             ("", "/tmp"),
         )
+    finally:
+        if created is not None:
+            created.close()
+
+
+def test_create_session_tracks_identity_without_command(
+    client: AgentSockets, fake: FakeSession, runtime_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = None
+
+    def dbus(service, path, method, *args):
+        nonlocal created
+        if method.endswith("newSession"):
+            return "2"
+        if method.endswith("enableSession"):
+            created = FakeSession(
+                runtime_dir,
+                "tmp-a1b2c3d4",
+                meta={"id": 2, "sessionId": 2, "instanceId": "new-instance", "cwd": "/tmp"},
+            )
+            return ""
+        raise AssertionError(method)
+
+    monkeypatch.setattr(client, "_dbus_call", dbus)
+    monkeypatch.setattr(client, "send_text", lambda *args, **kwargs: pytest.fail("send_text called without a command"))
+    try:
+        result = client.create_session("1", "/tmp")
+        assert result["session"] == "tmp-a1b2c3d4"
+        assert result["commandSent"] is False
+        assert created is not None
+        created.close()
+        shutil.rmtree(created.directory)
+        created = None
+        with pytest.raises(AgentSocketError) as error:
+            client.resolve(result["session"])
+        assert error.value.code == "session-changed"
+    finally:
+        if created is not None:
+            created.close()
+
+
+def test_create_session_finds_legacy_directory(
+    client: AgentSockets, fake: FakeSession, runtime_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = None
+
+    def dbus(service, path, method, *args):
+        nonlocal created
+        if method.endswith("newSession"):
+            return "2"
+        if method.endswith("enableSession"):
+            created = FakeSession(
+                runtime_dir,
+                f"{os.getpid()}-2",
+                meta={"id": 2, "sessionId": 2, "instanceId": "legacy-instance", "cwd": "/tmp"},
+            )
+            return ""
+        raise AssertionError(method)
+
+    monkeypatch.setattr(client, "_dbus_call", dbus)
+    try:
+        result = client.create_session("1", "/tmp")
+        assert result["session"] == f"{os.getpid()}-2"
+        assert result["instanceId"] == "legacy-instance"
     finally:
         if created is not None:
             created.close()
@@ -861,6 +925,50 @@ def test_invalid_meta_is_stale(client: AgentSockets, fake: FakeSession) -> None:
     by_name = {entry["session"]: entry for entry in sessions}
     assert by_name["1"]["stale"] is True
     assert "valid JSON" in by_name["1"]["reason"]
+
+
+def test_read_meta_normalizes_disappearing_file(
+    fake: FakeSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from konsole_agent_mcp import protocol
+
+    (fake.directory / "meta.json").unlink()
+    monkeypatch.setattr(protocol, "_check_owner", lambda path: None)
+    with pytest.raises(AgentSocketError) as error:
+        protocol._read_meta(fake.directory)
+    assert error.value.code == "not-found"
+
+
+def test_discovery_skips_entries_with_transient_oserror(
+    client: AgentSockets, fake: FakeSession, runtime_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from konsole_agent_mcp import protocol
+
+    ghost = FakeSession(
+        runtime_dir,
+        "ghost-a1b2c3d4",
+        meta={"id": 99, "sessionId": 99, "instanceId": "ghost", "konsolePid": os.getpid()},
+    )
+    target = FakeSession(
+        runtime_dir,
+        "target-a1b2c3d4",
+        meta={"id": 2, "sessionId": 2, "instanceId": "target", "konsolePid": os.getpid()},
+    )
+    original_read_meta = protocol._read_meta
+
+    def read_meta(directory: Path) -> dict[str, Any]:
+        if directory.name == ghost.directory.name:
+            raise FileNotFoundError(str(directory))
+        return original_read_meta(directory)
+
+    monkeypatch.setattr(protocol, "_read_meta", read_meta)
+    try:
+        assert client.resolve("2").name == "target-a1b2c3d4"
+        found = client._find_live_session(os.getpid(), 2)
+        assert found is not None and found.name == "target-a1b2c3d4"
+    finally:
+        ghost.close()
+        target.close()
 
 
 def test_list_sessions_reports_instance_fields(client: AgentSockets, fake: FakeSession) -> None:
@@ -971,6 +1079,27 @@ def test_resolve_by_name(client: AgentSockets, fake: FakeSession) -> None:
     assert client.resolve("my-project").name == "1"
 
 
+def test_resolve_readable_directory_by_every_handle(runtime_dir: Path) -> None:
+    directory = "my-project-a1b2c3d4"
+    session = FakeSession(
+        runtime_dir,
+        directory,
+        meta={
+            "id": "session-7",
+            "sessionId": 7,
+            "instanceId": "instance-7",
+            "name": "my-project",
+            "konsolePid": os.getpid(),
+        },
+    )
+    client = AgentSockets(root=runtime_dir / "konsole-agent")
+    try:
+        for handle in (directory, str(session.directory), "7", "instance-7", "my-project"):
+            assert client.resolve(handle).name == directory
+    finally:
+        session.close()
+
+
 def test_resolve_ambiguous_name(runtime_dir: Path) -> None:
     first = FakeSession(runtime_dir, "111-1", meta={"name": "project"})
     second = FakeSession(runtime_dir, "222-1", meta={"name": "project"})
@@ -1056,6 +1185,22 @@ def test_resolve_name_ignores_reserved_meta_name(runtime_dir: Path) -> None:
     try:
         with pytest.raises(AgentSocketError) as error:
             client.resolve("999-9")
+        assert error.value.code == "not-found"
+    finally:
+        session.close()
+
+
+def test_resolve_name_ignores_hashed_directory_alias(runtime_dir: Path) -> None:
+    # A retired <base>-<8-hex-hash> identifier must not fall through to a human name.
+    session = FakeSession(
+        runtime_dir,
+        "other-deadbeef",
+        meta={"name": "work-a1b2c3d4", "id": "session-9", "sessionId": 9},
+    )
+    client = AgentSockets(root=runtime_dir / "konsole-agent")
+    try:
+        with pytest.raises(AgentSocketError) as error:
+            client.resolve("work-a1b2c3d4")
         assert error.value.code == "not-found"
     finally:
         session.close()

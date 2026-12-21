@@ -23,11 +23,15 @@ for client configuration.
 ## Find a session
 
 Enable **Agent sockets** in the session context menu. Its discovery directory is
-`${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<konsolePid>-<sessionId>`.
-Set it once:
+`${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<session-base>-<hash>`,
+for example `my-project-a1b2c3d4`: the slug of the working-directory name (or
+`KONSOLE_AGENT_SESSION_NAME`), else the slug of the title, else `session` (leading dots
+stripped, capped at 32 characters and shortened further when needed so the full
+`/out` socket path fits), plus an 8-hex-character per-lifetime hash.
+Inside it, `in`, `out` and `meta.json` keep their fixed names. Set it once:
 
 ```sh
-ROOT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/1234-1"  # replace 1234-1
+ROOT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/my-project-a1b2c3d4"  # replace with the real directory
 test -f "$ROOT/meta.json" && python3 -m json.tool "$ROOT/meta.json"
 ```
 
@@ -102,7 +106,7 @@ import socket
 root = os.path.join(
     os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"),
     "konsole-agent",
-    "1234-1",  # replace with the discovery directory name
+    "my-project-a1b2c3d4",  # replace with the discovery directory name
 )
 
 

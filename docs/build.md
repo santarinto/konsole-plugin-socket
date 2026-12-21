@@ -42,7 +42,7 @@ The build result is `build/konsoleplugins/konsole_agentsocketsplugin.so`. Konsol
 QT_PLUGIN_PATH="$PWD/build" konsole
 ```
 
-No installation into `/usr`, no `sudo` and no patched Konsole build are needed. Runtime directories are created under `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<konsolePid>-<sessionId>`.
+No installation into `/usr`, no `sudo` and no patched Konsole build are needed. Runtime directories are created under `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<session-base>-<hash>`, for example `my-project-a1b2c3d4`.
 
 ## Installation
 

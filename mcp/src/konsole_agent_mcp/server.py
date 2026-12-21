@@ -44,8 +44,9 @@ def list_sessions(
     framing, docs and in.frames/in.hints from meta.json, whether the out socket
     answers (`live`), and a stale marker with a reason for directories whose
     Konsole process or sockets are gone. The directory name is
-    `<konsolePid>-<sessionId>`; `instanceId` identifies one enabled-socket
-    lifetime and changes when sockets are enabled again or Konsole restarts.
+    `<session-base>-<hash>` (for example `my-project-a1b2c3d4`); `instanceId`
+    identifies one enabled-socket lifetime and changes when sockets are enabled
+    again or Konsole restarts.
 
     Optional `project`, `role` and `agent` filters match explicit labels from
     meta.json (exact match, trimmed, all given filters must agree). Filtering
@@ -79,8 +80,9 @@ def create_session(session: str, cwd: str, command: str = "", profile: str = "")
 def read_screen(session: str) -> dict[str, Any]:
     """Read the visible screen of a session as a snapshot.
 
-    `session` is the discovery directory name (for example "4242-1"), its full
-    path, the session id from meta.json, the instanceId, or the human-readable
+    `session` is the discovery directory name (for example
+    "my-project-a1b2c3d4"), its full path, the session id from meta.json, the
+    instanceId, or the human-readable
     name from list_sessions (an ambiguous name is refused with the candidate
     directories). Returns columns, rows, buffer, cursor, seq, epoch, visible
     lines, the current bracketedPaste state (from the out snapshot when the
