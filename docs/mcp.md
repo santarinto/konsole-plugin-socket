@@ -2,9 +2,50 @@
 
 `mcp/` is a stdio [MCP](https://modelcontextprotocol.io) server that lets an AI agent drive Konsole tabs with Agent sockets enabled. It is written in Python (3.11+) and managed with `uv`; it uses the official `mcp` SDK and never links or imports Konsole, only the socket protocol described in the [socket protocol](protocol.md).
 
+## Install
+
+The Konsole plugin is installed separately; the Python package contains only the MCP server and the `konsole-agent-discover` CLI, and installs the console script `konsole-agent-mcp`. Python 3.11 or newer is required.
+
+Start without a separate install with `uvx`:
+
+```sh
+uvx konsole-agent-mcp
+```
+
+Or install with `pip` and run the console script:
+
+```sh
+pip install konsole-agent-mcp
+konsole-agent-mcp
+```
+
+On PEP 668 systems (Debian/Ubuntu/Fedora), use a virtual environment:
+
+```sh
+python3 -m venv ~/.venvs/konsole-agent-mcp
+~/.venvs/konsole-agent-mcp/bin/pip install konsole-agent-mcp
+~/.venvs/konsole-agent-mcp/bin/konsole-agent-mcp
+```
+
+Distribution notes:
+
+- **Arch Linux:** Python 3.11+ is the default `python`; install `uv` and/or `python-pip` (`sudo pacman -S uv python python-pip`), or use a venv. `uv` is also available from https://docs.astral.sh/uv/.
+- **Debian / Ubuntu:** `sudo apt install python3 python3-pip python3-venv` (Debian 12 and Ubuntu 24.04+ provide Python 3.11+); prefer a venv for pip, and install `uv` separately for `uvx`.
+- **Fedora:** `sudo dnf install python3 python3-pip` (Fedora 40+ provides Python 3.11+); use a venv if pip refuses the system environment, and install `uv` separately for `uvx`.
+
+From a checkout, the server also runs directly without installing:
+
 ```sh
 uv sync --project mcp
 uv run --project mcp konsole-agent-mcp
+```
+
+For a standalone local install from the checkout:
+
+```sh
+python3 -m venv .venv-mcp
+.venv-mcp/bin/pip install ./mcp
+.venv-mcp/bin/konsole-agent-mcp
 ```
 
 Tools:
@@ -60,7 +101,22 @@ Labels in `meta.json` are documented in
 
 The server only opens sessions of the current uid under the runtime root and validates that no path escapes it. It creates tabs only when `create_session` is explicitly called, always in the parent session's window and with Agent sockets enabled. Responses are capped (200 000 characters, 2 000 lines) and marked when truncated. A transient `busy` while the plugin processes the previous connection's disconnect is retried for up to 500 ms; an actual concurrent writer is still refused.
 
-Client configuration (use an absolute path to `mcp/`; clients start the server from their own working directory):
+Client configuration for the published package with `uvx`:
+
+```json
+{
+  "mcpServers": {
+    "konsole": {
+      "command": "uvx",
+      "args": ["konsole-agent-mcp"]
+    }
+  }
+}
+```
+
+With a `pip` install use `"command": "konsole-agent-mcp"` and no arguments (or the absolute path to the venv's console script).
+
+From a checkout (clients start the server from their own working directory, so use an absolute path to `mcp/`):
 
 `.mcp.json`:
 
@@ -105,4 +161,4 @@ ZCode (`~/.zcode/cli/config.json`, or `.zcode/config.json` for one workspace):
 }
 ```
 
-`uv` must be on `PATH`; `create_session` also needs `qdbus6` on `PATH`. When `XDG_RUNTIME_DIR` is unset, the server and the plugin both use `/run/user/<uid>`.
+`uv` must be on `PATH` for `uvx`/checkout installs; `create_session` also needs `qdbus6` on `PATH`. When `XDG_RUNTIME_DIR` is unset, the server and the plugin both use `/run/user/<uid>`.

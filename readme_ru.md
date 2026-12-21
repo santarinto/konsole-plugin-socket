@@ -40,7 +40,29 @@ QT_PLUGIN_PATH="$PWD/build" konsole
 
 Без включённых сокетов тех же пунктов в меню нет; оба скриншота и варианты логотипа лежат в [docs/screenshots/](docs/screenshots/README.md).
 
-Подключите MCP-клиент (`uv` должен быть в `PATH`; путь к `mcp/` — абсолютный):
+MCP-сервер — отдельный Python-пакет. Запустить его одной командой можно через `uvx` или установить через `pip` (нужен Python 3.11+, плагин Konsole ставится отдельно):
+
+```sh
+uvx konsole-agent-mcp
+# или
+pip install konsole-agent-mcp
+konsole-agent-mcp
+```
+
+Подключите MCP-клиент через `uvx`:
+
+```json
+{
+  "mcpServers": {
+    "konsole": {
+      "command": "uvx",
+      "args": ["konsole-agent-mcp"]
+    }
+  }
+}
+```
+
+Или запускайте из репозитория (`uv` должен быть в `PATH`; путь к `mcp/` — абсолютный):
 
 ```json
 {
@@ -53,7 +75,7 @@ QT_PLUGIN_PATH="$PWD/build" konsole
 }
 ```
 
-Вызовите `list_sessions`, затем `read_screen`, `send_text` или `send_key` для включённой сессии; `create_session` открывает вкладку с уже включёнными сокетами. Остальные конфиги клиентов — в [MCP-сервере](docs/mcp.md). Если есть только каталог обнаружения, используйте [шпаргалку](docs/agent-quickstart.md).
+Вызовите `list_sessions`, затем `read_screen`, `send_text` или `send_key` для включённой сессии; `create_session` открывает вкладку с уже включёнными сокетами. Заметки по установке для Arch, Debian/Ubuntu и Fedora и остальные конфиги клиентов — в [MCP-сервере](docs/mcp.md). Если есть только каталог обнаружения, используйте [шпаргалку](docs/agent-quickstart.md).
 
 ## Как это соединено
 

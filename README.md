@@ -40,7 +40,29 @@ Details (including the pinned source-cache commit) are in [Build, install and QA
 
 Without sockets enabled, the same menu shows neither item; both screenshots and the logo variants are in [docs/screenshots/](docs/screenshots/README.md).
 
-Connect an MCP client (`uv` must be on `PATH`; use an absolute path to `mcp/`):
+The MCP server is a separate Python package. Start it with one command using `uvx`, or install it with `pip` (Python 3.11+; the Konsole plugin is installed separately):
+
+```sh
+uvx konsole-agent-mcp
+# or
+pip install konsole-agent-mcp
+konsole-agent-mcp
+```
+
+Connect an MCP client with `uvx`:
+
+```json
+{
+  "mcpServers": {
+    "konsole": {
+      "command": "uvx",
+      "args": ["konsole-agent-mcp"]
+    }
+  }
+}
+```
+
+Or run it from a checkout (`uv` must be on `PATH`; use an absolute path to `mcp/`):
 
 ```json
 {
@@ -53,7 +75,7 @@ Connect an MCP client (`uv` must be on `PATH`; use an absolute path to `mcp/`):
 }
 ```
 
-Call `list_sessions`, then `read_screen`, `send_text` or `send_key` on the enabled session; `create_session` opens a tab with sockets already on. Other client configurations are in [MCP server](docs/mcp.md). With only a discovery directory, use the [agent quickstart](docs/agent-quickstart.md).
+Call `list_sessions`, then `read_screen`, `send_text` or `send_key` on the enabled session; `create_session` opens a tab with sockets already on. Installation notes for Arch, Debian/Ubuntu and Fedora and other client configurations are in [MCP server](docs/mcp.md). With only a discovery directory, use the [agent quickstart](docs/agent-quickstart.md).
 
 ## How it connects
 

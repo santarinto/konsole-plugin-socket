@@ -4,11 +4,23 @@
 
 Prefer the MCP server when it is available. It already implements session
 discovery, NDJSON framing, bounded reads, input errors, command completion and
-scrollback tails:
+scrollback tails. Install it separately from the Konsole plugin with `uvx` or
+`pip` (Python 3.11+):
+
+```sh
+uvx konsole-agent-mcp
+# or
+pip install konsole-agent-mcp && konsole-agent-mcp
+```
+
+From a checkout:
 
 ```sh
 uv run --project /absolute/path/to/konsole-plugin-socket/mcp konsole-agent-mcp
 ```
+
+See [Install](https://github.com/santarinto/konsole-plugin-socket/blob/main/docs/mcp.md#install)
+for Arch, Debian/Ubuntu and Fedora notes.
 
 Use `list_sessions`, then `read_screen`, `send_text`, `send_key`, `run_command`,
 `wait_for` or `tail_lines`. `create_session` creates a tab with Agent sockets in

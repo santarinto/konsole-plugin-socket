@@ -11,6 +11,14 @@ built against; see README.
 
 ### Added
 
+- MCP server distribution: `konsole-agent-mcp` can be started with one `uvx`
+  command or installed with one `pip` command, and the package installs the
+  `konsole-agent-mcp` and `konsole-agent-discover` console scripts. The package
+  version is `0.2.0` (single source in `konsole_agent_mcp.__version__`);
+  installation notes cover Arch, Debian/Ubuntu and Fedora with Python 3.11+
+  and keep the Konsole plugin as a separate install. `uv build --project mcp`
+  produces the wheel and sdist; publishing to PyPI stays with the maintainer
+  (KPLS-42).
 - Tabs show the icon of the AI agent running in the foreground (Claude Code,
   Codex, OpenCode, Gemini CLI, Kimi Code, Grok CLI and Hermes Agent), detected
   from the local foreground process group rather than the tab title or screen
