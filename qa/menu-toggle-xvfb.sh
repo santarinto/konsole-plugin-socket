@@ -115,6 +115,25 @@ menu_toggle_active() {
     qa_wait_until "меню не закрылось после Agent sockets" qa_menu_closed
 }
 
+existing_session_dir() {
+    local id=$1 entry meta_id
+    if [[ -d $RUNTIME_ROOT ]]; then
+        for entry in "$RUNTIME_ROOT"/*; do
+            [[ -d $entry ]] || continue
+            [[ -f $entry/meta.json ]] || continue
+            meta_id=$(python3 -c 'import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get("id", ""))
+except Exception:
+    pass' "$entry/meta.json" 2>/dev/null) || meta_id=
+            if [[ $meta_id == "$id" ]]; then
+                printf '%s\n' "$entry"
+                return 0
+            fi
+        done
+    fi
+}
+
 wait_session_enabled() {
     local session=$1
     qa_wait_until "сокеты сессии $session не включились" qa_session_in_ready "$session"
@@ -161,10 +180,10 @@ xdotool_qa mousemove 450 200 click 3
 sleep 0.4
 after_count=$(right_click_count)
 [[ $after_count -gt $before_count ]] || qa_fail "обычный правый клик не дошёл до mouse-tracking TUI"
-[[ ! -e $(session_dir 1) ]] || qa_fail "TUI right click открыл меню или включил сокеты"
+[[ -z $(existing_session_dir 1) ]] || qa_fail "TUI right click открыл меню или включил сокеты"
 xdotool_qa key --clearmodifiers ctrl+alt+a
 sleep 0.5
-[[ ! -e $(session_dir 1) ]] || qa_fail "Ctrl+Alt+A сработал без назначенного хоткея"
+[[ -z $(existing_session_dir 1) ]] || qa_fail "Ctrl+Alt+A сработал без назначенного хоткея"
 
 stage menu-enable-with-tui
 qa_focus_window "$WINDOW_ID"
@@ -173,9 +192,10 @@ wait_session_enabled 1
 [[ -f $(session_dir 1)/meta.json ]] || qa_fail "meta.json не создан"
 open_plugins_menu
 assert_menu_state 1
+dir1=$(existing_session_dir 1)
+[[ -n $dir1 ]] || qa_fail "не найден каталог сессии 1 перед выключением"
 qa_click_menu_item "Agent sockets"
 qa_wait_until "меню не закрылось после выключения" qa_menu_closed
-dir1=$(session_dir 1)
 qa_wait_for_missing "$dir1"
 [[ ! -e $dir1 ]] || qa_fail "каталог не удалён после выключения"
 open_plugins_menu
@@ -216,9 +236,10 @@ qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
 sleep 0.2
 open_plugins_menu
 assert_menu_state 1
+dir1=$(existing_session_dir 1)
+[[ -n $dir1 ]] || qa_fail "не найден каталог панели 1 перед выключением"
 qa_click_menu_item "Agent sockets"
 qa_wait_until "меню не закрылось после выключения панели 1" qa_menu_closed
-dir1=$(session_dir 1)
 qa_wait_for_missing "$dir1"
 [[ -S $(session_dir 2)/in ]] || qa_fail "выключение панели 1 затронуло панель 2"
 
@@ -253,7 +274,8 @@ wait_session_enabled 1
 [[ -f $(session_dir 1)/meta.json ]] || qa_fail "хоткей не создал meta.json при mouse tracking TUI"
 printf '%s\n' '{"type":"key","key":"ctrl-c"}' | socat -t 0.2 - UNIX-CONNECT:"$(session_dir 1)/in"
 qa_wait_until "fake TUI (hotkey) не завершился" qa_foreground_is_shell 1
-dir1=$(session_dir 1)
+dir1=$(existing_session_dir 1)
+[[ -n $dir1 ]] || qa_fail "не найден каталог сессии 1 перед выключением хоткеем"
 press_hotkey "$WINDOW_ID"
 qa_wait_for_missing "$dir1"
 [[ ! -e $dir1 ]] || qa_fail "хоткей не выключил сессию с mouse tracking TUI"
@@ -265,7 +287,7 @@ qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
 sleep 0.2
 press_hotkey "$WINDOW_ID"
 wait_session_enabled 1
-[[ ! -e $(session_dir 2) ]] || qa_fail "хоткей включил не активную панель"
+[[ -z $(existing_session_dir 2) ]] || qa_fail "хоткей включил не активную панель"
 qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 2
 sleep 0.2
 press_hotkey "$WINDOW_ID"
@@ -273,8 +295,9 @@ wait_session_enabled 2
 [[ -S $(session_dir 1)/in ]] || qa_fail "хоткей панели 2 затронул панель 1"
 qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
 sleep 0.2
+dir1=$(existing_session_dir 1)
+[[ -n $dir1 ]] || qa_fail "не найден каталог панели 1 перед выключением хоткеем"
 press_hotkey "$WINDOW_ID"
-dir1=$(session_dir 1)
 qa_wait_for_missing "$dir1"
 [[ ! -e $dir1 && -S $(session_dir 2)/in ]] || qa_fail "хоткей панели 1 затронул панель 2"
 
@@ -292,8 +315,9 @@ wait_session_enabled 3
 qa_focus_window "$WINDOW_ID"
 qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 2
 sleep 0.2
+dir2=$(existing_session_dir 2)
+[[ -n $dir2 ]] || qa_fail "не найден каталог окна 1 перед выключением хоткеем"
 press_hotkey "$WINDOW_ID"
-dir2=$(session_dir 2)
 qa_wait_for_missing "$dir2"
 [[ ! -e $dir2 && -S $(session_dir 3)/in ]] || qa_fail "хоткей окна 1 затронул окно 2"
 press_hotkey "$WINDOW_ID"
@@ -301,8 +325,9 @@ wait_session_enabled 2
 [[ -S $(session_dir 3)/in ]] || qa_fail "повторное включение в окне 1 затронуло окно 2"
 qa_focus_window "$WINDOW2_ID"
 sleep 0.2
+dir3=$(existing_session_dir 3)
+[[ -n $dir3 ]] || qa_fail "не найден каталог окна 2 перед выключением хоткеем"
 press_hotkey "$WINDOW2_ID"
-dir3=$(session_dir 3)
 qa_wait_for_missing "$dir3"
 [[ ! -e $dir3 && -S $(session_dir 2)/in ]] || qa_fail "окно 2 затронуло окно 1"
 
