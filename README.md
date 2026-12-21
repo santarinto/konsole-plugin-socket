@@ -22,7 +22,7 @@ Why a Konsole plugin rather than a generic terminal socket? Because the useful f
 
 ## Quick start
 
-Install from the [AUR](docs/arch.md) or the KDE Store, or build against the installed Konsole without installing anything:
+Install the Arch package from [GitHub Releases](https://github.com/santarinto/konsole-plugin-socket/releases) or the plugin from the [KDE Store](https://www.opendesktop.org/p/2383462/), or build against the installed Konsole without installing anything (see [Arch Linux](docs/arch.md) for the PKGBUILD and AUR status):
 
 ```sh
 git clone --depth 1 --branch v26.08.3 \
@@ -98,7 +98,7 @@ The agent speaks MCP over stdio; the server speaks NDJSON to the session. Prefer
 - [Socket protocol](docs/protocol.md) — discovery and `meta.json`, session names, snapshot/update frames, text input and acknowledgements, command events, the lines stream, client examples and known limitations.
 - [MCP server](docs/mcp.md) — every tool, session resolution rules, and client configuration for MCP, opencode and ZCode.
 - [Build, install and QA](docs/build.md) — source cache, building, running without installation, installation, unit tests, Xvfb QA scenarios, and rebuilding after a Konsole update.
-- [Arch Linux](docs/arch.md) — the pinned AUR package and release files.
+- [Arch Linux](docs/arch.md) — the release package, PKGBUILD build and AUR status.
 - [Logo](docs/brand/konsole-agent-sockets-logo.png) — standalone project logo (transparent PNG).
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
 

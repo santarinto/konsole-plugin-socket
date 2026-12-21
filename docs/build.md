@@ -76,10 +76,13 @@ sudo cmake --install build
 
 ### Arch Linux
 
-The Arch package is pinned to one Konsole version. Install from the AUR with
-`yay -S konsole-plugin-socket` or `paru -S konsole-plugin-socket`, or install
-the `pkg.tar.zst` attached to a GitHub release with `pacman -U`. The dependency
-is `konsole=<exact version>`. Details are in [Arch Linux](arch.md).
+The Arch package is pinned to one Konsole version. Install the `pkg.tar.zst`
+attached to a GitHub release with `pacman -U`, or build it locally from
+`packaging/arch` with `makepkg -si`. The AUR package `konsole-plugin-socket` is
+not published yet while new AUR registrations are temporarily closed; once it
+is available, install it with `yay -S konsole-plugin-socket` or
+`paru -S konsole-plugin-socket`. The dependency is `konsole=<exact version>`.
+Details are in [Arch Linux](arch.md).
 
 ## Unit tests
 
