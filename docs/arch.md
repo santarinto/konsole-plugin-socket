@@ -25,7 +25,7 @@ A GitHub release can include
 file without building:
 
 ```sh
-sudo pacman -U konsole-plugin-socket-1.1.0-1-x86_64.pkg.tar.zst
+sudo pacman -U konsole-plugin-socket-1.2.0-1-x86_64.pkg.tar.zst
 ```
 
 `pacman` refuses the file when its `konsole=` dependency does not match the

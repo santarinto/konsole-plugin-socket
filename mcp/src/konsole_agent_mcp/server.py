@@ -9,11 +9,12 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from . import __version__
 from .protocol import AgentSocketError, AgentSockets
 
 server = MCPServer(
     "konsole-agent-sockets",
-    version="0.1.0",
+    version=__version__,
     instructions=(
         "Drive Konsole tabs that have Agent sockets enabled. Sessions are discovered "
         "under $XDG_RUNTIME_DIR/konsole-agent. New tabs are created only by an explicit "

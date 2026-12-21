@@ -1,11 +1,11 @@
 # Konsole Agent Sockets
 
-<p align="center"><img src="docs/logo.png" width="128" alt="Konsole Agent Sockets logo"></p>
+![Konsole Agent Sockets banner](docs/brand/konsole-agent-sockets-banner.png)
 
-<p align="center"><a href="https://github.com/santarinto/konsole-plugin-socket/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/santarinto/konsole-plugin-socket/ci.yml?branch=main&label=CI" alt="CI"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue" alt="License: GPL-2.0-or-later"></a> <a href="https://github.com/santarinto/konsole-plugin-socket/releases"><img src="https://img.shields.io/github/v/release/santarinto/konsole-plugin-socket" alt="Latest release"></a> <a href="https://www.opendesktop.org/p/2383462/"><img src="https://img.shields.io/badge/KDE%20Store-opendesktop-1d99f3" alt="KDE Store"></a> <img src="https://img.shields.io/badge/Qt%206-KF6-green" alt="Qt 6 / KF6"> <img src="https://img.shields.io/badge/Linux-KDE%20Plasma-1d99f3" alt="Linux / KDE Plasma"> <a href="mcp/README.md"><img src="https://img.shields.io/badge/MCP-server-purple" alt="MCP server"></a></p>
+<p align="center"><a href="https://github.com/santarinto/konsole-plugin-socket/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/santarinto/konsole-plugin-socket/ci.yml?branch=main&label=CI" alt="CI"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue" alt="License: GPL-2.0-or-later"></a> <a href="https://github.com/santarinto/konsole-plugin-socket/releases"><img src="https://img.shields.io/github/v/release/santarinto/konsole-plugin-socket" alt="Latest release"></a> <a href="https://www.opendesktop.org/p/2383462/"><img src="https://img.shields.io/badge/KDE%20Store-opendesktop-1d99f3" alt="KDE Store"></a> <a href="https://pypi.org/project/konsole-agent-mcp/"><img src="https://img.shields.io/pypi/v/konsole-agent-mcp?label=PyPI" alt="PyPI"></a> <a href="https://pypi.org/project/konsole-agent-mcp/"><img src="https://img.shields.io/pypi/dm/konsole-agent-mcp?label=PyPI%20downloads" alt="PyPI downloads"></a> <a href="https://pypi.org/project/konsole-agent-mcp/"><img src="https://img.shields.io/pypi/pyversions/konsole-agent-mcp" alt="Python 3.11+"></a> <img src="https://img.shields.io/badge/Qt%206-KF6-green" alt="Qt 6 / KF6"> <img src="https://img.shields.io/badge/Linux-KDE%20Plasma-1d99f3" alt="Linux / KDE Plasma"> <a href="mcp/README.md"><img src="https://img.shields.io/badge/MCP-server-purple" alt="MCP server"></a></p>
 <!-- CodeRabbit badge: add it here when the app is enabled for the repository. -->
 
-**Version 1.1.0.** External Konsole plugin that lets an agent read a tab's screen and type into it through two local Unix sockets — no screenshots, no OCR, no multiplexer. This is the English version; the Russian one is [readme_ru.md](readme_ru.md). Get it on the [KDE Store](https://www.opendesktop.org/p/2383462/).
+**Version 1.2.0.** External Konsole plugin that lets an agent read a tab's screen and type into it through two local Unix sockets — no screenshots, no OCR, no multiplexer. This is the English version; the Russian one is [readme_ru.md](readme_ru.md). Get it on the [KDE Store](https://www.opendesktop.org/p/2383462/).
 
 ## Why / use cases
 
@@ -40,7 +40,29 @@ Details (including the pinned source-cache commit) are in [Build, install and QA
 
 Without sockets enabled, the same menu shows neither item; both screenshots and the logo variants are in [docs/screenshots/](docs/screenshots/README.md).
 
-Connect an MCP client (`uv` must be on `PATH`; use an absolute path to `mcp/`):
+The MCP server is published on PyPI as [`konsole-agent-mcp`](https://pypi.org/project/konsole-agent-mcp/). It is a separate Python package: start it with one command using `uvx`, or install it with `pip` (Python 3.11+; the Konsole plugin is installed separately):
+
+```sh
+uvx konsole-agent-mcp
+# or
+pip install konsole-agent-mcp
+konsole-agent-mcp
+```
+
+Connect an MCP client with `uvx`:
+
+```json
+{
+  "mcpServers": {
+    "konsole": {
+      "command": "uvx",
+      "args": ["konsole-agent-mcp"]
+    }
+  }
+}
+```
+
+Or run it from a checkout (`uv` must be on `PATH`; use an absolute path to `mcp/`):
 
 ```json
 {
@@ -53,7 +75,7 @@ Connect an MCP client (`uv` must be on `PATH`; use an absolute path to `mcp/`):
 }
 ```
 
-Call `list_sessions`, then `read_screen`, `send_text` or `send_key` on the enabled session; `create_session` opens a tab with sockets already on. Other client configurations are in [MCP server](docs/mcp.md). With only a discovery directory, use the [agent quickstart](docs/agent-quickstart.md).
+Call `list_sessions`, then `read_screen`, `send_text` or `send_key` on the enabled session; `create_session` opens a tab with sockets already on. Installation notes for Arch, Debian/Ubuntu and Fedora and other client configurations are in [MCP server](docs/mcp.md). With only a discovery directory, use the [agent quickstart](docs/agent-quickstart.md).
 
 ## How it connects
 
@@ -77,6 +99,7 @@ The agent speaks MCP over stdio; the server speaks NDJSON to the session. Prefer
 - [MCP server](docs/mcp.md) — every tool, session resolution rules, and client configuration for MCP, opencode and ZCode.
 - [Build, install and QA](docs/build.md) — source cache, building, running without installation, installation, unit tests, Xvfb QA scenarios, and rebuilding after a Konsole update.
 - [Arch Linux](docs/arch.md) — the pinned AUR package and release files.
+- [Logo](docs/brand/konsole-agent-sockets-logo.png) — standalone project logo (transparent PNG).
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
 
 ## Security
