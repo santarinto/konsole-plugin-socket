@@ -70,6 +70,12 @@ void AgentRuntimeTest::sessionDirectoryBase()
     QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral("7")), QStringLiteral("session"));
     QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral("6f1d2c3b-4a5e-6f70-8192-a3b4c5d6e7f8")),
              QStringLiteral("session"));
+    // A long slug whose capped prefix alone looks like an identity is refused too.
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QString(32, QLatin1Char('1')) + QStringLiteral("a")),
+             QStringLiteral("session"));
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QString(15, QLatin1Char('1')) + QLatin1Char('-')
+                                                 + QString(16, QLatin1Char('2')) + QStringLiteral("a")),
+             QStringLiteral("session"));
 }
 
 void AgentRuntimeTest::instanceIdentity()
