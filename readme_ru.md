@@ -22,7 +22,7 @@
 
 ## Быстрый старт
 
-Установите из [AUR](docs/arch.md) или KDE Store либо соберите под установленный Konsole, ничего не устанавливая:
+Установите пакет для Arch из [GitHub Releases](https://github.com/santarinto/konsole-plugin-socket/releases) или плагин из [KDE Store](https://www.opendesktop.org/p/2383462/), либо соберите под установленный Konsole, ничего не устанавливая (см. [Arch Linux](docs/arch.md) про PKGBUILD и статус AUR):
 
 ```sh
 git clone --depth 1 --branch v26.08.3 \
@@ -98,7 +98,7 @@ flowchart LR
 - [Сокетный протокол](docs/protocol.md) — обнаружение и `meta.json`, имена сессий, кадры snapshot/update, ввод текста и подтверждения, command-события, поток lines, примеры клиентов и известные ограничения.
 - [MCP-сервер](docs/mcp.md) — все инструменты, правила разрешения сессий и конфигурация клиентов для MCP, opencode и ZCode.
 - [Сборка, установка и QA](docs/build.md) — source cache, сборка, запуск без установки, установка, unit-тесты, сценарии Xvfb-QA и пересборка после обновления Konsole.
-- [Arch Linux](docs/arch.md) — закреплённый пакет AUR и релизные файлы.
+- [Arch Linux](docs/arch.md) — релизный пакет, сборка по PKGBUILD и статус AUR.
 - [Логотип](docs/brand/konsole-agent-sockets-logo.png) — отдельный логотип проекта (прозрачный PNG).
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Лицензия](LICENSE)
 

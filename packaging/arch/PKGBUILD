@@ -8,7 +8,7 @@
 # both checksums from a GitHub release tag and the installed konsole package.
 
 pkgname=konsole-plugin-socket
-pkgver=1.1.0
+pkgver=1.2.0
 pkgrel=1
 pkgdesc='Konsole plugin that exposes terminal sessions to local agents over sockets'
 arch=('x86_64')
@@ -31,7 +31,7 @@ makedepends=(
   'kxmlgui'
 )
 options=('!debug')
-_plugin_sha256=87bc5ca4bc3479f33fca6010996dd1df56a124bebbdcd49579c1ba541ed39b6b
+_plugin_sha256=4b8710e12d08d6f06d0db5136b5d037f2454e5e3bcccaf6248f3018a3b931b37
 _konsole_sha256=e137591213bce070c56dacf0f3593ca5acb4b69c17e0bd83a1e779a3e1f3e91f
 source=(
   "konsole-plugin-socket-${pkgver}.tar.gz::https://github.com/santarinto/konsole-plugin-socket/archive/refs/tags/${pkgver}.tar.gz"
