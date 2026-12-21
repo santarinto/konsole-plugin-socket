@@ -1,6 +1,6 @@
 # Konsole Agent Sockets
 
-<p align="center"><img src="docs/logo.png" width="128" alt="Konsole Agent Sockets logo"></p>
+![Konsole Agent Sockets banner](docs/brand/konsole-agent-sockets-banner.png)
 
 <p align="center"><a href="https://github.com/santarinto/konsole-plugin-socket/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/santarinto/konsole-plugin-socket/ci.yml?branch=main&label=CI" alt="CI"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue" alt="License: GPL-2.0-or-later"></a> <a href="https://github.com/santarinto/konsole-plugin-socket/releases"><img src="https://img.shields.io/github/v/release/santarinto/konsole-plugin-socket" alt="Latest release"></a> <a href="https://www.opendesktop.org/p/2383462/"><img src="https://img.shields.io/badge/KDE%20Store-opendesktop-1d99f3" alt="KDE Store"></a> <a href="https://pypi.org/project/konsole-agent-mcp/"><img src="https://img.shields.io/pypi/v/konsole-agent-mcp?label=PyPI" alt="PyPI"></a> <a href="https://pypi.org/project/konsole-agent-mcp/"><img src="https://img.shields.io/pypi/dm/konsole-agent-mcp?label=PyPI%20downloads" alt="PyPI downloads"></a> <a href="https://pypi.org/project/konsole-agent-mcp/"><img src="https://img.shields.io/pypi/pyversions/konsole-agent-mcp" alt="Python 3.11+"></a> <img src="https://img.shields.io/badge/Qt%206-KF6-green" alt="Qt 6 / KF6"> <img src="https://img.shields.io/badge/Linux-KDE%20Plasma-1d99f3" alt="Linux / KDE Plasma"> <a href="mcp/README.md"><img src="https://img.shields.io/badge/MCP-server-purple" alt="MCP server"></a></p>
 <!-- CodeRabbit badge: add it here when the app is enabled for the repository. -->
@@ -99,6 +99,7 @@ The agent speaks MCP over stdio; the server speaks NDJSON to the session. Prefer
 - [MCP server](docs/mcp.md) — every tool, session resolution rules, and client configuration for MCP, opencode and ZCode.
 - [Build, install and QA](docs/build.md) — source cache, building, running without installation, installation, unit tests, Xvfb QA scenarios, and rebuilding after a Konsole update.
 - [Arch Linux](docs/arch.md) — the pinned AUR package and release files.
+- [Logo](docs/brand/konsole-agent-sockets-logo.png) — standalone project logo (transparent PNG).
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
 
 ## Security

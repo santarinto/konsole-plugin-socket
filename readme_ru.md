@@ -1,6 +1,6 @@
 # Konsole Agent Sockets
 
-<p align="center"><img src="docs/logo.png" width="128" alt="Логотип Konsole Agent Sockets"></p>
+![Баннер Konsole Agent Sockets](docs/brand/konsole-agent-sockets-banner.png)
 
 <p align="center"><a href="https://github.com/santarinto/konsole-plugin-socket/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/santarinto/konsole-plugin-socket/ci.yml?branch=main&label=CI" alt="CI"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue" alt="License: GPL-2.0-or-later"></a> <a href="https://github.com/santarinto/konsole-plugin-socket/releases"><img src="https://img.shields.io/github/v/release/santarinto/konsole-plugin-socket" alt="Latest release"></a> <a href="https://www.opendesktop.org/p/2383462/"><img src="https://img.shields.io/badge/KDE%20Store-opendesktop-1d99f3" alt="KDE Store"></a> <a href="https://pypi.org/project/konsole-agent-mcp/"><img src="https://img.shields.io/pypi/v/konsole-agent-mcp?label=PyPI" alt="PyPI"></a> <a href="https://pypi.org/project/konsole-agent-mcp/"><img src="https://img.shields.io/pypi/dm/konsole-agent-mcp?label=PyPI%20downloads" alt="PyPI downloads"></a> <a href="https://pypi.org/project/konsole-agent-mcp/"><img src="https://img.shields.io/pypi/pyversions/konsole-agent-mcp" alt="Python 3.11+"></a> <img src="https://img.shields.io/badge/Qt%206-KF6-green" alt="Qt 6 / KF6"> <img src="https://img.shields.io/badge/Linux-KDE%20Plasma-1d99f3" alt="Linux / KDE Plasma"> <a href="mcp/README.md"><img src="https://img.shields.io/badge/MCP-server-purple" alt="MCP server"></a></p>
 <!-- CodeRabbit badge: add it here when the app is enabled for the repository. -->
@@ -99,6 +99,7 @@ flowchart LR
 - [MCP-сервер](docs/mcp.md) — все инструменты, правила разрешения сессий и конфигурация клиентов для MCP, opencode и ZCode.
 - [Сборка, установка и QA](docs/build.md) — source cache, сборка, запуск без установки, установка, unit-тесты, сценарии Xvfb-QA и пересборка после обновления Konsole.
 - [Arch Linux](docs/arch.md) — закреплённый пакет AUR и релизные файлы.
+- [Логотип](docs/brand/konsole-agent-sockets-logo.png) — отдельный логотип проекта (прозрачный PNG).
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Лицензия](LICENSE)
 
 ## Безопасность
