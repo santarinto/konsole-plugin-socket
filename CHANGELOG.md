@@ -9,6 +9,8 @@ built against; see README.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-21
+
 ### Added
 
 - MCP server distribution: `konsole-agent-mcp` can be started with one `uvx`
