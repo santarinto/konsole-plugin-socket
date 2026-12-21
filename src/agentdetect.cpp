@@ -445,6 +445,52 @@ QList<ProcessEntry> readForegroundProcesses(const QList<qint64> &processGroups, 
     return table;
 }
 
+QList<ProcessEntry> readGroupMembers(qint64 rootPid, qint64 processGroup, const QString &procRoot)
+{
+    if (rootPid <= 0) {
+        return {};
+    }
+    const QDir procDir(procRoot);
+    QList<ProcessEntry> table;
+    QList<qint64> queue{rootPid};
+    QSet<qint64> visited;
+    while (!queue.isEmpty()) {
+        const qint64 pid = queue.takeFirst();
+        if (pid <= 0 || visited.contains(pid)) {
+            continue;
+        }
+        visited.insert(pid);
+        const QString root = procDir.absoluteFilePath(QString::number(pid));
+        ProcessEntry entry;
+        entry.pid = pid;
+        if (!parseProcStat(readProcFile(root + QStringLiteral("/stat"), 4096), &entry)) {
+            continue;
+        }
+        if (pid != rootPid && entry.processGroup != processGroup) {
+            continue;
+        }
+        entry.name = readProcFile(root + QStringLiteral("/comm"), 256).trimmed();
+        entry.executable = QFile::symLinkTarget(root + QStringLiteral("/exe"));
+        QFile cmdline(root + QStringLiteral("/cmdline"));
+        if (cmdline.open(QIODevice::ReadOnly)) {
+            entry.arguments = splitCmdline(cmdline.read(65536));
+        }
+        table.append(entry);
+
+        const QString children = readProcFile(root + QStringLiteral("/task/%1/children").arg(pid), 4096);
+        if (!children.isEmpty()) {
+            for (const QString &child : children.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+                bool ok = false;
+                const qint64 childPid = child.toLongLong(&ok);
+                if (ok && childPid > 0 && !visited.contains(childPid)) {
+                    queue.append(childPid);
+                }
+            }
+        }
+    }
+    return table;
+}
+
 QList<ProcessEntry> relatedProcesses(const QList<ProcessEntry> &processes, qint64 foregroundPid)
 {
     if (foregroundPid <= 0) {

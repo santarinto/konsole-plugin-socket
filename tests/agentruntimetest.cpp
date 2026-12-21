@@ -514,6 +514,49 @@ void AgentRuntimeTest::procStatHelpers()
     QCOMPARE(AgentRuntime::processGroupOf(999, root), 0);
     QCOMPARE(AgentRuntime::foregroundProcessGroupOf(999, root), -1);
     QVERIFY(AgentRuntime::processNameOf(999, root).isEmpty());
+
+    auto fakeProcess = [&](qint64 pid, qint64 group, const QString &name, const QList<qint64> &children) {
+        const QString base = root + QLatin1Char('/') + QString::number(pid);
+        QVERIFY(QDir().mkpath(base + QStringLiteral("/task/") + QString::number(pid)));
+        QFile statFile(base + QStringLiteral("/stat"));
+        QVERIFY(statFile.open(QIODevice::WriteOnly));
+        statFile.write(QStringLiteral("%1 (%2) S 1 %3 %3 0 %3 0 0 0 0\n")
+                           .arg(pid)
+                           .arg(name)
+                           .arg(group)
+                           .toUtf8());
+        statFile.close();
+        QFile commFile(base + QStringLiteral("/comm"));
+        QVERIFY(commFile.open(QIODevice::WriteOnly));
+        commFile.write(name.toUtf8() + '\n');
+        commFile.close();
+        QFile cmdlineFile(base + QStringLiteral("/cmdline"));
+        QVERIFY(cmdlineFile.open(QIODevice::WriteOnly));
+        cmdlineFile.write(name.toUtf8() + '\0');
+        cmdlineFile.close();
+        QStringList childText;
+        for (const qint64 child : children) {
+            childText.append(QString::number(child));
+        }
+        QFile childrenFile(base + QStringLiteral("/task/%1/children").arg(pid));
+        QVERIFY(childrenFile.open(QIODevice::WriteOnly));
+        childrenFile.write(childText.join(QLatin1Char(' ')).toUtf8());
+        childrenFile.close();
+    };
+    fakeProcess(100, 100, QStringLiteral("bash"), {200, 300});
+    fakeProcess(200, 200, QStringLiteral("claude"), {201});
+    fakeProcess(201, 200, QStringLiteral("claude"), {});
+    fakeProcess(300, 100, QStringLiteral("codex"), {301});
+    fakeProcess(301, 100, QStringLiteral("node"), {});
+
+    const auto members = AgentRuntime::readGroupMembers(100, 100, root);
+    QSet<qint64> pids;
+    for (const auto &entry : members) {
+        pids.insert(entry.pid);
+    }
+    QCOMPARE(pids, (QSet<qint64>{100, 300, 301}));
+    QCOMPARE(AgentRuntime::detectAgent(members), QStringLiteral("codex"));
+    QVERIFY(AgentRuntime::readGroupMembers(0, 100, root).isEmpty());
 }
 
 void AgentRuntimeTest::ensureRoot()

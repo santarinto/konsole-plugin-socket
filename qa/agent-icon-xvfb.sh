@@ -197,6 +197,16 @@ icon_has_color "#111827" 45 3 || qa_fail "нет глифа иконки Codex �
 stop_fake_agent
 wait_icon_absent "codex.js через python-интерпретатор"
 
+stage job-control-off
+qa_session_command 1 "set +m"
+sleep 0.2
+ln -sf /bin/sleep "$TMP_DIR/work/bin/codex"
+qa_session_command 1 "timeout --foreground 4 $(shell_quote "$TMP_DIR/work/bin/codex") 30"
+wait_icon_present "codex в одной process group с shell (set +m)"
+icon_has_color "#111827" 45 3 || qa_fail "нет глифа иконки Codex при set +m"
+wait_icon_absent "codex в одной process group с shell (set +m)"
+qa_session_command 1 "set -m"
+
 stage close
 qa_close_session 1
 qa_wait_process_exit

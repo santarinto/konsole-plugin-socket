@@ -43,6 +43,10 @@ QList<ProcessEntry> readProcessTable(const QString &procRoot = QStringLiteral("/
 /// Read details only for processes in the given foreground process groups (or with that pid).
 QList<ProcessEntry> readForegroundProcesses(const QList<qint64> &processGroups,
                                             const QString &procRoot = QStringLiteral("/proc"));
+/// Root process plus its descendants that remain in processGroup (used when
+/// the shell itself is the foreground group, e.g. job control disabled).
+QList<ProcessEntry> readGroupMembers(qint64 rootPid, qint64 processGroup,
+                                     const QString &procRoot = QStringLiteral("/proc"));
 /// Processes in foregroundPid's foreground process group, leader first.
 QList<ProcessEntry> relatedProcesses(const QList<ProcessEntry> &processes, qint64 foregroundPid);
 /// Identify one of the supported agents among the foreground processes; empty if none.

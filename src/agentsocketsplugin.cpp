@@ -844,11 +844,6 @@ void AgentSocketsPlugin::refreshAgentIcons()
     if (sessions.isEmpty()) {
         return;
     }
-    static const QSet<QString> shellNames{
-        QStringLiteral("sh"),   QStringLiteral("bash"), QStringLiteral("dash"), QStringLiteral("zsh"),
-        QStringLiteral("fish"), QStringLiteral("ksh"),  QStringLiteral("mksh"), QStringLiteral("tcsh"),
-        QStringLiteral("csh"),  QStringLiteral("nu"),
-    };
     QHash<Konsole::Session *, qint64> foregroundBySession;
     QList<qint64> foregroundGroups;
     for (auto *session : sessions) {
@@ -862,12 +857,16 @@ void AgentSocketsPlugin::refreshAgentIcons()
         if (foregroundPid <= 0) {
             foregroundPid = session->foregroundProcessId();
         }
-        const QString shellName = AgentRuntime::processNameOf(shellPid).toLower();
-        // At an interactive shell prompt (and with background jobs in their
-        // own process groups) there is no foreground agent to scan for.
-        const bool shellPrompt = foregroundPid == shellGroup && shellNames.contains(shellName);
-        if (shellPrompt || foregroundPid <= 0) {
+        if (foregroundPid <= 0) {
             syncSessionAgentIcon(session, QString());
+            continue;
+        }
+        if (shellPid > 0 && foregroundPid == shellGroup) {
+            // The shell's own group is foreground: either an idle prompt or a
+            // foreground agent when job control is off (set +m). Inspect only
+            // the shell and its descendants that remain in that group.
+            const auto members = AgentRuntime::readGroupMembers(shellPid, shellGroup);
+            syncSessionAgentIcon(session, AgentRuntime::detectAgent(members));
             continue;
         }
         foregroundBySession.insert(session, foregroundPid);
