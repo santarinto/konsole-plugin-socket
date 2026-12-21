@@ -844,6 +844,11 @@ void AgentSocketsPlugin::refreshAgentIcons()
     if (sessions.isEmpty()) {
         return;
     }
+    static const QSet<QString> shellNames{
+        QStringLiteral("sh"),   QStringLiteral("bash"), QStringLiteral("dash"), QStringLiteral("zsh"),
+        QStringLiteral("fish"), QStringLiteral("ksh"),  QStringLiteral("mksh"), QStringLiteral("tcsh"),
+        QStringLiteral("csh"),  QStringLiteral("nu"),
+    };
     QHash<Konsole::Session *, qint64> foregroundBySession;
     QList<qint64> foregroundGroups;
     for (auto *session : sessions) {
@@ -851,19 +856,32 @@ void AgentSocketsPlugin::refreshAgentIcons()
             continue;
         }
         hookAgentIconSession(session);
-        const qint64 foregroundPid = session->foregroundProcessId();
+        const qint64 shellPid = session->processId();
+        const qint64 shellGroup = AgentRuntime::processGroupOf(shellPid);
+        qint64 foregroundPid = AgentRuntime::foregroundProcessGroupOf(shellPid);
+        if (foregroundPid <= 0) {
+            foregroundPid = session->foregroundProcessId();
+        }
+        const QString shellName = AgentRuntime::processNameOf(shellPid).toLower();
+        // At an interactive shell prompt (and with background jobs in their
+        // own process groups) there is no foreground agent to scan for.
+        const bool shellPrompt = foregroundPid == shellGroup && shellNames.contains(shellName);
+        if (shellPrompt || foregroundPid <= 0) {
+            syncSessionAgentIcon(session, QString());
+            continue;
+        }
         foregroundBySession.insert(session, foregroundPid);
-        if (foregroundPid > 0 && !foregroundGroups.contains(foregroundPid)) {
+        if (!foregroundGroups.contains(foregroundPid)) {
             foregroundGroups.append(foregroundPid);
         }
     }
+    if (foregroundGroups.isEmpty()) {
+        return;
+    }
     const auto table = AgentRuntime::readForegroundProcesses(foregroundGroups);
-    for (auto *session : sessions) {
-        if (!session) {
-            continue;
-        }
-        const auto related = AgentRuntime::relatedProcesses(table, foregroundBySession.value(session));
-        syncSessionAgentIcon(session, AgentRuntime::detectAgent(related));
+    for (auto it = foregroundBySession.cbegin(); it != foregroundBySession.cend(); ++it) {
+        const auto related = AgentRuntime::relatedProcesses(table, it.value());
+        syncSessionAgentIcon(it.key(), AgentRuntime::detectAgent(related));
     }
 }
 

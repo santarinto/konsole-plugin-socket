@@ -232,6 +232,14 @@ install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/icons/LICENSE-Simple-Icons-CC0-1.0.txt"
     DESTINATION "${KDE_INSTALL_DATADIR}/konsole-plugin-socket/icons"
 )
+# namcap requires a license file under share/licenses for the MIT identifier.
+install(FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/icons/NOTICE.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/icons/LICENSE-Hermes-MIT.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/icons/LICENSE-Lobe-Icons-MIT.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/icons/LICENSE-Simple-Icons-CC0-1.0.txt"
+    DESTINATION "${KDE_INSTALL_DATADIR}/licenses/konsole-plugin-socket"
+)
 
 message(STATUS "Agent Sockets product version: ${AGENT_SOCKETS_PRODUCT_VERSION}")
 

@@ -99,8 +99,10 @@ The setting is read when a session's sockets are enabled; disabling it stops new
 
 The plugin identifies the AI agent running in the foreground of every Konsole
 tab and sets that tab's icon to the agent's mark. Detection uses the local
-process table (the session's foreground process group and its descendants,
-including interpreter script paths and executables such as `node .../codex.js`);
+process table (the session's terminal foreground process group, using
+`tpgid` from `/proc/<shell-pid>/stat` so it still works after the group leader
+exited, plus interpreter script paths and executables such as
+`node .../codex.js`);
 it never reads the tab title or the screen text. Supported agents are Claude
 Code, Codex, OpenCode, Gemini CLI, Kimi Code, Grok CLI and Hermes Agent.
 

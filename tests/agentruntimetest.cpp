@@ -33,6 +33,7 @@ private Q_SLOTS:
     void detectAgentProcesses();
     void relatedProcessSelection();
     void readProcessTable();
+    void procStatHelpers();
     void ensureRoot();
     void cleanupStaleEntries();
 
@@ -390,6 +391,34 @@ void AgentRuntimeTest::detectAgentProcesses()
                                                    {QStringLiteral("python3"), QStringLiteral("-m"),
                                                     QStringLiteral("kimi_cli")})}),
              QStringLiteral("kimi"));
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("node"), QStringLiteral("/usr/bin/node"),
+                                                   {QStringLiteral("node"), QStringLiteral("-e"),
+                                                    QStringLiteral("setTimeout(()=>{},60000)"),
+                                                    QStringLiteral("codex")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("node"), QStringLiteral("/usr/bin/node"),
+                                                   {QStringLiteral("node"),
+                                                    QStringLiteral("--eval=setTimeout(()=>{},60000)"),
+                                                    QStringLiteral("codex")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("bash"), QStringLiteral("/usr/bin/bash"),
+                                                   {QStringLiteral("bash"), QStringLiteral("-c"),
+                                                    QStringLiteral("echo"), QStringLiteral("codex")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("python3"),
+                                                   QStringLiteral("/home/u/.local/pipx/venvs/kimi-cli/bin/python3"),
+                                                   {QStringLiteral("python3"), QStringLiteral("-m"),
+                                                    QStringLiteral("pip"), QStringLiteral("list")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("python3"),
+                                                   QStringLiteral("/home/u/projects/hermes-agent/.venv/bin/python3"),
+                                                   {QStringLiteral("python3"), QStringLiteral("-c"),
+                                                    QStringLiteral("import time; time.sleep(60)")})}),
+             QString());
+    QCOMPARE(AgentRuntime::detectAgent({process(QStringLiteral("node"), QStringLiteral("/usr/bin/node"),
+                                                   {QStringLiteral("node"),
+                                                    QStringLiteral("/home/u/node_modules/@anthropic-ai/claude-code/cli.js")})}),
+             QStringLiteral("claude"));
 }
 
 void AgentRuntimeTest::relatedProcessSelection()
@@ -462,6 +491,29 @@ void AgentRuntimeTest::readProcessTable()
     QVERIFY(foundCurrent);
     QVERIFY(AgentRuntime::readForegroundProcesses({}).isEmpty());
     QVERIFY(AgentRuntime::readForegroundProcesses({-1, 0}).isEmpty());
+}
+
+void AgentRuntimeTest::procStatHelpers()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString root = temporary.path();
+    QVERIFY(QDir().mkpath(root + QStringLiteral("/123")));
+    QFile stat(root + QStringLiteral("/123/stat"));
+    QVERIFY(stat.open(QIODevice::WriteOnly));
+    stat.write("123 (fake proc) S 10 20 30 0 42 0 0 0 0\n");
+    stat.close();
+    QFile comm(root + QStringLiteral("/123/comm"));
+    QVERIFY(comm.open(QIODevice::WriteOnly));
+    comm.write("fake proc\n");
+    comm.close();
+
+    QCOMPARE(AgentRuntime::processGroupOf(123, root), 20);
+    QCOMPARE(AgentRuntime::foregroundProcessGroupOf(123, root), 42);
+    QCOMPARE(AgentRuntime::processNameOf(123, root), QStringLiteral("fake proc"));
+    QCOMPARE(AgentRuntime::processGroupOf(999, root), 0);
+    QCOMPARE(AgentRuntime::foregroundProcessGroupOf(999, root), -1);
+    QVERIFY(AgentRuntime::processNameOf(999, root).isEmpty());
 }
 
 void AgentRuntimeTest::ensureRoot()

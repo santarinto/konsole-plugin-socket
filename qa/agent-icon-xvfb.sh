@@ -44,16 +44,26 @@ icon_diff() {
 }
 
 icon_present() {
-    snapshot "$SHOT"
+    if ! snapshot "$SHOT"; then
+        return 1
+    fi
     local count
-    count=$(icon_diff "$SHOT")
+    if ! count=$(icon_diff "$SHOT"); then
+        return 1
+    fi
+    [[ $count =~ ^[0-9]+$ ]] || return 1
     [[ $count -gt $ICON_DIFF_PRESENT ]]
 }
 
 icon_absent() {
-    snapshot "$SHOT"
+    if ! snapshot "$SHOT"; then
+        return 1
+    fi
     local count
-    count=$(icon_diff "$SHOT")
+    if ! count=$(icon_diff "$SHOT"); then
+        return 1
+    fi
+    [[ $count =~ ^[0-9]+$ ]] || return 1
     [[ $count -le $ICON_DIFF_ABSENT ]]
 }
 
@@ -96,11 +106,15 @@ sleep_pid() {
     qa_fail "foreground-процесс не отделился от shell"
 }
 
+shell_quote() {
+    printf '"%s"' "$1"
+}
+
 run_fake_agent() {
     local slug=$1
     ln -sf /bin/sleep "$TMP_DIR/work/bin/$slug"
     qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
-    qa_session_command 1 "$TMP_DIR/work/bin/$slug 30"
+    qa_session_command 1 "$(shell_quote "$TMP_DIR/work/bin/$slug") 30"
 }
 
 icon_has_color() {
@@ -125,7 +139,7 @@ snapshot "$BASELINE"
 
 stage unrelated-process
 ln -sf /bin/sleep "$TMP_DIR/work/bin/plain-sleep"
-qa_session_command 1 "$TMP_DIR/work/bin/plain-sleep 30"
+qa_session_command 1 "$(shell_quote "$TMP_DIR/work/bin/plain-sleep") 30"
 sleep_pid > /dev/null
 sleep 0.8
 icon_absent || qa_fail "иконка появилась для постороннего процесса sleep"
@@ -134,7 +148,7 @@ wait_icon_absent "после постороннего процесса"
 
 stage background-job-ignored
 ln -sf /bin/sleep "$TMP_DIR/work/bin/claude"
-qa_session_command 1 "$TMP_DIR/work/bin/claude 30 & echo \$! > $TMP_DIR/work/bg.pid"
+qa_session_command 1 "$(shell_quote "$TMP_DIR/work/bin/claude") 30 & echo \$! > $(shell_quote "$TMP_DIR/work/bg.pid")"
 qa_wait_for_path "$TMP_DIR/work/bg.pid"
 sleep 1
 icon_absent || qa_fail "фоновая работа дала иконку вкладке"
@@ -177,7 +191,7 @@ import time
 time.sleep(30)
 PY
 chmod +x "$TMP_DIR/work/codex.js"
-qa_session_command 1 "$TMP_DIR/work/codex.js"
+qa_session_command 1 "$(shell_quote "$TMP_DIR/work/codex.js")"
 wait_icon_present "codex.js через python-интерпретатор"
 icon_has_color "#111827" 45 3 || qa_fail "нет глифа иконки Codex из interpreter-обёртки"
 stop_fake_agent

@@ -26,10 +26,17 @@ struct ProcessEntry {
     qint64 pid = 0;
     qint64 parentPid = 0;
     qint64 processGroup = 0;
+    qint64 foregroundGroup = -1;
     QString name;
     QString executable;
     QStringList arguments;
 };
+
+/// Cheap single-process /proc helpers for the 500 ms poll.
+qint64 processGroupOf(qint64 pid, const QString &procRoot = QStringLiteral("/proc"));
+/// Field 8 (tpgid) of /proc/<pid>/stat: terminal foreground group, even if its leader exited.
+qint64 foregroundProcessGroupOf(qint64 pid, const QString &procRoot = QStringLiteral("/proc"));
+QString processNameOf(qint64 pid, const QString &procRoot = QStringLiteral("/proc"));
 
 /// Read a process table from procRoot (default /proc) using Linux /proc layout.
 QList<ProcessEntry> readProcessTable(const QString &procRoot = QStringLiteral("/proc"));
