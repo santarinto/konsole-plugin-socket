@@ -73,8 +73,8 @@ body:
     attributes:
       label: meta.json
       description: |
-        Paste `$XDG_RUNTIME_DIR/konsole-agent/<konsolePid>-<sessionId>/meta.json`
-        after removing anything private.
+        Paste `$XDG_RUNTIME_DIR/konsole-agent/<session-base>-<hash>/meta.json`
+        (from `list_sessions` or the discovery directory) after removing anything private.
       render: json
     validations:
       required: false

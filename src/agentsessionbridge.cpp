@@ -99,7 +99,7 @@ bool AgentSessionBridge::start(QString *error)
     // never silently points at another tab or a restarted Konsole.
     _instanceId = AgentRuntime::createInstanceId();
     _startedAt = AgentRuntime::currentStartedAt();
-    const QString directoryBase = AgentRuntime::slugify(sessionNameBase(_controller->session()), 32);
+    const QString directoryBase = AgentRuntime::sessionDirectoryBase(sessionNameBase(_controller->session()));
     QString directoryPath;
     QString candidate;
     for (int attempt = 0; attempt < 16; ++attempt) {

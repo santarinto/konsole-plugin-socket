@@ -12,6 +12,9 @@ namespace AgentRuntime
 {
 /// Discovery directory name: readable session base plus a unique short hash.
 QString sessionDirectoryName(const QString &base, const QString &hash);
+/// Safe directory base: slug capped at 32 chars, no leading dots/dashes, and
+/// a base that would shadow an identity becomes "session".
+QString sessionDirectoryBase(const QString &base);
 /// Random 8-hex-character token for one enabled-socket lifetime's directory.
 QString createDirectoryHash();
 /// New opaque identifier of one enabled-socket lifetime.

@@ -19,6 +19,7 @@ class AgentRuntimeTest final : public QObject
 
 private Q_SLOTS:
     void sessionDirectoryName();
+    void sessionDirectoryBase();
     void instanceIdentity();
     void slugify();
     void reservedSessionName();
@@ -53,6 +54,22 @@ void AgentRuntimeTest::sessionDirectoryName()
     QCOMPARE(hash.size(), 8);
     QVERIFY(QRegularExpression(QStringLiteral("^[0-9a-f]{8}$")).match(hash).hasMatch());
     QVERIFY(AgentRuntime::createDirectoryHash() != hash);
+}
+
+void AgentRuntimeTest::sessionDirectoryBase()
+{
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral("my-project")), QStringLiteral("my-project"));
+    // A leading dot would make the directory hidden from discovery.
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral(".dotfiles")), QStringLiteral("dotfiles"));
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral(".-hidden")), QStringLiteral("hidden"));
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral("...")), QStringLiteral("session"));
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral("---")), QStringLiteral("session"));
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QString(40, QLatin1Char('a'))).size(), 32);
+    // Reserved identities never become a directory base.
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral("1234-1")), QStringLiteral("session"));
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral("7")), QStringLiteral("session"));
+    QCOMPARE(AgentRuntime::sessionDirectoryBase(QStringLiteral("6f1d2c3b-4a5e-6f70-8192-a3b4c5d6e7f8")),
+             QStringLiteral("session"));
 }
 
 void AgentRuntimeTest::instanceIdentity()
@@ -172,6 +189,11 @@ void AgentRuntimeTest::uniqueSessionName()
     second.insert(QStringLiteral("name"), QStringLiteral("project-2"));
     writeMeta(root + QStringLiteral("/100-2"), second);
 
+    QJsonObject hashed;
+    hashed.insert(QStringLiteral("konsolePid"), ::getppid());
+    hashed.insert(QStringLiteral("name"), QStringLiteral("work"));
+    writeMeta(root + QStringLiteral("/work-a1b2c3d4"), hashed);
+
     QJsonObject dead;
     dead.insert(QStringLiteral("konsolePid"), 2147483647);
     dead.insert(QStringLiteral("name"), QStringLiteral("project-3"));
@@ -189,6 +211,9 @@ void AgentRuntimeTest::uniqueSessionName()
              QStringLiteral("1234-1-session"));
     QCOMPARE(AgentRuntime::uniqueSessionName(root, QStringLiteral("7"), QStringLiteral("100-3")),
              QStringLiteral("7-session"));
+    // A human name must not equal another live session's directory name.
+    QCOMPARE(AgentRuntime::uniqueSessionName(root, QStringLiteral("work-a1b2c3d4"), QStringLiteral("100-3")),
+             QStringLiteral("work-a1b2c3d4-2"));
 }
 
 void AgentRuntimeTest::animalNames()

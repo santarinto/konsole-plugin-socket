@@ -67,6 +67,22 @@ QString sessionDirectoryName(const QString &base, const QString &hash)
     return QStringLiteral("%1-%2").arg(base, hash);
 }
 
+QString sessionDirectoryBase(const QString &base)
+{
+    QString result = slugify(base);
+    while (result.startsWith(QLatin1Char('.')) || result.startsWith(QLatin1Char('-'))) {
+        result.remove(0, 1);
+    }
+    if (result.isEmpty() || isReservedSessionName(result)) {
+        return QStringLiteral("session");
+    }
+    result = slugify(result, 32);
+    if (result.isEmpty() || isReservedSessionName(result)) {
+        return QStringLiteral("session");
+    }
+    return result;
+}
+
 QString createDirectoryHash()
 {
     return QUuid::createUuid().toString(QUuid::WithoutBraces).remove(QLatin1Char('-')).left(8).toLower();
@@ -167,6 +183,9 @@ QString uniqueSessionName(const QString &rootPath, const QString &base, const QS
         if (!processAlive(metadata.value(QStringLiteral("konsolePid")).toInteger(-1))) {
             continue;
         }
+        // Another live directory name is an identity too: a human name must
+        // not resolve to it through the directory-first lookup.
+        taken.append(entry.fileName());
         const QString name = metadata.value(QStringLiteral("name")).toString();
         if (!name.isEmpty()) {
             taken.append(name);

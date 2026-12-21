@@ -25,8 +25,9 @@ for client configuration.
 Enable **Agent sockets** in the session context menu. Its discovery directory is
 `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/<session-base>-<hash>`,
 for example `my-project-a1b2c3d4`: the slug of the working-directory name (or
-`KONSOLE_AGENT_SESSION_NAME`) plus an 8-hex-character per-lifetime hash. Inside
-it, `in`, `out` and `meta.json` keep their fixed names. Set it once:
+`KONSOLE_AGENT_SESSION_NAME`), else the title, else `session` (leading dots
+stripped, capped at 32 characters), plus an 8-hex-character per-lifetime hash.
+Inside it, `in`, `out` and `meta.json` keep their fixed names. Set it once:
 
 ```sh
 ROOT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/konsole-agent/my-project-a1b2c3d4"  # replace with the real directory
