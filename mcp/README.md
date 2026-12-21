@@ -1,6 +1,7 @@
 # konsole-agent-mcp
 
 [![PyPI](https://img.shields.io/pypi/v/konsole-agent-mcp?label=PyPI)](https://pypi.org/project/konsole-agent-mcp/)
+[![PyPI downloads](https://img.shields.io/pypi/dm/konsole-agent-mcp?label=PyPI%20downloads)](https://pypi.org/project/konsole-agent-mcp/)
 [![Python 3.11+](https://img.shields.io/pypi/pyversions/konsole-agent-mcp)](https://pypi.org/project/konsole-agent-mcp/)
 
 MCP (stdio) server for Konsole Agent Sockets. Published on PyPI as
