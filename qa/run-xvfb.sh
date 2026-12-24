@@ -40,6 +40,35 @@ cleanup_current_run() {
     if [[ -n $CURRENT_LAUNCH_PGID && $CURRENT_LAUNCH_PGID != "$pgid" ]]; then
         qa_terminate_pgroup "$CURRENT_LAUNCH_PGID" 3 || cleanup_failed=1
     fi
+    # 1b. Окно запуска: CURRENT_LAUNCH_PID известен сразу после setsid, ещё
+    # до того, как run-child.sh запишет pgid/адрес шины. Если сигнал пришёл
+    # в этом окне, записанных группы и адреса может ещё не быть — тогда
+    # сессию находим по ребёнку wrapper'а (timeout, лидер сессии, pgid=pid),
+    # а wrapper дополнительно гасим по pid, чтобы прогон не жил дальше.
+    if [[ -n $CURRENT_LAUNCH_PID ]]; then
+        if [[ -z $pgid && -z $CURRENT_LAUNCH_PGID ]]; then
+            for _attempt in $(seq 1 20); do
+                launch_child=$(pgrep -P "$CURRENT_LAUNCH_PID" 2>/dev/null | head -n 1)
+                if [[ -n $launch_child ]]; then
+                    qa_terminate_pgroup "$launch_child" 3 || cleanup_failed=1
+                    break
+                fi
+                qa_pid_alive "$CURRENT_LAUNCH_PID" || break
+                sleep 0.05
+            done
+        fi
+        if qa_pid_alive "$CURRENT_LAUNCH_PID"; then
+            kill -TERM "$CURRENT_LAUNCH_PID" 2>/dev/null || true
+            local waited=0
+            while (( waited < 20 )) && qa_pid_alive "$CURRENT_LAUNCH_PID"; do
+                sleep 0.1
+                waited=$((waited + 1))
+            done
+            if qa_pid_alive "$CURRENT_LAUNCH_PID"; then
+                kill -KILL "$CURRENT_LAUNCH_PID" 2>/dev/null || true
+            fi
+        fi
+    fi
     # 2. Sweep по точному DBUS_SESSION_BUS_ADDRESS прогона: ловит демонов,
     #    ушедших в свою сессию/группу или переродившихся на subreaper.
     #    Адрес из файла в run_dir сверяется с белым списком временных шин и

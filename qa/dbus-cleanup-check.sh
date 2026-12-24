@@ -59,6 +59,33 @@ run_case() {
     fi
 
     local run_dir=$report_dir/run-001 address=
+    # Доказательство именно timeout-пути, а не любого ненулевого rc:
+    # results.tsv обязан показать rc=124/137 от timeout и финальный stage
+    # сценария (hang/hang-hard). Иначе ранний unrelated failure мог бы
+    # сойти за simulated timeout.
+    local expected_stage results_rc='' results_stage=''
+    case $hang in
+        0) expected_stage=finished ;;
+        1) expected_stage=hang ;;
+        *) expected_stage='hang-hard' ;;
+    esac
+    if [[ -f $report_dir/results.tsv ]]; then
+        results_rc=$(awk -F'\t' '$2 == 1 { print $4 }' "$report_dir/results.tsv")
+        results_stage=$(awk -F'\t' '$2 == 1 { print $6 }' "$report_dir/results.tsv")
+    fi
+    if [[ $expected_rc == 0 ]]; then
+        if [[ $results_rc == 0 && $results_stage == "$expected_stage" ]]; then
+            record "$name" results-recorded PASS "rc=$results_rc stage=$results_stage"
+        else
+            record "$name" results-recorded FAIL "rc=$results_rc stage=$results_stage, ожидались 0/$expected_stage"
+        fi
+    else
+        if [[ ( $results_rc == 124 || $results_rc == 137 ) && $results_stage == "$expected_stage" ]]; then
+            record "$name" results-recorded PASS "rc=$results_rc stage=$results_stage (timeout путь доказан)"
+        else
+            record "$name" results-recorded FAIL "rc=$results_rc stage=$results_stage, ожидались 124|137/$expected_stage"
+        fi
+    fi
     if [[ -f $run_dir/dbus-address ]]; then
         address=$(<"$run_dir/dbus-address")
     fi
@@ -89,17 +116,25 @@ run_case() {
     else
         record "$name" stubborn-was-present FAIL "упорный keeper=$stubborn нет в bus-pids-during.txt"
     fi
-    # Hermetic слой обязан быть доказан, а не просто записан: ни одна из
-    # трёх активаций не должна удаться внутри временной шины.
-    local act_file=$run_dir/dbus-activations.txt act_ok=0 act_activated=0 act_not=0
+    # Hermetic слой обязан быть доказан, а не просто записан: положительный
+    # контроль (control-activated на контрольной шине) доказывает, что
+    # активация в принципе работает, а каждая из трёх реальных служб на
+    # hermetic шине обязана отклониться именно ServiceUnknown — не просто
+    # «как-то упасть» и не активироваться молча.
+    local act_file=$run_dir/dbus-activations.txt
+    local act_unknown=0 act_activated=0 act_other=0 control_failed=0
     if [[ -f $act_file ]]; then
+        act_unknown=$(grep -c '^service-unknown ' "$act_file" || true)
         act_activated=$(grep -c '^activated ' "$act_file" || true)
-        act_not=$(grep -c '^not-activated ' "$act_file" || true)
-        [[ $act_activated == 0 && $act_not == 3 ]] && act_ok=1
-        if (( act_ok == 1 )); then
+        act_other=$(grep -c '^other-error ' "$act_file" || true)
+        grep -qx 'control-failed org.kde.Kpls58Control' "$act_file" && control_failed=1
+        if [[ $act_unknown == 3 && $act_activated == 0 && $act_other == 0 && $control_failed == 0 ]] \
+            && { grep -qx 'control-activated org.kde.Kpls58Control' "$act_file" \
+                || grep -qx 'control-unavailable python3-gi' "$act_file"; }; then
             record "$name" activations-suppressed PASS "$(paste -sd ';' "$act_file")"
         else
-            record "$name" activations-suppressed FAIL "activated=$act_activated not-activated=$act_not; $(paste -sd ';' "$act_file")"
+            record "$name" activations-suppressed FAIL \
+                "service-unknown=$act_unknown activated=$act_activated other-error=$act_other control-failed=$control_failed; $(paste -sd ';' "$act_file")"
         fi
     else
         record "$name" activations-suppressed FAIL "нет dbus-activations.txt"
