@@ -11,6 +11,11 @@ built against; see README.
 
 ### Fixed
 
+- MCP server: `create_session` now reaches the session bus even when the
+  server was launched without `DBUS_SESSION_BUS_ADDRESS` (scrubbed client
+  environment): `qdbus6` calls default to
+  `unix:path=$XDG_RUNTIME_DIR/bus` instead of failing X11 autolaunch
+  (KPLS-59).
 - QA harness no longer leaks D-Bus-activated daemons (`ksecretd`,
   `xdg-desktop-portal-kde`, ...) after Xvfb runs: the temporary session bus
   is hermetic (no standard service directories), runs execute under

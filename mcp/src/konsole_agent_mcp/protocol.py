@@ -882,6 +882,16 @@ class AgentSockets:
                 "dbus-unavailable",
                 "qdbus6 is required to create a Konsole tab; install Qt 6 D-Bus tools",
             )
+        # qdbus6 needs a session bus address. MCP clients often launch the
+        # server with a scrubbed environment (no DBUS_SESSION_BUS_ADDRESS),
+        # which makes qdbus6 fall back to X11 autolaunch and fail while every
+        # socket-based tool keeps working. Default to the standard user bus
+        # under the same runtime dir discovery uses; an explicit address in
+        # the environment always wins.
+        env = dict(os.environ)
+        if not env.get("DBUS_SESSION_BUS_ADDRESS"):
+            runtime = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+            env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={runtime}/bus"
         try:
             result = subprocess.run(
                 [executable, service, path, method, *args],
@@ -889,6 +899,7 @@ class AgentSockets:
                 text=True,
                 timeout=5,
                 check=False,
+                env=env,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             raise AgentSocketError("dbus-error", f"D-Bus call {method} failed: {error}") from error

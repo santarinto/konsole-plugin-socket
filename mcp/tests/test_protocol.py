@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import socket
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -894,6 +895,45 @@ def test_dbus_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
         AgentSockets._dbus_call("service", "/Windows/1", "method")
     assert error.value.code == "dbus-unavailable"
     assert "qdbus6" in error.value.message
+
+
+def _capture_dbus_env(monkeypatch: pytest.MonkeyPatch) -> dict:
+    captured: dict = {}
+
+    def fake_run(argv, **kwargs):
+        captured["argv"] = argv
+        captured["env"] = kwargs.get("env")
+        return subprocess.CompletedProcess(argv, 0, stdout="2\n", stderr="")
+
+    monkeypatch.setattr("konsole_agent_mcp.protocol.shutil.which", lambda name: "/usr/bin/qdbus6")
+    monkeypatch.setattr("konsole_agent_mcp.protocol.subprocess.run", fake_run)
+    return captured
+
+
+def test_dbus_call_defaults_session_bus_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    # KPLS-59: an MCP client that launches the server without
+    # DBUS_SESSION_BUS_ADDRESS (scrubbed env) must still reach the user bus.
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/4242")
+    captured = _capture_dbus_env(monkeypatch)
+    assert AgentSockets._dbus_call("service", "/Windows/1", "method") == "2"
+    assert captured["env"]["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/run/user/4242/bus"
+
+
+def test_dbus_call_defaults_bus_from_uid_without_runtime_dir(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    captured = _capture_dbus_env(monkeypatch)
+    AgentSockets._dbus_call("service", "/Windows/1", "method")
+    assert captured["env"]["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path=/run/user/{os.getuid()}/bus"
+
+
+def test_dbus_call_preserves_explicit_session_bus_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/dbus-test,guid=abc")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/4242")
+    captured = _capture_dbus_env(monkeypatch)
+    AgentSockets._dbus_call("service", "/Windows/1", "method")
+    assert captured["env"]["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/tmp/dbus-test,guid=abc"
 
 
 def test_resolve_by_id_and_path(client: AgentSockets, fake: FakeSession) -> None:
