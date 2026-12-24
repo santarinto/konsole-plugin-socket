@@ -9,6 +9,15 @@ built against; see README.
 
 ## [Unreleased]
 
+### Fixed
+
+- QA harness no longer leaks D-Bus-activated daemons (`ksecretd`,
+  `xdg-desktop-portal-kde`, ...) after Xvfb runs: the temporary session bus
+  is hermetic (no standard service directories), runs execute under
+  `setsid` with a process-group and bus-address sweep on every exit path,
+  and `qa/dbus-cleanup-check.sh` verifies zero survivors after normal and
+  timed-out runs. QA-only change; plugin behaviour is unchanged (KPLS-58).
+
 ## [1.2.0] - 2026-12-21
 
 ### Added

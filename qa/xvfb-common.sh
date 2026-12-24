@@ -15,6 +15,11 @@ fi
 RUNTIME_ROOT=$RUNTIME_DIR/konsole-agent
 XVFB_PID=
 
+# Помощники очистки потомков и D-Bus-активированных процессов (KPLS-58).
+QA_COMMON_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=qa/dbus-cleanup.sh
+source "$QA_COMMON_DIR/dbus-cleanup.sh"
+
 # Discovery directory of a Konsole session id. New plugins name directories
 # <session-base>-<hash>; older layouts used <konsolePid>-<sessionId> or the
 # bare session id. Always fall back to meta.json's session id.
@@ -94,9 +99,40 @@ qa_handle_error() {
 
 qa_cleanup() {
     local status=$?
-    trap - ERR INT TERM
+    # Во время очистки сигналы игнорируем: второй TERM не должен убить
+    # cleanup посреди sweep (TERM по default disposition завершил бы bash).
+    trap - ERR
+    trap '' INT TERM HUP QUIT
     if [[ $status -ne 0 && $QA_FAILED -eq 0 ]]; then
         qa_capture_failure
+    fi
+    # Потомки сценария (шеллы Konsole, socat, python-проверки, фоновые
+    # помощники): по отдельности известные PID ниже могут не покрыть всё,
+    # что сценарий успел породить. D-Bus-активированные демоны потомками не
+    # являются, их добивает sweep по точному адресу временной шины; сам
+    # скрипт и предки (dbus-run-session/timeout/раннер) исключены — их гасит
+    # внешняя очистка в run-xvfb.sh.
+    local -a descendants=() bus_exclude=()
+    mapfile -t descendants < <(qa_descendant_pids $$)
+    if (( ${#descendants[@]} > 0 )); then
+        qa_terminate_pids 2 "${descendants[@]}" || true
+    fi
+    # Sweep по шине — только с доказанным происхождением адреса: файл,
+    # записанный run-child.sh именно для этого запуска, должен совпадать с
+    # текущим адресом, а сам адрес обязан походить на временную шину.
+    # Иначе ручной запуск сценария в живой сессии убил бы user bus.
+    if [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} && -n ${QA_DBUS_ADDRESS_FILE:-} && -f $QA_DBUS_ADDRESS_FILE ]]; then
+        local recorded_bus=''
+        recorded_bus=$(<"$QA_DBUS_ADDRESS_FILE")
+        if [[ $recorded_bus == "$DBUS_SESSION_BUS_ADDRESS" ]] \
+            && qa_address_is_safe_to_sweep "$DBUS_SESSION_BUS_ADDRESS" "${QA_USER_DBUS_ADDRESS:-}"; then
+            mapfile -t bus_exclude < <(qa_ancestor_pids $$)
+            qa_terminate_bus_processes "$DBUS_SESSION_BUS_ADDRESS" 2 "${bus_exclude[@]}" || true
+        else
+            printf 'QA_CLEANUP: inner sweep отклонён, адрес не подтверждён файлом прогона\n' >&2
+        fi
+    elif [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]]; then
+        printf 'QA_CLEANUP: inner sweep пропущен, нет файла адреса прогона\n' >&2
     fi
     if [[ -n $OUT_PID ]]; then
         kill "$OUT_PID" 2>/dev/null || true
