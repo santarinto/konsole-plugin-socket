@@ -44,6 +44,14 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _print_json(value: Any) -> None:
+    """Write strict UTF-8 JSON even for corrupt surrogate metadata/paths."""
+    text = json.dumps(value, ensure_ascii=False, indent=2)
+    # backslashreplace turns any residual lone surrogate into a valid JSON
+    # \uXXXX escape while leaving normal Unicode (Cyrillic, emoji, ...) intact.
+    print(text.encode("utf-8", "backslashreplace").decode("utf-8"))
+
+
 def _error_payload(error: AgentSocketError, candidates: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     payload: dict[str, Any] = {"error": error.code, "message": error.message}
     if candidates is not None:
@@ -74,11 +82,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             result: Any = client.list_sessions(project=args.project, role=args.role, agent=args.agent)
         elif args.command == "inventory":
             result = client.inventory()
-            print(json.dumps(result, ensure_ascii=False, indent=2))
+            _print_json(result)
             return 0
         elif args.command == "revalidate":
             result = client.revalidate_path(args.path, args.identity)
-            print(json.dumps(result, ensure_ascii=False, indent=2))
+            _print_json(result)
             return 0 if result.get("valid") else 1
         else:
             try:
@@ -86,12 +94,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     client.resolve_labels(project=args.project, role=args.role, agent=args.agent)
                 )
             except AgentSocketError as error:
-                print(json.dumps(_error_payload(error, error.candidates), ensure_ascii=False, indent=2))
+                _print_json(_error_payload(error, error.candidates))
                 return 1
     except AgentSocketError as error:
-        print(json.dumps(_error_payload(error), ensure_ascii=False, indent=2))
+        _print_json(_error_payload(error))
         return 1
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    _print_json(result)
     return 0
 
 

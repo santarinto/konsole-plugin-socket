@@ -40,6 +40,16 @@ built against; see README.
 
 ### Fixed
 
+- PR #22 follow-up: no-follow directory `open()` returning `ENOTDIR` for a
+  symlink is now classified via a no-follow fd-relative stat as a forbidden
+  symlink instead of a plain non-directory; both `ELOOP` and `ENOTDIR` paths
+  are covered. JSON-escaped lone surrogates (`Cs`) in `instanceId`/labels are
+  rejected, corrupt surrogate metadata/path/error strings are sanitized or
+  safely escaped for strict UTF-8 CLI output while normal Unicode is
+  preserved, and `inventory`/`revalidate` now distinguish a truly missing root
+  (`ENOENT`, empty inventory / stale revalidation) from `EACCES`, `EIO`,
+  `ENOTDIR` and other failures, which propagate instead of looking empty
+  (KPLS-60).
 - PR #22 review follow-up: metadata-only inventory now opens the runtime root
   and each session directory through no-follow directory descriptors, performs
   fd-relative `meta.json`/socket stat and open (still never connecting to

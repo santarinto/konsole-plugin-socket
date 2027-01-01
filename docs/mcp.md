@@ -125,8 +125,11 @@ does not connect to or probe the sockets. An absent or `null` `instanceId` is
 legacy and uses the documented `legacy-pid:<konsolePid>` fallback; a malformed
 present `instanceId` yields a stale row with null `instanceId`/`identity`,
 never a coerced string, and every resolve/list lookup enforces the same
-validation. The contract deliberately reports no model, busy state or context
-usage. `list_sessions` remains the interactive
+validation. Surrogate code points in metadata/path/error strings are sanitized
+or escaped so CLI JSON stays valid UTF-8 while normal Unicode is preserved; an
+inaccessible runtime root raises an error while an actually missing root still
+yields an empty inventory. The contract deliberately reports no model, busy
+state or context usage. `list_sessions` remains the interactive
 listing and still probes `out` for `live`; its `path` and `animal` fields are
 additive.
 

@@ -290,10 +290,10 @@ def test_inventory_symlink_and_permission_entries_are_stale(
         }
         assert by_name["real-a1b2c3d4"]["status"] == "present"
         assert by_name["link-a1b2c3d4"]["status"] == "stale"
-        assert "symlink" in by_name["link-a1b2c3d4"]["reason"]
+        assert by_name["link-a1b2c3d4"]["reason"].endswith(f"{link_dir} is a symlink")
         assert by_name["link-a1b2c3d4"]["path"] == str(link_dir.absolute())
         assert by_name["metalink-a1b2c3d4"]["status"] == "stale"
-        assert "symlink" in by_name["metalink-a1b2c3d4"]["reason"]
+        assert by_name["metalink-a1b2c3d4"]["reason"].endswith("meta.json is a symlink")
     finally:
         link_dir.unlink(missing_ok=True)
         real.close()

@@ -60,6 +60,40 @@ KNOWN_KEYS = (
 
 _KNOWN_KEYS = frozenset(KNOWN_KEYS)
 
+_SURROGATE_START = 0xD800
+_SURROGATE_END = 0xDFFF
+
+
+def _has_surrogate(text: str) -> bool:
+    return any(_SURROGATE_START <= ord(character) <= _SURROGATE_END for character in text)
+
+
+def _safe_text(text: str) -> str:
+    """Replace lone surrogates with U+FFFD; normal Unicode is unchanged."""
+    if not _has_surrogate(text):
+        return text
+    return "".join(
+        "\ufffd"
+        if _SURROGATE_START <= ord(character) <= _SURROGATE_END
+        else character
+        for character in text
+    )
+
+
+def _sanitize_output(value: Any) -> Any:
+    if isinstance(value, str):
+        return _safe_text(value)
+    if isinstance(value, list):
+        return [_sanitize_output(item) for item in value]
+    if isinstance(value, tuple):
+        return [_sanitize_output(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            _safe_text(key) if isinstance(key, str) else key: _sanitize_output(item)
+            for key, item in value.items()
+        }
+    return value
+
 
 class AgentSocketError(Exception):
     """A protocol, permission or session error with a stable machine code."""
@@ -70,11 +104,13 @@ class AgentSocketError(Exception):
         message: str,
         *,
         candidates: list[dict[str, Any]] | None = None,
+        os_errno: int | None = None,
     ):
-        super().__init__(message)
+        self.message = _safe_text(message)
+        super().__init__(self.message)
         self.code = code
-        self.message = message
         self.candidates = candidates
+        self.os_errno = os_errno
 
     def as_dict(self) -> dict[str, str]:
         return {"error": self.code, "message": self.message}
@@ -103,7 +139,7 @@ def _truncate_tail(text: str, limit: int = MAX_RESPONSE_CHARS) -> tuple[str, boo
 
 
 def _is_control(character: str) -> bool:
-    if unicodedata.category(character) == "Cc":
+    if unicodedata.category(character) in ("Cc", "Cs"):
         return True
     code = ord(character)
     return 0x202A <= code <= 0x202E or 0x2066 <= code <= 0x2069
@@ -189,7 +225,7 @@ def _meta_instance_id(meta: dict[str, Any]) -> str | None:
         raise AgentSocketError(
             "protocol",
             "meta.json instanceId must be a non-empty string of at most "
-            f"{MAX_INSTANCE_ID_LENGTH} UTF-16 code units without control or bidi characters, "
+            f"{MAX_INSTANCE_ID_LENGTH} UTF-16 code units without control, bidi or surrogate characters, "
             "or absent/null for legacy metadata",
         )
     return value
@@ -221,7 +257,7 @@ def _normalize_label_filters(
             raise AgentSocketError(
                 "bad-request",
                 f"label filter {key!r} must be a non-empty label of at most "
-                f"{MAX_LABEL_LENGTH} UTF-16 code units without control, bidi or line-separator characters",
+                f"{MAX_LABEL_LENGTH} UTF-16 code units without control, bidi, surrogate or line-separator characters",
             )
         filters[key] = normalized
     return filters
@@ -525,12 +561,36 @@ def _open_directory_nofollow(
         else:
             descriptor = os.open(path, flags, dir_fd=dir_fd)
     except OSError as error:
-        if error.errno == errno.ELOOP:
-            raise AgentSocketError("forbidden", f"{display} is a symlink") from error
-        if error.errno == errno.ENOTDIR:
-            raise AgentSocketError("protocol", f"{display} is not a directory") from error
+        error_number = error.errno
+        if error_number is None and isinstance(error, FileNotFoundError):
+            error_number = errno.ENOENT
+        if error_number == errno.ELOOP:
+            raise AgentSocketError(
+                "forbidden", f"{display} is a symlink", os_errno=error_number
+            ) from error
+        if error_number == errno.ENOTDIR:
+            # Some kernels/filesystems report ENOTDIR instead of ELOOP for a
+            # symlink with O_DIRECTORY|O_NOFOLLOW. Classify with a no-follow
+            # stat relative to the same dir_fd; the failed open is not retried,
+            # so the race-safety of the directory fd remains intact.
+            try:
+                if dir_fd is None:
+                    info = os.stat(path, follow_symlinks=False)
+                else:
+                    info = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
+            except OSError:
+                info = None
+            if info is not None and stat.S_ISLNK(info.st_mode):
+                raise AgentSocketError(
+                    "forbidden", f"{display} is a symlink", os_errno=error_number
+                ) from error
+            raise AgentSocketError(
+                "protocol", f"{display} is not a directory", os_errno=error_number
+            ) from error
         raise AgentSocketError(
-            "not-found", f"{display} is not accessible: {error.strerror or error}"
+            "not-found",
+            f"{display} is not accessible: {error.strerror or error}",
+            os_errno=error_number,
         ) from error
     try:
         info = os.fstat(descriptor)
@@ -615,9 +675,13 @@ def _read_meta_at(directory_fd: int, directory: Path) -> dict[str, Any]:
             os.close(descriptor)
     except OSError as error:
         if error.errno == errno.ELOOP:
-            raise AgentSocketError("forbidden", f"{meta_path} is a symlink") from error
+            raise AgentSocketError(
+                "forbidden", f"{meta_path} is a symlink", os_errno=error.errno
+            ) from error
         raise AgentSocketError(
-            "not-found", f"{meta_path} is not accessible: {error.strerror or error}"
+            "not-found",
+            f"{meta_path} is not accessible: {error.strerror or error}",
+            os_errno=error.errno,
         ) from error
     if len(raw) > MAX_META_BYTES:
         raise AgentSocketError("protocol", f"{meta_path} exceeds the {MAX_META_BYTES}-byte metadata limit")
@@ -1046,6 +1110,10 @@ class AgentSockets:
         owns_root_fd = False
         child_fd: int | None = None
         try:
+            if _has_surrogate(path) or _has_surrogate(entry_name):
+                raise AgentSocketError(
+                    "protocol", "the session directory name is not valid Unicode text"
+                )
             root_abs = Path(os.path.abspath(self.root))
             if (
                 Path(path).parent != root_abs
@@ -1125,7 +1193,7 @@ class AgentSockets:
                 os.close(child_fd)
             if owns_root_fd and root_fd is not None:
                 os.close(root_fd)
-        return record
+        return _sanitize_output(record)
 
     def inventory(self) -> dict[str, Any]:
         """Return the versioned metadata-only JSON inventory contract.
@@ -1144,7 +1212,9 @@ class AgentSockets:
             root_lstat = None
         except OSError as error:
             raise AgentSocketError(
-                "not-found", f"{self.root} is not accessible: {error.strerror or error}"
+                "not-found",
+                f"{self.root} is not accessible: {error.strerror or error}",
+                os_errno=error.errno,
             ) from error
         if root_lstat is not None:
             if stat.S_ISLNK(root_lstat.st_mode):
@@ -1152,7 +1222,7 @@ class AgentSockets:
             try:
                 root_fd, root_info = _open_directory_nofollow(self.root, label=self.root)
             except AgentSocketError as error:
-                if error.code != "not-found":
+                if error.os_errno != errno.ENOENT:
                     raise
                 root_fd = None
                 root_info = None
@@ -1211,7 +1281,7 @@ class AgentSockets:
         try:
             root_fd, root_info = _open_directory_nofollow(self.root, label=self.root)
         except AgentSocketError as error:
-            if error.code != "not-found":
+            if error.os_errno != errno.ENOENT:
                 raise
         try:
             record = self._metadata_only_record(candidate, root_fd=root_fd, root_info=root_info)
@@ -1228,17 +1298,19 @@ class AgentSockets:
                 ),
             }
         valid = record["status"] == "present" and identity_matches
-        return {
-            "inventoryVersion": INVENTORY_VERSION,
-            "generatedAt": _inventory_timestamp(),
-            "availabilityBasis": INVENTORY_AVAILABILITY_BASIS,
-            "expectedIdentity": expected_identity,
-            "identityMatches": identity_matches,
-            "valid": valid,
-            "status": record["status"],
-            "reason": record["reason"],
-            "session": record,
-        }
+        return _sanitize_output(
+            {
+                "inventoryVersion": INVENTORY_VERSION,
+                "generatedAt": _inventory_timestamp(),
+                "availabilityBasis": INVENTORY_AVAILABILITY_BASIS,
+                "expectedIdentity": expected_identity,
+                "identityMatches": identity_matches,
+                "valid": valid,
+                "status": record["status"],
+                "reason": record["reason"],
+                "session": record,
+            }
+        )
 
     def resolve_labels(
         self,
