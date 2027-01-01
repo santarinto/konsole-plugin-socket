@@ -111,6 +111,7 @@ def _is_control(character: str) -> bool:
 
 LABEL_KEYS = ("project", "role", "agent")
 MAX_LABEL_LENGTH = 128
+MAX_INSTANCE_ID_LENGTH = 128
 _BAD_LABEL_CODEPOINTS = frozenset({0x061C, 0x200E, 0x200F, 0x2028, 0x2029})
 
 
@@ -159,6 +160,39 @@ def _meta_animal(meta: dict[str, Any]) -> str | None:
     if raw is None:
         return None
     return _normalize_label(raw)
+
+
+def _valid_instance_id(value: Any) -> str | None:
+    """Return a usable instanceId string, or None for invalid values."""
+    if not isinstance(value, str) or not value:
+        return None
+    if value != _trim_label(value) or _utf16_length(value) > MAX_INSTANCE_ID_LENGTH:
+        return None
+    if any(_is_control(character) or ord(character) in _BAD_LABEL_CODEPOINTS for character in value):
+        return None
+    return value
+
+
+def _meta_instance_id(meta: dict[str, Any]) -> str | None:
+    """Validate present instanceId; absent/null is legacy, invalid value raises.
+
+    The plugin writes an instanceId for every current enabled-socket lifetime.
+    Old metadata has no instanceId (or explicit null); that is handled by the
+    documented legacy-pid fallback. Any other value (object/array/number/bool,
+    empty/whitespace/control/too-long string) is malformed metadata and must
+    never be coerced into an identity string.
+    """
+    if "instanceId" not in meta or meta["instanceId"] is None:
+        return None
+    value = _valid_instance_id(meta["instanceId"])
+    if value is None:
+        raise AgentSocketError(
+            "protocol",
+            "meta.json instanceId must be a non-empty string of at most "
+            f"{MAX_INSTANCE_ID_LENGTH} UTF-16 code units without control or bidi characters, "
+            "or absent/null for legacy metadata",
+        )
+    return value
 
 
 def _meta_labels(meta: dict[str, Any]) -> dict[str, str]:
@@ -238,8 +272,7 @@ class Session:
 
     @property
     def instance_id(self) -> str | None:
-        value = self.meta.get("instanceId")
-        return str(value) if value else None
+        return _valid_instance_id(self.meta.get("instanceId"))
 
     @property
     def started_at(self) -> str | None:
@@ -267,7 +300,8 @@ class Session:
         """
         if self.instance_id:
             return self.instance_id
-        return f"legacy-pid:{self.meta.get('konsolePid', -1)}"
+        pid = _meta_pid(self.meta)
+        return f"legacy-pid:{pid if pid > 0 else -1}"
 
     @property
     def title(self) -> str:
@@ -486,9 +520,18 @@ def _read_meta(directory: Path) -> dict[str, Any]:
             raise AgentSocketError(
                 "protocol", f"{meta_path} exceeds the {MAX_META_BYTES}-byte metadata limit"
             )
-        descriptor = os.open(meta_path, os.O_RDONLY | os.O_NOFOLLOW)
+        # O_NONBLOCK prevents a regular meta.json swapped to a FIFO between
+        # lstat() and open() from blocking forever; fstat() then rejects it.
+        descriptor = os.open(
+            meta_path,
+            os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
+        )
         try:
             opened = os.fstat(descriptor)
+            if opened.st_uid != os.getuid():
+                raise AgentSocketError(
+                    "forbidden", f"{meta_path} belongs to uid {opened.st_uid}, not {os.getuid()}"
+                )
             if not stat.S_ISREG(opened.st_mode):
                 raise AgentSocketError("protocol", f"{meta_path} is not a regular file")
             if opened.st_size > MAX_META_BYTES:
@@ -541,6 +584,22 @@ def _meta_pid(meta: dict[str, Any]) -> int:
     """
     pid = _safe_int(meta.get("konsolePid"))
     return pid if 0 < pid <= _MAX_PID else 0
+
+
+def _meta_identity(meta: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Return (instanceId, identity) for metadata-only validation.
+
+    Absent/null instanceId is legacy metadata and falls back to
+    ``legacy-pid:<konsolePid>`` when the pid is usable. A present but invalid
+    instanceId raises instead of falling back or becoming a string.
+    """
+    instance_id = _meta_instance_id(meta)
+    if instance_id is not None:
+        return instance_id, instance_id
+    pid = _meta_pid(meta)
+    if pid <= 0:
+        return None, None
+    return None, f"legacy-pid:{pid}"
 
 
 def _pid_alive(pid: int) -> bool:
@@ -682,11 +741,11 @@ class AgentSockets:
                     meta = _read_meta(entry)
                 except (AgentSocketError, OSError):
                     continue
+                instance_id = _valid_instance_id(meta.get("instanceId"))
                 if session in (
                     str(meta.get("id", "")),
                     str(meta.get("sessionId", "")),
-                    str(meta.get("instanceId", "")),
-                ):
+                ) or (instance_id is not None and session == instance_id):
                     matches.append(entry)
                 elif (
                     session == str(meta.get("name", ""))
@@ -774,6 +833,7 @@ class AgentSockets:
                 if not entry.is_dir():
                     raise AgentSocketError("protocol", "not a directory")
                 meta = _read_meta(entry)
+                instance_id = _meta_instance_id(meta)
                 labels = _meta_labels(meta)
                 session = Session(name=entry.name, directory=entry, meta=meta)
                 record.update(
@@ -782,7 +842,7 @@ class AgentSockets:
                         # strict JSON client would fail to serialize them.
                         "id": _finite_number(meta.get("id")),
                         "sessionId": _finite_number(meta.get("sessionId", meta.get("id"))),
-                        "instanceId": meta.get("instanceId"),
+                        "instanceId": instance_id,
                         "startedAt": meta.get("startedAt"),
                         "name": meta.get("name"),
                         "animal": session.animal,
@@ -881,15 +941,15 @@ class AgentSockets:
             if Path(path).parent != root_abs:
                 raise AgentSocketError("forbidden", "session path is outside the discovery root")
             meta = _read_meta(entry)
+            instance_id, identity = _meta_identity(meta)
             labels = _meta_labels(meta)
             session = Session(name=entry.name, directory=entry, meta=meta)
-            instance_id = meta.get("instanceId")
             record.update(
                 {
                     "id": _finite_number(meta.get("id")),
                     "sessionId": _finite_number(meta.get("sessionId", meta.get("id"))),
-                    "instanceId": str(instance_id) if isinstance(instance_id, str) and instance_id else None,
-                    "identity": session.identity,
+                    "instanceId": instance_id,
+                    "identity": identity,
                     "startedAt": meta.get("startedAt") if isinstance(meta.get("startedAt"), str) else None,
                     "name": meta.get("name") if isinstance(meta.get("name"), str) else None,
                     "title": meta.get("title") if isinstance(meta.get("title"), str) else None,
@@ -918,10 +978,12 @@ class AgentSockets:
             # A directory can be disabled and re-enabled while metadata is
             # being validated. Re-read only metadata; never open the sockets.
             current_meta = _read_meta(entry)
+            current_instance_id, current_identity = _meta_identity(current_meta)
             current_session = Session(name=entry.name, directory=entry, meta=current_meta)
             current_labels = _meta_labels(current_meta)
             if (
-                current_session.identity != record["identity"]
+                current_instance_id != record["instanceId"]
+                or current_identity != record["identity"]
                 or current_labels != labels
                 or current_session.animal != record["animal"]
             ):

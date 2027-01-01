@@ -369,6 +369,166 @@ def test_inventory_detects_metadata_change_during_read(
         session.close()
 
 
+def test_inventory_legacy_null_identity_and_malformed_instance_ids_are_rejected(
+    runtime_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live_pid = os.getpid()
+    absent = FakeSession(
+        runtime_dir,
+        "absent-a1b2c3d4",
+        meta={"id": 1, "konsolePid": live_pid, "title": "legacy"},
+    )
+    explicit_null = _session(
+        runtime_dir,
+        "null-a1b2c3d4",
+        instanceId=None,
+        konsolePid=live_pid,
+    )
+    malformed_values: dict[str, object] = {
+        "dict": {"bad": "shape"},
+        "list": ["bad"],
+        "int": 42,
+        "bool": True,
+        "empty": "",
+        "spaces": "   ",
+        "padded": " inst-padded ",
+        "control": "inst\nbad",
+        "bidi": "inst\u202ebad",
+        "long": "x" * (protocol.MAX_INSTANCE_ID_LENGTH + 1),
+    }
+    malformed = {
+        f"{key}-a1b2c3d4": _session(
+            runtime_dir,
+            f"{key}-a1b2c3d4",
+            instanceId=value,
+            konsolePid=live_pid,
+        )
+        for key, value in malformed_values.items()
+    }
+    try:
+        client = _client(runtime_dir)
+        with monkeypatch.context() as no_sockets:
+            _forbid_sockets(no_sockets)
+            by_name = {
+                entry["session"]: entry
+                for entry in client.inventory()["sessions"]
+            }
+            assert set(by_name) == {
+                "absent-a1b2c3d4",
+                "null-a1b2c3d4",
+                *malformed,
+            }
+            for name in ("absent-a1b2c3d4", "null-a1b2c3d4"):
+                entry = by_name[name]
+                assert entry["status"] == "present"
+                assert entry["instanceId"] is None
+                assert entry["identity"] == f"legacy-pid:{live_pid}"
+                assert entry["reason"] is None
+                result = client.revalidate_path(entry["path"], entry["identity"])
+                assert result["valid"] is True
+                assert result["identityMatches"] is True
+                assert result["session"]["identity"] == f"legacy-pid:{live_pid}"
+
+            for name in malformed:
+                entry = by_name[name]
+                assert entry["status"] == "stale", (name, entry)
+                assert entry["instanceId"] is None
+                assert entry["identity"] is None
+                assert "instanceId" in entry["reason"]
+                assert isinstance(entry["path"], str) and Path(entry["path"]).is_absolute()
+            bad = by_name["dict-a1b2c3d4"]
+            for expected in ("{'bad': 'shape'}", f"legacy-pid:{live_pid}", "inst-x"):
+                result = client.revalidate_path(bad["path"], expected)
+                assert result["valid"] is False
+                assert result["identityMatches"] is False
+                assert result["status"] == "stale"
+                assert result["session"]["instanceId"] is None
+                assert result["session"]["identity"] is None
+                assert "instanceId" in result["reason"]
+            with pytest.raises(AgentSocketError) as error:
+                client.revalidate_path(bad["path"], "")
+            assert error.value.code == "bad-request"
+            with pytest.raises(AgentSocketError) as resolve_error:
+                client.resolve("{'bad': 'shape'}")
+            assert resolve_error.value.code == "not-found"
+
+        # Interactive listing must reject the malformed shapes too, not
+        # stringify them into an identity.
+        listed = {entry["session"]: entry for entry in client.list_sessions()}
+        for name in malformed:
+            assert listed[name]["stale"] is True
+            assert "instanceId" in listed[name]["reason"]
+        assert listed["absent-a1b2c3d4"]["live"] is True
+        assert listed["absent-a1b2c3d4"]["instanceId"] is None
+        assert listed["absent-a1b2c3d4"]["identity"] == f"legacy-pid:{live_pid}"
+        assert listed["null-a1b2c3d4"]["live"] is True
+        assert listed["null-a1b2c3d4"]["instanceId"] is None
+        assert listed["null-a1b2c3d4"]["identity"] == f"legacy-pid:{live_pid}"
+    finally:
+        absent.close()
+        explicit_null.close()
+        for item in malformed.values():
+            item.close()
+
+
+def test_read_meta_rejects_fifo_swap_without_blocking(
+    runtime_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not hasattr(os, "O_NONBLOCK"):
+        pytest.skip("O_NONBLOCK is POSIX-specific")
+    session = _session(runtime_dir, "fifo-a1b2c3d4")
+    meta_path = session.directory / "meta.json"
+    real_open = os.open
+    swapped = False
+
+    def open_after_fifo_swap(path: object, flags: int, *args: object, **kwargs: object) -> int:
+        nonlocal swapped
+        if not swapped and os.path.abspath(os.fspath(path)) == str(meta_path):
+            swapped = True
+            assert flags & os.O_NONBLOCK, flags
+            os.unlink(meta_path)
+            os.mkfifo(meta_path, 0o600)
+        return real_open(path, flags, *args, **kwargs)
+
+    try:
+        with monkeypatch.context() as race:
+            race.setattr(protocol.os, "open", open_after_fifo_swap)
+            with pytest.raises(AgentSocketError) as error:
+                protocol._read_meta(session.directory)
+        assert swapped
+        assert error.value.code == "protocol"
+        assert "not a regular file" in error.value.message
+    finally:
+        session.close()
+
+
+def test_read_meta_checks_owner_of_opened_file(
+    runtime_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = _session(runtime_dir, "owner-a1b2c3d4")
+    real_fstat = os.fstat
+    foreign_uid = os.getuid() + 1
+
+    class ForeignStat:
+        def __init__(self, info: os.stat_result) -> None:
+            self.st_mode = info.st_mode
+            self.st_size = info.st_size
+            self.st_uid = foreign_uid
+
+    def foreign_fstat(descriptor: int) -> ForeignStat:
+        return ForeignStat(real_fstat(descriptor))
+
+    try:
+        with monkeypatch.context() as race:
+            race.setattr(protocol.os, "fstat", foreign_fstat)
+            with pytest.raises(AgentSocketError) as error:
+                protocol._read_meta(session.directory)
+        assert error.value.code == "forbidden"
+        assert "belongs to uid" in error.value.message
+    finally:
+        session.close()
+
+
 def test_inventory_dead_pid_missing_socket_and_reused_identity_revalidation(
     runtime_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

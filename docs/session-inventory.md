@@ -87,8 +87,8 @@ A complete two-session example, including a stale row, is committed at
 | `session` | Discovery directory name (`<session-base>-<8-hex-hash>` for current plugins, or a legacy name). This is an alias/path component, not a lifetime identity. |
 | `path` | Absolute, validated path of that discovery directory. Use it for **Copy socket path**; revalidate before copying (see below). |
 | `id`, `sessionId` | Konsole session id from `meta.json` (`sessionId` falls back to legacy `id`). |
-| `instanceId` | Plugin-generated UUID of one enabled-socket lifetime, or `null` for legacy metadata without it. |
-| `identity` | Stable lifetime identity: `instanceId` when present, otherwise `legacy-pid:<konsolePid>`. Compare this value on revalidation. |
+| `instanceId` | Plugin-generated non-empty string of one enabled-socket lifetime. `null` only when the field is absent or JSON `null` (legacy metadata). Other types (object/array/number/boolean) and unusable strings (empty, surrounded by whitespace, over 128 UTF-16 code units, or containing control/bidi/line-separator characters) are invalid metadata: the row is `stale`, `instanceId`/`identity` are `null`, and no string coercion is performed. |
+| `identity` | Valid `instanceId`; for legacy metadata (absent/null `instanceId`) the weaker `legacy-pid:<konsolePid>` fallback when the pid is usable; `null` when metadata is invalid or the legacy pid is unusable. Compare this value on revalidation. |
 | `startedAt` | Plugin enable timestamp string from `meta.json`, or `null`. |
 | `name` | Human-readable session name from `meta.json`, or `null`. |
 | `title` | Current terminal title from `meta.json` (may include an animal prefix), or `null`. Never infer other fields from it. |
@@ -111,13 +111,15 @@ An entry is `present` only when all of these metadata-only checks pass:
 2. The entry is an owned real directory, not a symlink (owner is the current
    uid).
 3. `meta.json` is an owned regular file, not a symlink, at most 1 MiB, and
-   valid JSON describing an object.
+   valid JSON describing an object, with `instanceId` absent/null (legacy) or
+   a usable string; malformed shapes are rejected rather than string-coerced.
 4. `konsolePid` is a positive in-range pid that is currently alive.
 5. `in` and `out` exist as owned Unix socket nodes, not symlinks. Neither is
    connected to or probed.
-6. `meta.json` is read again after the checks; if `identity`, explicit labels
-   or `animal` changed during validation (for example the directory was
-   disabled and re-enabled), the entry is marked stale.
+6. `meta.json` is read again after the checks; if `instanceId`, `identity`,
+   explicit labels or `animal` changed during validation (for example the
+   directory was disabled and re-enabled), or the re-read metadata is invalid,
+   the entry is marked stale.
 
 Validation failures produce `status: "stale"` and a `reason` such as a
 symlink/owner/type error, malformed or oversized metadata, missing metadata,
@@ -126,6 +128,27 @@ a dead Konsole process, a missing socket, or a concurrent session change.
 later failure may remain populated (for example `identity` of a dead-pid
 entry), while missing or malformed fields use `null`/`0` defaults. Stale
 entries are never opened, connected to or modified by the inventory call.
+
+### Legacy metadata fallback and malformed instance ids
+
+An absent `instanceId` key or an explicit JSON `null` is legacy metadata. Its
+`identity` falls back to `legacy-pid:<konsolePid>` when the Konsole pid is
+usable; the same legacy fallback is accepted by `revalidate`. This fallback has
+limitations: it only identifies the recorded Konsole process id, not one
+enabled-socket lifetime. If the OS later reuses that pid, or metadata is
+edited, the legacy identity can coincide with another process and is not as
+strong as the per-lifetime `instanceId` written by current plugins. It exists
+only for old metadata; current plugins always write `instanceId`.
+
+A present but invalid `instanceId` is **not** legacy and never falls back to
+`legacy-pid`: objects, arrays, numbers, booleans, empty/whitespace-only or
+whitespace-padded strings, strings over 128 UTF-16 code units, and strings
+containing control, bidi or line-separator characters produce
+`status: "stale"` with an `instanceId` explanation, `instanceId: null` and
+`identity: null`. Such a row cannot be revalidated as valid, including with a
+stringified form of the malformed value (`"{'bad': 'shape'}"` is never an
+identity), and interactive listing rejects the same shapes instead of
+coercing them.
 
 The local plugin's `meta.json` version remains `1`: `animal` is an additive
 nullable field, and older metadata without it yields `animal: null`. New

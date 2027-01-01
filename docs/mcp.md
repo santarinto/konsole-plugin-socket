@@ -118,9 +118,13 @@ explicit nullable `project`/`role`/`agent` (unknown values are `null`, never
 inferred), `model` always `null`, `labels`, existing metadata fields, and
 `status` (`present`/`stale`) with a `reason`. `present` is a metadata-only
 judgement (owned regular metadata within the 1 MiB limit, live `konsolePid`,
-owned `in`/`out` socket nodes, no symlinks, stable identity/labels/animal);
-it does not connect to or probe the sockets. The contract deliberately reports
-no model, busy state or context usage. `list_sessions` remains the interactive
+owned `in`/`out` socket nodes, no symlinks, valid `instanceId` shape, stable
+identity/labels/animal); it does not connect to or probe the sockets. An
+absent or `null` `instanceId` is legacy and uses the documented
+`legacy-pid:<konsolePid>` fallback; a malformed present `instanceId` yields a
+stale row with null `instanceId`/`identity`, never a coerced string. The
+contract deliberately reports no model, busy state or context usage.
+`list_sessions` remains the interactive
 listing and still probes `out` for `live`; its `path` and `animal` fields are
 additive.
 

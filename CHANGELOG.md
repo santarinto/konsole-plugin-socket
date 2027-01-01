@@ -40,6 +40,16 @@ built against; see README.
 
 ### Fixed
 
+- Metadata-only inventory validation now rejects malformed `instanceId` values
+  (objects, arrays, numbers, booleans, empty/whitespace-padded strings, overlong
+  strings and control/bidi strings) as stale with `null` `instanceId`/`identity`
+  instead of coercing them into an identity string; absent or `null`
+  `instanceId` remains the documented `legacy-pid:<konsolePid>` fallback with
+  its pid-reuse limitation. `list_sessions` and instance-id resolution reject
+  malformed shapes the same way. `_read_meta` checks the opened file's owner
+  via `fstat` and uses `O_NONBLOCK` on Unix so a regular `meta.json` swapped to
+  a FIFO between stat and open cannot freeze inventory (KPLS-60 review
+  follow-up).
 - MCP server: `create_session` now reaches the session bus even when the
   server was launched without `DBUS_SESSION_BUS_ADDRESS` (scrubbed client
   environment): `qdbus6` calls default to
