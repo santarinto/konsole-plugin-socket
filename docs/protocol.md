@@ -45,7 +45,7 @@ On Unix, Qt's `QLocalServer::UserAccessOption` briefly creates a hidden `.XXXXXX
 
 ### Read-only session inventory
 
-For external read-only consumers such as a status tray applet or dashboard, `AgentSockets.inventory()` and `konsole-agent-discover inventory` return a versioned metadata-only JSON contract that never opens `in` or `out` and never reads terminal contents. Each row carries the validated absolute `path`, stable `identity`, nullable structured `animal`, explicit nullable `project`/`role`/`agent` labels (unknown values are `null`, never inferred), `model: null` (the plugin has no model metadata), and `status` (`present` or `stale`) with a `reason`. Before copying or reusing a path, call `revalidate` with its expected identity; a reused directory fails identity comparison. See [Read-only session inventory contract](session-inventory.md).
+For external read-only consumers such as a status tray applet or dashboard, `AgentSockets.inventory()` and `konsole-agent-discover inventory` return a versioned metadata-only JSON contract that never opens `in` or `out` and never reads terminal contents. Each row carries the validated absolute `path`, stable `identity`, nullable structured `animal`, explicit nullable `project`/`role`/`agent` labels (unknown values are `null`, never inferred), `model: null` (the plugin has no model metadata), and `status` (`present` or `stale`) with a `reason`. Inventory walks the root and each session directory through no-follow directory descriptors, stats/opens `meta.json` and socket nodes relative to the checked session descriptor, and verifies pathname/inode stability before returning `present`, so replacing a directory with an outside-root symlink between checks is rejected. Before copying or reusing a path, call `revalidate` with its expected identity; a reused directory fails identity comparison. See [Read-only session inventory contract](session-inventory.md).
 
 ### Session names
 
@@ -104,6 +104,8 @@ AnimalTabTitles=false
 ```
 
 The setting is read when a session's sockets are enabled; disabling it stops new titles from being applied but does not rename tabs already titled — turn Agent sockets off for a tab to restore its previous format. Sessions enabled with the setting off have `"animal": null` in `meta.json` and in the inventory contract.
+
+If a tab is renamed manually while sockets are enabled (Konsole's Rename Tab dialog or a D-Bus title/title-format change), the plugin observes the title-format change, releases the allocated animal name, restores only the format that was still its own, and clears `meta.json`'s `animal` to `null` while preserving the manual title. The same release is observed through session/controller title signals (with a periodic reconciliation pass for D-Bus format-only changes), and programmatic format updates are guarded so they do not recursively re-trigger release checks. A transient failure to write `meta.json` keeps the intended animal state and retries publication once the directory is writable again. A tab renamed manually before enabling stays untouched, and `AnimalTabTitles=false` still allocates no animal.
 
 ### Agent tab icons
 

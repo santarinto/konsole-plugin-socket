@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 from pathlib import Path
 
 import pytest
@@ -346,20 +347,20 @@ def test_inventory_detects_metadata_change_during_read(
     runtime_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session = _session(runtime_dir, "work-a1b2c3d4")
-    real_read_meta = protocol._read_meta
+    real_read_meta_at = protocol._read_meta_at
     calls = 0
 
-    def changing_read(entry: Path) -> dict[str, object]:
+    def changing_read(directory_fd: int, directory: Path) -> dict[str, object]:
         nonlocal calls
         calls += 1
-        meta = real_read_meta(entry)
+        meta = real_read_meta_at(directory_fd, directory)
         if calls == 2:
             return {**meta, "instanceId": "inst-reused"}
         return meta
 
     try:
         _forbid_sockets(monkeypatch)
-        monkeypatch.setattr(protocol, "_read_meta", changing_read)
+        monkeypatch.setattr(protocol, "_read_meta_at", changing_read)
         entry = _client(runtime_dir).inventory()["sessions"][0]
         assert calls == 2
         assert entry["status"] == "stale"
@@ -483,7 +484,11 @@ def test_read_meta_rejects_fifo_swap_without_blocking(
 
     def open_after_fifo_swap(path: object, flags: int, *args: object, **kwargs: object) -> int:
         nonlocal swapped
-        if not swapped and os.path.abspath(os.fspath(path)) == str(meta_path):
+        if (
+            not swapped
+            and os.fspath(path) == "meta.json"
+            and kwargs.get("dir_fd") is not None
+        ):
             swapped = True
             assert flags & os.O_NONBLOCK, flags
             os.unlink(meta_path)
@@ -515,8 +520,11 @@ def test_read_meta_checks_owner_of_opened_file(
             self.st_size = info.st_size
             self.st_uid = foreign_uid
 
-    def foreign_fstat(descriptor: int) -> ForeignStat:
-        return ForeignStat(real_fstat(descriptor))
+    def foreign_fstat(descriptor: int) -> os.stat_result | ForeignStat:
+        info = real_fstat(descriptor)
+        if stat.S_ISREG(info.st_mode):
+            return ForeignStat(info)
+        return info
 
     try:
         with monkeypatch.context() as race:
@@ -527,6 +535,225 @@ def test_read_meta_checks_owner_of_opened_file(
         assert "belongs to uid" in error.value.message
     finally:
         session.close()
+
+
+@pytest.mark.parametrize("stage", ["meta", "socket"])
+def test_inventory_child_directory_replaced_by_outside_symlink_is_stale(
+    runtime_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+) -> None:
+    session = _session(runtime_dir, "swap-a1b2c3d4")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    outside_meta = {
+        "id": 99,
+        "sessionId": 99,
+        "instanceId": "outside-instance",
+        "konsolePid": os.getpid(),
+        "title": "outside",
+    }
+    (outside / "meta.json").write_text(json.dumps(outside_meta))
+    os.chmod(outside / "meta.json", 0o600)
+    moved = session.directory.with_name("swap-moved")
+    swapped = False
+
+    def swap() -> None:
+        nonlocal swapped
+        if not swapped:
+            swapped = True
+            session.directory.rename(moved)
+            session.directory.symlink_to(outside, target_is_directory=True)
+
+    try:
+        _forbid_sockets(monkeypatch)
+        if stage == "meta":
+            original_read = protocol._read_meta_at
+
+            def read_after_swap(directory_fd: int, directory: Path) -> dict[str, object]:
+                swap()
+                return original_read(directory_fd, directory)
+
+            monkeypatch.setattr(protocol, "_read_meta_at", read_after_swap)
+        else:
+            original_socket = protocol._socket_ok_at
+
+            def socket_after_swap(directory_fd: int, channel: str) -> bool:
+                swap()
+                return original_socket(directory_fd, channel)
+
+            monkeypatch.setattr(protocol, "_socket_ok_at", socket_after_swap)
+        record = _client(runtime_dir).inventory()["sessions"][0]
+        assert swapped
+        assert record["status"] == "stale"
+        assert "session directory changed" in record["reason"]
+        assert record["identity"] != "outside-instance"
+        assert record["session"] == "swap-a1b2c3d4"
+        assert session.in_frames == []
+    finally:
+        if session.directory.is_symlink():
+            session.directory.unlink()
+        if moved.exists():
+            moved.rename(session.directory)
+        session.close()
+
+
+def test_inventory_root_replaced_by_symlink_during_read_is_stale(
+    runtime_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _session(runtime_dir, "rootswap-a1b2c3d4")
+    outside = tmp_path / "outside-root"
+    outside.mkdir()
+    moved = session.root.with_name("konsole-agent-moved")
+    swapped = False
+    original_read = protocol._read_meta_at
+
+    def read_after_root_swap(directory_fd: int, directory: Path) -> dict[str, object]:
+        nonlocal swapped
+        if not swapped:
+            swapped = True
+            session.root.rename(moved)
+            session.root.symlink_to(outside, target_is_directory=True)
+        return original_read(directory_fd, directory)
+
+    try:
+        _forbid_sockets(monkeypatch)
+        monkeypatch.setattr(protocol, "_read_meta_at", read_after_root_swap)
+        record = _client(runtime_dir).inventory()["sessions"][0]
+        assert swapped
+        assert record["status"] == "stale"
+        assert "runtime root changed" in record["reason"]
+    finally:
+        if session.root.is_symlink():
+            session.root.unlink()
+        if moved.exists():
+            moved.rename(session.root)
+        session.close()
+
+
+def test_inventory_rejects_symlink_root_without_following(
+    runtime_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = _session(runtime_dir, "rs-a1b2c3d4")
+    real_root = runtime_dir / "real-konsole-agent"
+    try:
+        session.root.rename(real_root)
+        session.root.symlink_to(real_root, target_is_directory=True)
+        _forbid_sockets(monkeypatch)
+        with pytest.raises(AgentSocketError) as error:
+            _client(runtime_dir).inventory()
+        assert error.value.code == "forbidden"
+        assert "symlink" in error.value.message
+    finally:
+        if session.root.is_symlink():
+            session.root.unlink()
+        if real_root.exists():
+            real_root.rename(session.root)
+        session.close()
+
+
+def test_revalidate_path_rejects_child_symlink_swap(
+    runtime_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _session(runtime_dir, "rs2-a1b2c3d4")
+    outside = tmp_path / "outside-revalidate"
+    outside.mkdir()
+    moved = session.directory.with_name("revalidate-swap-moved")
+    swapped = False
+    original_socket = protocol._socket_ok_at
+
+    def socket_after_swap(directory_fd: int, channel: str) -> bool:
+        nonlocal swapped
+        if not swapped:
+            swapped = True
+            session.directory.rename(moved)
+            session.directory.symlink_to(outside, target_is_directory=True)
+        return original_socket(directory_fd, channel)
+
+    try:
+        _forbid_sockets(monkeypatch)
+        monkeypatch.setattr(protocol, "_socket_ok_at", socket_after_swap)
+        result = _client(runtime_dir).revalidate_path(
+            str(session.directory), "inst-fox"
+        )
+        assert swapped
+        assert result["valid"] is False
+        assert result["status"] == "stale"
+        assert "session directory changed" in result["reason"]
+        assert result["session"]["identity"] == "inst-fox"
+    finally:
+        if session.directory.is_symlink():
+            session.directory.unlink()
+        if moved.exists():
+            moved.rename(session.directory)
+        session.close()
+
+
+def test_resolve_validates_instance_id_on_all_lookup_paths(
+    runtime_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    malformed = FakeSession(
+        runtime_dir,
+        "bad-a1b2c3d4",
+        meta={
+            "id": "bad-id",
+            "sessionId": 7,
+            "instanceId": {"bad": "shape"},
+            "name": "bad-name",
+            "konsolePid": os.getpid(),
+        },
+    )
+    legacy = FakeSession(
+        runtime_dir,
+        "legacy-a1b2c3d4",
+        meta={
+            "id": 8,
+            "sessionId": 8,
+            "instanceId": None,
+            "name": "legacy-name",
+            "konsolePid": os.getpid(),
+        },
+    )
+    client = _client(runtime_dir)
+    try:
+        _forbid_sockets(monkeypatch)
+        for lookup in ("bad-a1b2c3d4", str(malformed.directory)):
+            with pytest.raises(AgentSocketError) as error:
+                client.resolve(lookup)
+            assert error.value.code == "protocol", lookup
+            assert "instanceId" in error.value.message
+        for lookup in ("bad-id", "bad-name", "{'bad': 'shape'}"):
+            with pytest.raises(AgentSocketError) as error:
+                client.resolve(lookup)
+            assert error.value.code == "not-found", lookup
+        direct = protocol.Session(
+            name="bad-a1b2c3d4",
+            directory=malformed.directory,
+            meta={"instanceId": {"bad": "shape"}, "konsolePid": os.getpid()},
+        )
+        with pytest.raises(AgentSocketError) as identity_error:
+            _ = direct.identity
+        assert identity_error.value.code == "protocol"
+        with pytest.raises(AgentSocketError) as instance_error:
+            _ = direct.instance_id
+        assert instance_error.value.code == "protocol"
+
+        # Explicit null/absent instanceId remains legacy metadata.
+        resolved_dir = client.resolve("legacy-a1b2c3d4")
+        assert resolved_dir.instance_id is None
+        assert resolved_dir.identity == f"legacy-pid:{os.getpid()}"
+        resolved_path = client.resolve(str(legacy.directory))
+        assert resolved_path.identity == f"legacy-pid:{os.getpid()}"
+        resolved_name = client.resolve("legacy-name")
+        assert resolved_name.name == "legacy-a1b2c3d4"
+    finally:
+        malformed.close()
+        legacy.close()
 
 
 def test_inventory_dead_pid_missing_socket_and_reused_identity_revalidation(

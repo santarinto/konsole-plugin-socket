@@ -107,19 +107,29 @@ plugin does not expose; leave them absent rather than fabricating values.
 
 An entry is `present` only when all of these metadata-only checks pass:
 
-1. The runtime root is an owned real directory, not a symlink.
-2. The entry is an owned real directory, not a symlink (owner is the current
-   uid).
-3. `meta.json` is an owned regular file, not a symlink, at most 1 MiB, and
-   valid JSON describing an object, with `instanceId` absent/null (legacy) or
-   a usable string; malformed shapes are rejected rather than string-coerced.
+1. The runtime root is opened by directory descriptor with `O_DIRECTORY |
+   O_NOFOLLOW` and owned by the current uid. A root symlink is rejected.
+2. The session entry is opened relative to that root descriptor with
+   `O_DIRECTORY | O_NOFOLLOW` and checked by `fstat` for ownership and type;
+   pathname replacement by a symlink or a different directory cannot redirect
+   the checks.
+3. `meta.json` is stat'ed and opened relative to the checked session directory
+   descriptor, with `O_NOFOLLOW` and `O_NONBLOCK` on Unix; the opened file is
+   re-checked by `fstat` for owner, regular-file type and size, then read up to
+   the 1 MiB limit and parsed as a JSON object. Its `instanceId` must be
+   absent/null (legacy) or a usable string; malformed shapes are rejected
+   rather than string-coerced.
 4. `konsolePid` is a positive in-range pid that is currently alive.
-5. `in` and `out` exist as owned Unix socket nodes, not symlinks. Neither is
-   connected to or probed.
-6. `meta.json` is read again after the checks; if `instanceId`, `identity`,
-   explicit labels or `animal` changed during validation (for example the
-   directory was disabled and re-enabled), or the re-read metadata is invalid,
-   the entry is marked stale.
+5. `in` and `out` are stat'ed relative to the session directory descriptor as
+   owned Unix socket nodes, not symlinks. Neither is connected to or probed.
+6. `meta.json` is read again through the same directory descriptor; if
+   `instanceId`, `identity`, explicit labels or `animal` changed during
+   validation (for example the directory was disabled and re-enabled), or the
+   re-read metadata is invalid, the entry is marked stale.
+7. Before returning `present`, the runtime-root pathname and the entry name
+   under the checked root descriptor are checked to still refer to the opened
+   root and session directory inodes. A swap to an outside-root symlink or a
+   replacement directory makes the record stale.
 
 Validation failures produce `status: "stale"` and a `reason` such as a
 symlink/owner/type error, malformed or oversized metadata, missing metadata,
@@ -148,7 +158,11 @@ containing control, bidi or line-separator characters produce
 `identity: null`. Such a row cannot be revalidated as valid, including with a
 stringified form of the malformed value (`"{'bad': 'shape'}"` is never an
 identity), and interactive listing rejects the same shapes instead of
-coercing them.
+coercing them. `AgentSockets.resolve()` applies the same validation on every
+lookup path (directory, absolute path, name, session id and instance id) and
+`Session.identity`/`Session.instance_id` raise a protocol error for malformed
+metadata instead of silently using the legacy fallback; only an absent or
+`null` `instanceId` uses the legacy fallback.
 
 The local plugin's `meta.json` version remains `1`: `animal` is an additive
 nullable field, and older metadata without it yields `animal: null`. New

@@ -54,6 +54,11 @@ private:
     QString expandedDisplayedTitle(Konsole::Session *session, Konsole::SessionController *controller) const;
     void applyAnimalTabTitle(Konsole::Session *session, Konsole::SessionController *controller);
     void releaseAnimalTitle(Konsole::Session *session, bool restoreFormats, Konsole::SessionController *controller = nullptr);
+    void observeAnimalTitleSession(Konsole::Session *session);
+    void observeAnimalTitleController(Konsole::SessionController *controller);
+    void scheduleAnimalTitleCheck(Konsole::Session *session);
+    void checkAnimalTabTitle(Konsole::Session *session);
+    Konsole::SessionController *controllerForSession(Konsole::Session *session) const;
     void updateActions(Konsole::Session *session);
     QAction *ensureWindowToggleAction(Konsole::MainWindow *mainWindow);
     Konsole::SessionController *activeController(Konsole::MainWindow *mainWindow) const;
@@ -74,6 +79,10 @@ private:
     QHash<Konsole::Session *, QList<QPointer<QAction>>> _renameActions;
     QHash<Konsole::MainWindow *, QPointer<QAction>> _windowToggleActions;
     QSet<QString> _usedAnimalNames;
+    QSet<Konsole::Session *> _observedAnimalSessions;
+    QSet<Konsole::Session *> _pendingAnimalTitleChecks;
+    QSet<Konsole::SessionController *> _observedAnimalControllers;
+    bool _updatingAnimalTitle = false;
     struct AnimalTitle {
         QString animal;
         QString localFormat;

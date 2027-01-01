@@ -40,6 +40,22 @@ built against; see README.
 
 ### Fixed
 
+- PR #22 review follow-up: metadata-only inventory now opens the runtime root
+  and each session directory through no-follow directory descriptors, performs
+  fd-relative `meta.json`/socket stat and open (still never connecting to
+  `in`/`out`), and verifies the root and session pathnames still point to the
+  checked inodes before reporting `present`; swapped-in outside-root symlinks
+  or replacement directories are stale. `resolve()` and `Session.identity` now
+  enforce the same strict `instanceId` validation on every lookup path, with
+  absent/null still the legacy fallback (KPLS-60).
+- PR #22 review follow-up: `AgentSessionBridge` retains the intended
+  `animal` state when a metadata write fails and retries publication after a
+  recoverable write error instead of rolling back while the plugin allocation
+  changed. A live enabled tab renamed manually through the Konsole UI or D-Bus
+  now releases its animal allocation, restores only its own format, clears
+  `meta.json` `animal` while preserving the manual title, and avoids recursive
+  programmatic title updates; before-enable manual rename and
+  `AnimalTabTitles=false` regressions stay intact (KPLS-60).
 - Metadata-only inventory validation now rejects malformed `instanceId` values
   (objects, arrays, numbers, booleans, empty/whitespace-padded strings, overlong
   strings and control/bidi strings) as stale with `null` `instanceId`/`identity`

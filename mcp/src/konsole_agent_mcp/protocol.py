@@ -272,7 +272,7 @@ class Session:
 
     @property
     def instance_id(self) -> str | None:
-        return _valid_instance_id(self.meta.get("instanceId"))
+        return _meta_instance_id(self.meta)
 
     @property
     def started_at(self) -> str | None:
@@ -298,8 +298,9 @@ class Session:
         which still changes when the discovery directory is reused by a new
         Konsole process.
         """
-        if self.instance_id:
-            return self.instance_id
+        instance_id = self.instance_id
+        if instance_id is not None:
+            return instance_id
         pid = _meta_pid(self.meta)
         return f"legacy-pid:{pid if pid > 0 else -1}"
 
@@ -495,25 +496,92 @@ def _check_owner(path: Path) -> None:
         raise AgentSocketError("forbidden", f"{path} belongs to uid {info.st_uid}, not {os.getuid()}")
 
 
-def _check_directory(path: Path) -> None:
-    """Require an owned real directory without following a symlink."""
+def _same_inode(left: os.stat_result, right: os.stat_result) -> bool:
+    return left.st_dev == right.st_dev and left.st_ino == right.st_ino
+
+
+def _open_directory_nofollow(
+    path: Path | str,
+    *,
+    dir_fd: int | None = None,
+    label: Path | str | None = None,
+) -> tuple[int, os.stat_result]:
+    """Open an owned real directory without following a symlink.
+
+    Opening by fd and checking fstat() closes the pathname replacement window
+    for the root and each session directory; all later meta/socket operations
+    are relative to the returned fd.
+    """
+    display = path if label is None else label
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
     try:
-        info = path.lstat()
+        if dir_fd is None:
+            descriptor = os.open(path, flags)
+        else:
+            descriptor = os.open(path, flags, dir_fd=dir_fd)
     except OSError as error:
-        raise AgentSocketError("not-found", f"{path} is not accessible: {error.strerror or error}") from error
-    if stat.S_ISLNK(info.st_mode):
-        raise AgentSocketError("forbidden", f"{path} is a symlink")
-    if info.st_uid != os.getuid():
-        raise AgentSocketError("forbidden", f"{path} belongs to uid {info.st_uid}, not {os.getuid()}")
-    if not stat.S_ISDIR(info.st_mode):
-        raise AgentSocketError("protocol", f"{path} is not a directory")
-
-
-def _read_meta(directory: Path) -> dict[str, Any]:
-    meta_path = directory / "meta.json"
-    _check_owner(meta_path)
+        if error.errno == errno.ELOOP:
+            raise AgentSocketError("forbidden", f"{display} is a symlink") from error
+        if error.errno == errno.ENOTDIR:
+            raise AgentSocketError("protocol", f"{display} is not a directory") from error
+        raise AgentSocketError(
+            "not-found", f"{display} is not accessible: {error.strerror or error}"
+        ) from error
     try:
-        info = meta_path.lstat()
+        info = os.fstat(descriptor)
+        if not stat.S_ISDIR(info.st_mode):
+            raise AgentSocketError("protocol", f"{display} is not a directory")
+        if info.st_uid != os.getuid():
+            raise AgentSocketError(
+                "forbidden", f"{display} belongs to uid {info.st_uid}, not {os.getuid()}"
+            )
+    except BaseException:
+        os.close(descriptor)
+        raise
+    return descriptor, info
+
+
+def _path_matches_directory(path: Path, expected: os.stat_result) -> bool:
+    try:
+        current = os.stat(path, follow_symlinks=False)
+    except OSError:
+        return False
+    return (
+        stat.S_ISDIR(current.st_mode)
+        and current.st_uid == os.getuid()
+        and _same_inode(current, expected)
+    )
+
+
+def _dir_entry_matches(parent_fd: int, name: str, expected: os.stat_result) -> bool:
+    try:
+        current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    except OSError:
+        return False
+    return (
+        stat.S_ISDIR(current.st_mode)
+        and current.st_uid == os.getuid()
+        and _same_inode(current, expected)
+    )
+
+
+def _read_meta_at(directory_fd: int, directory: Path) -> dict[str, Any]:
+    """Read meta.json relative to an already-open session directory fd."""
+    meta_path = directory / "meta.json"
+    meta_name = "meta.json"
+    try:
+        info = os.stat(meta_name, dir_fd=directory_fd, follow_symlinks=False)
+        if stat.S_ISLNK(info.st_mode):
+            raise AgentSocketError("forbidden", f"{meta_path} is a symlink")
+        if info.st_uid != os.getuid():
+            raise AgentSocketError(
+                "forbidden", f"{meta_path} belongs to uid {info.st_uid}, not {os.getuid()}"
+            )
         if not stat.S_ISREG(info.st_mode):
             raise AgentSocketError("protocol", f"{meta_path} is not a regular file")
         if info.st_size > MAX_META_BYTES:
@@ -521,10 +589,14 @@ def _read_meta(directory: Path) -> dict[str, Any]:
                 "protocol", f"{meta_path} exceeds the {MAX_META_BYTES}-byte metadata limit"
             )
         # O_NONBLOCK prevents a regular meta.json swapped to a FIFO between
-        # lstat() and open() from blocking forever; fstat() then rejects it.
+        # stat() and open() from blocking forever; fstat() then rejects it.
         descriptor = os.open(
-            meta_path,
-            os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
+            meta_name,
+            os.O_RDONLY
+            | os.O_NOFOLLOW
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_CLOEXEC", 0),
+            dir_fd=directory_fd,
         )
         try:
             opened = os.fstat(descriptor)
@@ -542,7 +614,11 @@ def _read_meta(directory: Path) -> dict[str, Any]:
         finally:
             os.close(descriptor)
     except OSError as error:
-        raise AgentSocketError("not-found", f"{meta_path} is not accessible: {error.strerror or error}") from error
+        if error.errno == errno.ELOOP:
+            raise AgentSocketError("forbidden", f"{meta_path} is a symlink") from error
+        raise AgentSocketError(
+            "not-found", f"{meta_path} is not accessible: {error.strerror or error}"
+        ) from error
     if len(raw) > MAX_META_BYTES:
         raise AgentSocketError("protocol", f"{meta_path} exceeds the {MAX_META_BYTES}-byte metadata limit")
     try:
@@ -552,6 +628,14 @@ def _read_meta(directory: Path) -> dict[str, Any]:
     if not isinstance(meta, dict):
         raise AgentSocketError("protocol", f"{meta_path} is not a JSON object")
     return meta
+
+
+def _read_meta(directory: Path) -> dict[str, Any]:
+    directory_fd, _ = _open_directory_nofollow(directory, label=directory)
+    try:
+        return _read_meta_at(directory_fd, directory)
+    finally:
+        os.close(directory_fd)
 
 
 _MAX_PID = 2**31 - 1
@@ -640,6 +724,15 @@ def _socket_ok(path: Path) -> bool:
     return stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid()
 
 
+def _socket_ok_at(directory_fd: int, channel: str) -> bool:
+    """Stat a socket relative to an open session directory fd without connecting."""
+    try:
+        info = os.stat(channel, dir_fd=directory_fd, follow_symlinks=False)
+    except OSError:
+        return False
+    return stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid()
+
+
 class AgentSockets:
     """Discovery and terminal control for sessions of the current user."""
 
@@ -691,6 +784,7 @@ class AgentSockets:
         if not resolved.is_relative_to(root.resolve()):
             raise AgentSocketError("forbidden", f"session {name!r} escapes {root}")
         meta = _read_meta(directory)
+        _meta_instance_id(meta)
         for channel in ("in", "out"):
             path = directory / channel
             if not _socket_ok(path):
@@ -739,9 +833,9 @@ class AgentSockets:
                     if not entry.is_dir():
                         continue
                     meta = _read_meta(entry)
+                    instance_id = _meta_instance_id(meta)
                 except (AgentSocketError, OSError):
                     continue
-                instance_id = _valid_instance_id(meta.get("instanceId"))
                 if session in (
                     str(meta.get("id", "")),
                     str(meta.get("sessionId", "")),
@@ -776,6 +870,7 @@ class AgentSockets:
                 if not entry.is_dir():
                     continue
                 meta = _read_meta(entry)
+                _meta_instance_id(meta)
             except (AgentSocketError, OSError):
                 continue
             if _meta_pid(meta) != konsole_pid:
@@ -883,9 +978,13 @@ class AgentSockets:
                     # successor. Only report live when its identity and labels
                     # still match the record being returned.
                     current_meta = _read_meta(entry)
+                    current_instance_id, current_identity = _meta_identity(current_meta)
                     current_labels = _meta_labels(current_meta)
-                    current_identity = Session(name=entry.name, directory=entry, meta=current_meta).identity
-                    if current_identity != record["identity"] or current_labels != labels:
+                    if (
+                        current_instance_id != record["instanceId"]
+                        or current_identity != record["identity"]
+                        or current_labels != labels
+                    ):
                         raise AgentSocketError(
                             "stale",
                             "the session changed while its out socket was probed",
@@ -900,15 +999,24 @@ class AgentSockets:
             sessions.append(record)
         return sessions
 
-    def _metadata_only_record(self, entry: Path) -> dict[str, Any]:
+    def _metadata_only_record(
+        self,
+        entry: Path,
+        *,
+        root_fd: int | None = None,
+        root_info: os.stat_result | None = None,
+    ) -> dict[str, Any]:
         """Validate one discovery directory without opening in/out sockets.
 
         The returned record has a stable shape for both present and stale
-        entries. Presence is a metadata-only judgement: owner and file checks,
-        a bounded regular meta.json read, a live konsolePid and owned socket
-        nodes (``in`` and ``out``) without connecting to either socket.
+        entries. Presence is a metadata-only judgement: owner and file checks
+        through no-follow directory fds, a bounded regular meta.json read, a
+        live konsolePid and owned socket nodes (``in`` and ``out``) without
+        connecting to either socket. The directory path must still point to
+        the checked inode before the entry can be present.
         """
         path = os.path.abspath(entry)
+        entry_name = Path(path).name
         record: dict[str, Any] = {
             "session": entry.name,
             "path": path,
@@ -935,12 +1043,23 @@ class AgentSockets:
             "status": "stale",
             "reason": None,
         }
+        owns_root_fd = False
+        child_fd: int | None = None
         try:
-            _check_directory(entry)
             root_abs = Path(os.path.abspath(self.root))
-            if Path(path).parent != root_abs:
+            if (
+                Path(path).parent != root_abs
+                or entry_name.startswith(".")
+                or entry_name in ("", ".", "..")
+            ):
                 raise AgentSocketError("forbidden", "session path is outside the discovery root")
-            meta = _read_meta(entry)
+            if root_fd is None or root_info is None:
+                root_fd, root_info = _open_directory_nofollow(self.root, label=self.root)
+                owns_root_fd = True
+            child_fd, child_info = _open_directory_nofollow(
+                entry_name, dir_fd=root_fd, label=entry
+            )
+            meta = _read_meta_at(child_fd, entry)
             instance_id, identity = _meta_identity(meta)
             labels = _meta_labels(meta)
             session = Session(name=entry.name, directory=entry, meta=meta)
@@ -973,11 +1092,12 @@ class AgentSockets:
             if not _pid_alive(record["konsolePid"]):
                 raise AgentSocketError("stale", "the Konsole process is not running")
             for channel in ("in", "out"):
-                if not _socket_ok(entry / channel):
+                if not _socket_ok_at(child_fd, channel):
                     raise AgentSocketError("stale", f"the {channel} socket is missing")
             # A directory can be disabled and re-enabled while metadata is
-            # being validated. Re-read only metadata; never open the sockets.
-            current_meta = _read_meta(entry)
+            # being validated. Re-read only metadata through the same fd;
+            # never open the sockets.
+            current_meta = _read_meta_at(child_fd, entry)
             current_instance_id, current_identity = _meta_identity(current_meta)
             current_session = Session(name=entry.name, directory=entry, meta=current_meta)
             current_labels = _meta_labels(current_meta)
@@ -988,11 +1108,23 @@ class AgentSockets:
                 or current_session.animal != record["animal"]
             ):
                 raise AgentSocketError("stale", "the session changed while inventory was read")
+            # Verify the checked pathnames still resolve to the opened dirs.
+            if not _path_matches_directory(self.root, root_info):
+                raise AgentSocketError("stale", "the runtime root changed while inventory was read")
+            if not _dir_entry_matches(root_fd, entry_name, child_info):
+                raise AgentSocketError(
+                    "stale", "the session directory changed while inventory was read"
+                )
             record["status"] = "present"
             record["reason"] = None
         except AgentSocketError as error:
             record["status"] = "stale"
             record["reason"] = error.message
+        finally:
+            if child_fd is not None:
+                os.close(child_fd)
+            if owns_root_fd and root_fd is not None:
+                os.close(root_fd)
         return record
 
     def inventory(self) -> dict[str, Any]:
@@ -1004,9 +1136,48 @@ class AgentSockets:
         labels (null when unknown), always-null model, stable identity and a
         ``present``/``stale`` status with a reason.
         """
-        if self.root.exists():
-            _check_directory(self.root)
-        records = [self._metadata_only_record(entry) for entry in self._entries()]
+        root_fd: int | None = None
+        root_info: os.stat_result | None = None
+        try:
+            root_lstat = self.root.lstat()
+        except FileNotFoundError:
+            root_lstat = None
+        except OSError as error:
+            raise AgentSocketError(
+                "not-found", f"{self.root} is not accessible: {error.strerror or error}"
+            ) from error
+        if root_lstat is not None:
+            if stat.S_ISLNK(root_lstat.st_mode):
+                raise AgentSocketError("forbidden", f"{self.root} is a symlink")
+            try:
+                root_fd, root_info = _open_directory_nofollow(self.root, label=self.root)
+            except AgentSocketError as error:
+                if error.code != "not-found":
+                    raise
+                root_fd = None
+                root_info = None
+        records: list[dict[str, Any]] = []
+        try:
+            if root_fd is not None:
+                try:
+                    names = os.listdir(root_fd)
+                except OSError as error:
+                    raise AgentSocketError(
+                        "not-found", f"cannot list {self.root}: {error.strerror or error}"
+                    ) from error
+                root_abs = Path(os.path.abspath(self.root))
+                for name in sorted(
+                    (name for name in names if not name.startswith(".")),
+                    key=_natural_key,
+                ):
+                    records.append(
+                        self._metadata_only_record(
+                            root_abs / name, root_fd=root_fd, root_info=root_info
+                        )
+                    )
+        finally:
+            if root_fd is not None:
+                os.close(root_fd)
         return {
             "inventoryVersion": INVENTORY_VERSION,
             "generatedAt": _inventory_timestamp(),
@@ -1035,9 +1206,18 @@ class AgentSockets:
             or candidate.name in ("", ".", "..")
         ):
             raise AgentSocketError("forbidden", f"{path!r} is not an exact session directory path under {self.root}")
-        if self.root.exists():
-            _check_directory(self.root)
-        record = self._metadata_only_record(candidate)
+        root_fd: int | None = None
+        root_info: os.stat_result | None = None
+        try:
+            root_fd, root_info = _open_directory_nofollow(self.root, label=self.root)
+        except AgentSocketError as error:
+            if error.code != "not-found":
+                raise
+        try:
+            record = self._metadata_only_record(candidate, root_fd=root_fd, root_info=root_info)
+        finally:
+            if root_fd is not None:
+                os.close(root_fd)
         identity_matches = record["identity"] == expected_identity
         if record["status"] == "present" and not identity_matches:
             record = {

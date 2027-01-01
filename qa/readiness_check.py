@@ -362,6 +362,145 @@ def animal_displayed(root, service, window_id):
     print(f"READINESS QA animal displayed title OK: {displayed!r} caption={caption!r}")
 
 
+def _read_meta(root):
+    with open(os.path.join(root, "meta.json")) as meta_file:
+        return json.load(meta_file)
+
+
+def _session_title(service, session_id):
+    return subprocess.check_output(
+        ["qdbus6", service, f"/Sessions/{session_id}", "org.kde.konsole.Session.title", "1"],
+        text=True,
+    ).strip()
+
+
+def _assert_no_animal_prefix(title):
+    assert not any(title.startswith(animal + " — ") for animal in ANIMALS), title
+
+
+def wait_displayed_title(service, session_id, marker):
+    deadline = time.monotonic() + 5
+    title = ""
+    while time.monotonic() < deadline:
+        title = _session_title(service, session_id)
+        if marker in title:
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError(f"displayed title did not become {marker!r}: {title!r}")
+    _assert_no_animal_prefix(title)
+    print(f"READINESS QA manual displayed title OK: {title!r}")
+    return title
+
+
+def wait_meta_rename(root, marker, expected_animal):
+    deadline = time.monotonic() + 8
+    meta = {}
+    while time.monotonic() < deadline:
+        try:
+            meta = _read_meta(root)
+        except (FileNotFoundError, json.JSONDecodeError):
+            time.sleep(0.05)
+            continue
+        animal_ok = meta.get("animal") is None if expected_animal == "none" else meta.get("animal") in ANIMALS
+        title = meta.get("title", "")
+        if animal_ok and marker in title:
+            _assert_no_animal_prefix(title)
+            print(
+                f"READINESS QA manual meta rename OK: title={title!r} animal={meta.get('animal')!r}"
+            )
+            return meta
+        time.sleep(0.05)
+    raise AssertionError(
+        f"manual meta rename {marker!r} animal={expected_animal!r} not reached: {meta!r}"
+    )
+
+
+def check_meta_rename_failed(root, old_animal, marker):
+    meta = _read_meta(root)
+    assert meta.get("animal") == old_animal, meta
+    assert marker not in meta.get("title", ""), meta
+    print(f"READINESS QA read-only meta write failure retained old file OK: {meta.get('title')!r}")
+
+
+def _finish_dbus_manual_rename(root, service, session_id, marker, old_animal, method):
+    meta = wait_meta_rename(root, marker, "none")
+    displayed = wait_displayed_title(service, session_id, marker)
+    # Trigger unrelated metadata updates; the released animal must not return
+    # and the manual title must remain intact.
+    stream = StreamClient(root)
+    try:
+        stream.command("true")
+    finally:
+        stream.close()
+    time.sleep(0.3)
+    meta_after = _read_meta(root)
+    displayed_after = _session_title(service, session_id)
+    assert meta_after.get("animal") is None, meta_after
+    assert marker in meta_after.get("title", ""), meta_after
+    _assert_no_animal_prefix(meta_after.get("title", ""))
+    assert marker in displayed_after, displayed_after
+    _assert_no_animal_prefix(displayed_after)
+    print(
+        f"READINESS QA live DBus manual rename({method}) released animal OK: "
+        f"old={old_animal!r} title={displayed_after!r} meta_title={meta_after.get('title')!r}"
+    )
+
+
+def animal_rename_dbus(root, service, session_id, marker):
+    meta = _read_meta(root)
+    old_animal = meta.get("animal")
+    assert old_animal in ANIMALS, meta
+    subprocess.run(
+        ["qdbus6", service, f"/Sessions/{session_id}", "org.kde.konsole.Session.setTitle", "1", marker],
+        check=True,
+    )
+    _finish_dbus_manual_rename(root, service, session_id, marker, old_animal, "setTitle")
+
+
+def animal_rename_dbus_format(root, service, session_id, marker):
+    meta = _read_meta(root)
+    old_animal = meta.get("animal")
+    assert old_animal in ANIMALS, meta
+    subprocess.run(
+        [
+            "qdbus6",
+            service,
+            f"/Sessions/{session_id}",
+            "org.kde.konsole.Session.setTabTitleFormat",
+            "0",
+            marker,
+        ],
+        check=True,
+    )
+    _finish_dbus_manual_rename(root, service, session_id, marker, old_animal, "setTabTitleFormat")
+
+
+def before_enable_manual_title(root, service, session_id, marker):
+    deadline = time.monotonic() + 5
+    meta = {}
+    while time.monotonic() < deadline:
+        try:
+            meta = _read_meta(root)
+        except (FileNotFoundError, json.JSONDecodeError):
+            time.sleep(0.05)
+            continue
+        if marker in meta.get("title", ""):
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError(f"pre-enable manual title not in meta: {meta!r}")
+    assert meta.get("animal") is None, meta
+    _assert_no_animal_prefix(meta.get("title", ""))
+    displayed = _session_title(service, session_id)
+    assert marker in displayed, displayed
+    _assert_no_animal_prefix(displayed)
+    print(
+        f"READINESS QA before-enable manual title left alone OK: displayed={displayed!r} "
+        f"meta_title={meta.get('title')!r} animal={meta.get('animal')!r}"
+    )
+
+
 def main():
     mode = sys.argv[1]
     if mode == "scroll-isolation":
@@ -380,6 +519,18 @@ def main():
         animal_displayed(sys.argv[2], sys.argv[3], sys.argv[4])
     elif mode == "meta-watch":
         meta_watch(sys.argv[2], sys.argv[3], sys.argv[4])
+    elif mode == "wait-displayed-title":
+        wait_displayed_title(sys.argv[2], sys.argv[3], sys.argv[4])
+    elif mode == "wait-meta-rename":
+        wait_meta_rename(sys.argv[2], sys.argv[3], sys.argv[4])
+    elif mode == "check-meta-rename-failed":
+        check_meta_rename_failed(sys.argv[2], sys.argv[3], sys.argv[4])
+    elif mode == "animal-rename-dbus":
+        animal_rename_dbus(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5])
+    elif mode == "animal-rename-dbus-format":
+        animal_rename_dbus_format(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5])
+    elif mode == "before-enable-manual-title":
+        before_enable_manual_title(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5])
     else:
         raise SystemExit(f"unknown mode {mode}")
 

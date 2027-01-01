@@ -694,6 +694,7 @@ void AgentSessionBridge::updateMetadata()
     QString error;
     if (!writeMetadata(&error)) {
         qCWarning(agentSessionBridgeLog) << error;
+        scheduleMetadataUpdate();
     }
 }
 
@@ -703,15 +704,17 @@ void AgentSessionBridge::setAnimalName(const QString &animalName)
     if (_animalName == normalized) {
         return;
     }
-    const QString previous = _animalName;
+    // Keep the intended plugin state even if this write fails: the animal
+    // allocation already changed. A later metadata write or the retry timer
+    // publishes the retained value once the filesystem recovers.
     _animalName = normalized;
     if (!_started) {
         return;
     }
     QString error;
     if (!writeMetadata(&error)) {
-        _animalName = previous;
         qCWarning(agentSessionBridgeLog) << error;
+        scheduleMetadataUpdate();
     }
 }
 
