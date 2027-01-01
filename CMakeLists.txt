@@ -220,7 +220,12 @@ install(FILES
 install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/agent-quickstart.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/arch.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/session-inventory.md"
     DESTINATION "${KDE_INSTALL_DATADIR}/doc/konsole-plugin-socket/docs"
+)
+install(FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/session-inventory.json"
+    DESTINATION "${KDE_INSTALL_DATADIR}/doc/konsole-plugin-socket/docs/examples"
 )
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/icons/hicolor"
     DESTINATION "${KDE_INSTALL_DATADIR}/konsole-plugin-socket/icons"

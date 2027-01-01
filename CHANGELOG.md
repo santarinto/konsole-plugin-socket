@@ -9,6 +9,35 @@ built against; see README.
 
 ## [Unreleased]
 
+### Added
+
+- Read-only metadata-only session inventory contract for external consumers:
+  `AgentSockets.inventory()` and `konsole-agent-discover inventory` return a
+  versioned JSON envelope (`inventoryVersion`, UTC `generatedAt`,
+  `availabilityBasis: "metadata-only"`) with validated absolute session
+  `path`, stable `identity`, nullable structured `animal`, explicit nullable
+  `project`/`role`/`agent` labels (unknown values are `null`), `model` always
+  `null`, existing metadata and `present`/`stale` status with a reason. It
+  never opens `in`/`out`, never reads terminal contents, validates ownership,
+  file types, symlinks, metadata size/JSON, live Konsole pid and socket nodes,
+  and detects metadata identity changes during a read.
+  `revalidate --path ... --identity ...` / `revalidate_path()` rechecks a path
+  and expected lifetime identity immediately before copying or reuse, rejecting replaced or reused
+  directories (KPLS-60).
+- Plugin `meta.json` now includes an additive nullable `animal` field carrying
+  the plugin-allocated animal label from tab-title state; it is `null` when
+  animal titles are off, a tab was renamed manually, the allocation was
+  released, or metadata is legacy/invalid. Metadata `version` stays `1`.
+  Existing `list_sessions` / CLI `list` output adds `path` and `animal`
+  without renaming fields, and `resolve` adds `animal`; metadata reads are
+  bounded to 1 MiB (KPLS-60).
+- Contract documentation and machine-readable example in
+  `docs/session-inventory.md` and `docs/examples/session-inventory.json`, with
+  unit fixtures for animal on/off/manual-rename/legacy, invalid/missing/
+  oversized metadata, dead/stale/reused instances, ownership/type/symlink
+  errors and zero socket connections; isolated Xvfb QA covers live animal
+  metadata and the inventory/revalidate CLI (KPLS-60).
+
 ### Fixed
 
 - MCP server: `create_session` now reaches the session bus even when the

@@ -534,6 +534,9 @@ void AgentSocketsPlugin::applyAnimalTabTitle(Konsole::Session *session, Konsole:
         const bool remoteOurs = session->tabTitleFormat(Konsole::Session::RemoteTabTitle)
             == AgentProtocol::animalTitleFormat(applied.remoteFormat, applied.animal);
         if (localOurs && remoteOurs) {
+            if (auto *bridge = _bridges.value(session)) {
+                bridge->setAnimalName(applied.animal);
+            }
             session->setTitle(Konsole::Session::DisplayedTitleRole, expandedDisplayedTitle(session, controller));
         } else {
             if (localOurs) {
@@ -566,6 +569,9 @@ void AgentSocketsPlugin::applyAnimalTabTitle(Konsole::Session *session, Konsole:
     state.remoteFormat = session->tabTitleFormat(Konsole::Session::RemoteTabTitle);
     _usedAnimalNames.insert(animal);
     _animalTitles.insert(session, state);
+    if (auto *bridge = _bridges.value(session)) {
+        bridge->setAnimalName(animal);
+    }
     // Own cleanup hook (also for sessions enabled without any controller action,
     // e.g. via D-Bus): freeing on destruction never dereferences the session.
     connect(session, &QObject::destroyed, this, [this, session](QObject *) { releaseAnimalTitle(session, false); });
@@ -590,6 +596,9 @@ void AgentSocketsPlugin::releaseAnimalTitle(Konsole::Session *session, bool rest
     const AnimalTitle state = it.value();
     _animalTitles.erase(it);
     _usedAnimalNames.remove(state.animal);
+    if (auto *bridge = _bridges.value(session)) {
+        bridge->setAnimalName(QString());
+    }
     if (!restoreFormats) {
         return;
     }

@@ -50,7 +50,7 @@ python3 -m venv .venv-mcp
 
 Tools:
 
-- `list_sessions(project=None, role=None, agent=None)` - walks `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` and returns the discovery directory, session id, `instanceId`, `startedAt`, the human-readable `name`, explicit `labels`, title, cwd, terminal size, `windowId` and whether the `out` socket answers (`live`); stale directories are marked with a reason. Optional `project`, `role` and `agent` filters match explicit labels from `meta.json` (trimmed exact match, all given filters must agree). Filtering does not inspect screen text or history (liveness probing still discards the initial `out` snapshot frame, as before); metadata without labels never matches a filter. Duplicate live matches are returned as separate entries and nothing is chosen automatically; disabled tabs are never listed or enabled by discovery.
+- `list_sessions(project=None, role=None, agent=None)` - walks `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json` and returns the discovery directory, absolute `path`, session id, `instanceId`, `startedAt`, the human-readable `name`, explicit `labels`, nullable `animal`, title, cwd, terminal size, `windowId` and whether the `out` socket answers (`live`); stale directories are marked with a reason. `path` and `animal` are additive fields; existing fields are unchanged. Optional `project`, `role` and `agent` filters match explicit labels from `meta.json` (trimmed exact match, all given filters must agree). Filtering does not inspect screen text or history (liveness probing still discards the initial `out` snapshot frame, as before); metadata without labels never matches a filter. Duplicate live matches are returned as separate entries and nothing is chosen automatically; disabled tabs are never listed or enabled by discovery. For a read-only metadata-only listing that never connects to a socket, use the inventory contract below instead.
 - `create_session(session, cwd, command="", profile="")` - creates a tab in the parent session's Konsole window through D-Bus, enables Agent sockets and waits for discovery. The optional command is submitted through the new `in` socket after it is ready; `commandSent` does not mean completion. Returns `sessionId`, `instanceId`, the discovery session/path, name and cwd. Requires `qdbus6` and a numeric `windowId` in the parent `meta.json`; a missing or malformed id is rejected before D-Bus instead of assuming `/Windows/1`. The absolute cwd must already exist. `qdbus6` inherits the server environment; when `DBUS_SESSION_BUS_ADDRESS` is unset it defaults to `unix:path=$XDG_RUNTIME_DIR/bus` (or `/run/user/<uid>/bus`).
 - `read_screen(session)` - reads the current `snapshot` from `out`. `bracketedPaste` comes from that snapshot when the plugin sends it, and from `meta.json` otherwise. Protocol docs and input hints still come from `meta.json`; `list_sessions` exposes the same discovery metadata.
 - `send_text(session, text, enter=false)` - types text through `in` as one frame, multi-line text included (see [Text input](protocol.md#text-input)). When the terminal application enabled bracketed paste, non-empty text (single-line included) is delivered as one bracketed paste; without it, single-line text is typed directly and multiline text is refused with `paste-unavailable`. Control characters are rejected; a trailing newline is content, and `enter=true` submits. With a plugin advertising atomic submit (`{submit:true}` in its meta hints) the Enter rides inside the same text frame as one unit; older plugins get the text frame followed by a separate `enter` key event. Advertised `ok`/`id` acknowledgements are used when available, with a snapshot-barrier fallback for older plugins.
@@ -81,7 +81,7 @@ uv run --project /absolute/path/to/konsole-plugin-socket/mcp \
 
 `resolve` requires at least one of `--project`, `--role` or `--agent`, returns
 one live session object (with `name`, `session`, `instanceId`, `live`,
-`labels`, `path`) only when the match is unique, and exits non-zero with
+`labels`, `animal`, `path`) only when the match is unique, and exits non-zero with
 `ambiguous-session` and a `candidates` list when several live tabs match. The
 CLI is one-shot and does not remember previous choices between invocations. Use
 the returned `instanceId` when an operation must target that exact
@@ -98,6 +98,41 @@ existing MCP session operations keep the same guard for a remembered `name` or
 `instanceId`. `list_sessions` remains a pure listing and never picks one match.
 Labels in `meta.json` are documented in
 [Socket protocol](protocol.md#explicit-discovery-labels).
+
+## Read-only session inventory
+
+External consumers such as a Plasma status tray or dashboard can read a
+metadata-only inventory without connecting to `in` or `out` or reading terminal
+contents:
+
+```sh
+konsole-agent-discover inventory
+konsole-agent-discover revalidate --path "$PATH" --identity "$IDENTITY"
+```
+
+`inventory` returns `inventoryVersion: 1`, a UTC `generatedAt`,
+`availabilityBasis: "metadata-only"` and a `sessions` array. Each row has a stable shape with
+`session`, validated absolute `path`, `id`, `sessionId`, `instanceId`, stable
+`identity`, `startedAt`, `name`, `title`, nullable structured `animal`,
+explicit nullable `project`/`role`/`agent` (unknown values are `null`, never
+inferred), `model` always `null`, `labels`, existing metadata fields, and
+`status` (`present`/`stale`) with a `reason`. `present` is a metadata-only
+judgement (owned regular metadata within the 1 MiB limit, live `konsolePid`,
+owned `in`/`out` socket nodes, no symlinks, stable identity/labels/animal);
+it does not connect to or probe the sockets. The contract deliberately reports
+no model, busy state or context usage. `list_sessions` remains the interactive
+listing and still probes `out` for `live`; its `path` and `animal` fields are
+additive.
+
+Before copying a path or reusing one from earlier, run `revalidate` with the
+row's `path` and `identity`: it performs the same metadata-only checks,
+compares the live identity (a reused/replaced directory yields `valid: false`
+and `identityMatches: false`), and exits `0` only for a valid present session
+(or `1` for stale/mismatched/error JSON). The path must be the exact absolute
+path returned by `inventory`. The CLI and `AgentSockets.inventory()` /
+`AgentSockets.revalidate_path()` return the same contract. Full field and
+revalidation documentation is in
+[Read-only session inventory contract](session-inventory.md).
 
 The server only opens sessions of the current uid under the runtime root and validates that no path escapes it. It creates tabs only when `create_session` is explicitly called, always in the parent session's window and with Agent sockets enabled. Responses are capped (200 000 characters, 2 000 lines) and marked when truncated. A transient `busy` while the plugin processes the previous connection's disconnect is retried for up to 500 ms; an actual concurrent writer is still refused.
 

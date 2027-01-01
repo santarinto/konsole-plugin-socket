@@ -31,6 +31,16 @@ def _parser() -> argparse.ArgumentParser:
         help="resolve labels to exactly one live session as JSON; ambiguous matches are errors",
     )
     _label_arguments(resolve_parser)
+    subparsers.add_parser(
+        "inventory",
+        help="read-only metadata-only inventory contract (no socket connections or terminal reads)",
+    )
+    revalidate_parser = subparsers.add_parser(
+        "revalidate",
+        help="revalidate one absolute inventory path and its expected identity without sockets",
+    )
+    revalidate_parser.add_argument("--path", required=True, help="absolute session directory path from inventory")
+    revalidate_parser.add_argument("--identity", required=True, help="expected identity from the inventory row")
     return parser
 
 
@@ -49,6 +59,7 @@ def _summary(target: Any) -> dict[str, Any]:
         "identity": target.identity,
         "live": True,
         "labels": target.labels,
+        "animal": target.animal,
         "path": str(target.directory),
         "title": target.title,
         "cwd": target.cwd,
@@ -61,6 +72,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "list":
             result: Any = client.list_sessions(project=args.project, role=args.role, agent=args.agent)
+        elif args.command == "inventory":
+            result = client.inventory()
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        elif args.command == "revalidate":
+            result = client.revalidate_path(args.path, args.identity)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result.get("valid") else 1
         else:
             try:
                 result = _summary(

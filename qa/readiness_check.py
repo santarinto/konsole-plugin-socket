@@ -194,6 +194,8 @@ def meta_watch(root, window_id, service):
         assert document["reserved"] == ["err"], document
         assert document["framing"] == "ndjson", document
         assert isinstance(document["bracketedPaste"], bool), document
+        assert "animal" in document, document
+        assert document["animal"] is None or document["animal"] in ANIMALS, document
         assert isinstance(document["windowId"], int) and document["windowId"] > 0, document
         docs = document["docs"]
         assert os.path.isabs(docs["readme"]) and os.path.isfile(docs["readme"]), docs
@@ -271,6 +273,13 @@ def _meta_title(root):
         return json.load(meta_file).get("title", "")
 
 
+def _meta_animal(root):
+    with open(root + "/meta.json") as meta_file:
+        meta = json.load(meta_file)
+    assert "animal" in meta, meta
+    return meta["animal"]
+
+
 def _animal_token(title):
     return title.split(" — ")[0] if " — " in title else ""
 
@@ -279,32 +288,47 @@ def animal_title(root, mode, other=None):
     deadline = time.monotonic() + 5
     title = ""
     token = ""
+    meta_animal = None
     other_title = ""
     other_token = ""
+    other_animal = None
     while time.monotonic() < deadline:
         title = _meta_title(root)
         token = _animal_token(title)
+        meta_animal = _meta_animal(root)
         if mode == "pair":
             other_title = _meta_title(other)
             other_token = _animal_token(other_title)
-            if token in ANIMALS and other_token in ANIMALS:
+            other_animal = _meta_animal(other)
+            if (
+                token in ANIMALS
+                and other_token in ANIMALS
+                and meta_animal == token
+                and other_animal == other_token
+            ):
                 break
-        elif mode == "on" and token in ANIMALS:
+        elif mode == "on" and token in ANIMALS and meta_animal == token:
             break
-        elif mode == "off" and title and token not in ANIMALS:
+        elif mode == "off" and title and token not in ANIMALS and meta_animal is None:
             break
         time.sleep(0.1)
     else:
-        raise AssertionError(f"animal title mode={mode} not reached, meta title={title!r} other={other_title!r}")
+        raise AssertionError(
+            f"animal title mode={mode} not reached, meta title={title!r} animal={meta_animal!r} "
+            f"other={other_title!r} other_animal={other_animal!r}"
+        )
     if mode == "pair":
         assert token != other_token, (title, other_title)
-        print(f"READINESS QA animal tab titles unique OK: {title!r} vs {other_title!r}")
+        assert meta_animal == token and other_animal == other_token, (meta_animal, other_animal)
+        print(f"READINESS QA animal tab titles unique OK: {title!r} vs {other_title!r} animal={meta_animal!r}/{other_animal!r}")
         return
     if mode == "on":
         assert title.startswith(token + " — "), title
+        assert meta_animal == token, meta_animal
     else:
+        assert meta_animal is None, meta_animal
         assert not any(title.startswith(animal + " — ") for animal in ANIMALS), title
-    print(f"READINESS QA animal tab title mode={mode} OK: {title!r}")
+    print(f"READINESS QA animal tab title mode={mode} OK: {title!r} animal={meta_animal!r}")
 
 
 def animal_displayed(root, service, window_id):

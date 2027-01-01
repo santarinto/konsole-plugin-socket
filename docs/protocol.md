@@ -41,7 +41,11 @@ On Unix, Qt's `QLocalServer::UserAccessOption` briefly creates a hidden `.XXXXXX
 
 **Compatibility.** Only the discovery directory name changed. Inside it, `in`, `out` and `meta.json` keep their fixed names, so a client that already discovered a directory opens `<dir>/in` and `<dir>/out` unchanged; the socket frames and `meta.json` version are unchanged and no metadata fields were renamed or removed. Clients must discover directories (for example `$XDG_RUNTIME_DIR/konsole-agent/*/meta.json`) or use `list_sessions`; the directory name is a readable path, not a durable identity. Legacy directories named with a bare session id or `<konsolePid>-<sessionId>` are still discovered and read. The MCP server resolves the directory name, full path, session id, `instanceId` and human-readable `name` as before, and `create_session` locates the new tab by its metadata instead of constructing `<konsolePid>-<sessionId>`; upgrade the MCP server together with the plugin, because an older MCP server's `create_session` still waits for the old `<konsolePid>-<sessionId>` directory.
 
-`meta.json` is self-describing: `framing` is `ndjson`, `docs` contains absolute local paths to this README and the quickstart plus their GitHub URLs, and `in.frames` lists `text`, `key`, `snapshot` and `lines`. `in.hints` summarizes separate Enter frames, atomic text+submit frames, one-frame bracketed paste, opt-in acknowledgements and error frames. `bracketedPaste` is refreshed with the other dynamic metadata. The metadata `version` remains `1` because these fields and the protocol additions below are backward-compatible.
+`meta.json` is self-describing: `framing` is `ndjson`, `docs` contains absolute local paths to this README and the quickstart plus their GitHub URLs, and `in.frames` lists `text`, `key`, `snapshot` and `lines`. `in.hints` summarizes separate Enter frames, atomic text+submit frames, one-frame bracketed paste, opt-in acknowledgements and error frames. `bracketedPaste` is refreshed with the other dynamic metadata. Newer metadata also adds optional fields such as `labels` and the nullable `animal` label described below. The metadata `version` remains `1` because these fields and the protocol additions below are additive and backward-compatible.
+
+### Read-only session inventory
+
+For external read-only consumers such as a status tray applet or dashboard, `AgentSockets.inventory()` and `konsole-agent-discover inventory` return a versioned metadata-only JSON contract that never opens `in` or `out` and never reads terminal contents. Each row carries the validated absolute `path`, stable `identity`, nullable structured `animal`, explicit nullable `project`/`role`/`agent` labels (unknown values are `null`, never inferred), `model: null` (the plugin has no model metadata), and `status` (`present` or `stale`) with a `reason`. Before copying or reusing a path, call `revalidate` with its expected identity; a reused directory fails identity comparison. See [Read-only session inventory contract](session-inventory.md).
 
 ### Session names
 
@@ -84,16 +88,22 @@ labels. Old metadata without `labels` remains valid and simply has no labels;
 the metadata `version` stays `1` and older clients ignore the new field.
 Discovery never enables a tab that has Agent sockets disabled.
 
+The read-only inventory contract exposes these as top-level nullable `project`,
+`role` and `agent` fields (`null` when unknown) alongside the `labels` object,
+so a consumer does not need to guess which labels are absent. It never infers
+labels from cwd, title, process or screen. The inventory `model` field is
+always `null`; the plugin does not record a model identity.
+
 ### Animal tab titles
 
-By default the plugin also prepends a short English animal name to the tab title format of every enabled session (`fox`, `owl`, `lynx`, …), so a person can tell tabs apart at a glance: the default format `%d : %n` becomes e.g. `fox — %d : %n`. The name is allocated when the sockets are enabled, stays stable while they are enabled, and is unique among currently enabled sessions in this Konsole process. It is display-only: the `name`, ids and socket paths in `meta.json` are unchanged, and the window title follows the active tab title as usual. Turning Agent sockets off for a tab restores its previous title format, unless the user renamed the tab meanwhile; a tab renamed manually before enabling is left alone. Opt out in `konsolerc`:
+By default the plugin also prepends a short English animal name to the tab title format of every enabled session (`fox`, `owl`, `lynx`, …), so a person can tell tabs apart at a glance: the default format `%d : %n` becomes e.g. `fox — %d : %n`. The name is allocated when the sockets are enabled, stays stable while they are enabled, and is unique among currently enabled sessions in this Konsole process. The title prefix remains display-only for `name`, ids and socket paths, while `meta.json` records the plugin-allocated label in an additive nullable `animal` field (`"animal": "fox"` or `null`). `animal` is `null` when no animal label was allocated for that enabled-socket lifetime: opt-out, a tab renamed manually before allocation or an allocation released after a manual rename, legacy metadata without the field, or invalid metadata. Consumers must read `animal` from metadata rather than parsing `title`. The window title follows the active tab title as usual. Turning Agent sockets off for a tab restores its previous title format, unless the user renamed the tab meanwhile; a tab renamed manually before enabling is left alone. Opt out in `konsolerc`:
 
 ```ini
 [AgentSockets]
 AnimalTabTitles=false
 ```
 
-The setting is read when a session's sockets are enabled; disabling it stops new titles from being applied but does not rename tabs already titled — turn Agent sockets off for a tab to restore its previous format.
+The setting is read when a session's sockets are enabled; disabling it stops new titles from being applied but does not rename tabs already titled — turn Agent sockets off for a tab to restore its previous format. Sessions enabled with the setting off have `"animal": null` in `meta.json` and in the inventory contract.
 
 ### Agent tab icons
 

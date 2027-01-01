@@ -41,6 +41,9 @@ public:
     void stop();
     void updateController(Konsole::SessionController *controller);
     void updateMetadata();
+    /// Structured animal label allocated by the plugin for this socket lifetime;
+    /// an empty string writes JSON null.
+    void setAnimalName(const QString &animalName);
     /// Sets a user-chosen name (slugified, made unique among live sessions).
     /// On failure the previous name is kept and ``error`` explains why.
     bool renameSession(const QString &name, QString *error);
@@ -87,6 +90,7 @@ private:
     QString _instanceId;
     QString _startedAt;
     QString _sessionName;
+    QString _animalName;
     QJsonObject _labels;
     QLocalServer _inServer;
     QLocalServer _outServer;

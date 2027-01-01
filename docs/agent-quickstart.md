@@ -74,6 +74,23 @@ instance; the CLI is one-shot, so use the returned `instanceId` when addressing
 that exact socket lifetime. See
 [Explicit discovery labels](https://github.com/santarinto/konsole-plugin-socket/blob/main/docs/protocol.md#explicit-discovery-labels).
 
+To list all enabled sessions without connecting to sockets or reading terminal
+contents (for example from a tray applet), use the read-only inventory:
+
+```sh
+konsole-agent-discover inventory
+konsole-agent-discover revalidate --path "$PATH" --identity "$IDENTITY"
+```
+
+It returns an `inventoryVersion: 1` envelope with each session's validated
+absolute `path`, stable `identity`, nullable `animal`, explicit nullable
+`project`/`role`/`agent` labels (`null` when unknown) and `present`/`stale`
+status with a reason; `model` is always `null` and no busy/context state is
+invented. Revalidate a path and identity immediately before copying or
+reusing it. See [Read-only session inventory contract](session-inventory.md).
+The plugin also writes the additive nullable `animal` field in `meta.json`;
+read it from metadata instead of parsing the title.
+
 ## socat
 
 Read the initial visible snapshot (one NDJSON frame):

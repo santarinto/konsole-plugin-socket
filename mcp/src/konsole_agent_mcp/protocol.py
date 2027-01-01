@@ -22,11 +22,15 @@ import subprocess
 import time
 import unicodedata
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
 MAX_FRAME_SIZE = 8 * 1024 * 1024
+MAX_META_BYTES = 1024 * 1024
 MAX_RESPONSE_CHARS = 200_000
+INVENTORY_VERSION = 1
+INVENTORY_AVAILABILITY_BASIS = "metadata-only"
 MAX_LINES = 2_000
 MAX_COMMAND_TIMEOUT = 600.0
 CONNECT_TIMEOUT = 2.0
@@ -144,6 +148,19 @@ def _normalize_label(value: Any) -> str | None:
     return text
 
 
+def _inventory_timestamp() -> str:
+    """UTC ISO-8601 timestamp for one inventory snapshot."""
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _meta_animal(meta: dict[str, Any]) -> str | None:
+    """Nullable structured animal label; legacy/absent/invalid metadata yields None."""
+    raw = meta.get("animal")
+    if raw is None:
+        return None
+    return _normalize_label(raw)
+
+
 def _meta_labels(meta: dict[str, Any]) -> dict[str, str]:
     raw = meta.get("labels")
     if not isinstance(raw, dict):
@@ -234,6 +251,11 @@ class Session:
         """Human-readable session name from the plugin (``name`` in meta.json)."""
         value = self.meta.get("name")
         return str(value) if value else None
+
+    @property
+    def animal(self) -> str | None:
+        """Structured animal label from the plugin, or None when unknown/absent."""
+        return _meta_animal(self.meta)
 
     @property
     def identity(self) -> str:
@@ -439,6 +461,20 @@ def _check_owner(path: Path) -> None:
         raise AgentSocketError("forbidden", f"{path} belongs to uid {info.st_uid}, not {os.getuid()}")
 
 
+def _check_directory(path: Path) -> None:
+    """Require an owned real directory without following a symlink."""
+    try:
+        info = path.lstat()
+    except OSError as error:
+        raise AgentSocketError("not-found", f"{path} is not accessible: {error.strerror or error}") from error
+    if stat.S_ISLNK(info.st_mode):
+        raise AgentSocketError("forbidden", f"{path} is a symlink")
+    if info.st_uid != os.getuid():
+        raise AgentSocketError("forbidden", f"{path} belongs to uid {info.st_uid}, not {os.getuid()}")
+    if not stat.S_ISDIR(info.st_mode):
+        raise AgentSocketError("protocol", f"{path} is not a directory")
+
+
 def _read_meta(directory: Path) -> dict[str, Any]:
     meta_path = directory / "meta.json"
     _check_owner(meta_path)
@@ -446,13 +482,26 @@ def _read_meta(directory: Path) -> dict[str, Any]:
         info = meta_path.lstat()
         if not stat.S_ISREG(info.st_mode):
             raise AgentSocketError("protocol", f"{meta_path} is not a regular file")
+        if info.st_size > MAX_META_BYTES:
+            raise AgentSocketError(
+                "protocol", f"{meta_path} exceeds the {MAX_META_BYTES}-byte metadata limit"
+            )
         descriptor = os.open(meta_path, os.O_RDONLY | os.O_NOFOLLOW)
         try:
-            raw = os.read(descriptor, 1024 * 1024)
+            opened = os.fstat(descriptor)
+            if not stat.S_ISREG(opened.st_mode):
+                raise AgentSocketError("protocol", f"{meta_path} is not a regular file")
+            if opened.st_size > MAX_META_BYTES:
+                raise AgentSocketError(
+                    "protocol", f"{meta_path} exceeds the {MAX_META_BYTES}-byte metadata limit"
+                )
+            raw = os.read(descriptor, MAX_META_BYTES + 1)
         finally:
             os.close(descriptor)
     except OSError as error:
         raise AgentSocketError("not-found", f"{meta_path} is not accessible: {error.strerror or error}") from error
+    if len(raw) > MAX_META_BYTES:
+        raise AgentSocketError("protocol", f"{meta_path} exceeds the {MAX_META_BYTES}-byte metadata limit")
     try:
         meta = json.loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -713,13 +762,20 @@ class AgentSockets:
             _check_owner(self.root)
         sessions: list[dict[str, Any]] = []
         for entry in self._entries():
-            record: dict[str, Any] = {"session": entry.name, "stale": False, "labels": {}}
+            record: dict[str, Any] = {
+                "session": entry.name,
+                "path": os.path.abspath(entry),
+                "stale": False,
+                "labels": {},
+                "animal": None,
+            }
             try:
                 _check_owner(entry)
                 if not entry.is_dir():
                     raise AgentSocketError("protocol", "not a directory")
                 meta = _read_meta(entry)
                 labels = _meta_labels(meta)
+                session = Session(name=entry.name, directory=entry, meta=meta)
                 record.update(
                     {
                         # Numeric meta.json fields never leave as inf/nan: a
@@ -729,8 +785,9 @@ class AgentSockets:
                         "instanceId": meta.get("instanceId"),
                         "startedAt": meta.get("startedAt"),
                         "name": meta.get("name"),
+                        "animal": session.animal,
                         "labels": labels,
-                        "identity": Session(name=entry.name, directory=entry, meta=meta).identity,
+                        "identity": session.identity,
                         "title": meta.get("title"),
                         "cwd": meta.get("cwd"),
                         "columns": _safe_int(meta.get("columns")),
@@ -782,6 +839,164 @@ class AgentSockets:
                 record["live"] = False
             sessions.append(record)
         return sessions
+
+    def _metadata_only_record(self, entry: Path) -> dict[str, Any]:
+        """Validate one discovery directory without opening in/out sockets.
+
+        The returned record has a stable shape for both present and stale
+        entries. Presence is a metadata-only judgement: owner and file checks,
+        a bounded regular meta.json read, a live konsolePid and owned socket
+        nodes (``in`` and ``out``) without connecting to either socket.
+        """
+        path = os.path.abspath(entry)
+        record: dict[str, Any] = {
+            "session": entry.name,
+            "path": path,
+            "id": None,
+            "sessionId": None,
+            "instanceId": None,
+            "identity": None,
+            "startedAt": None,
+            "name": None,
+            "title": None,
+            "animal": None,
+            "project": None,
+            "role": None,
+            "agent": None,
+            "model": None,
+            "labels": {},
+            "cwd": None,
+            "columns": 0,
+            "rows": 0,
+            "shellPid": 0,
+            "konsolePid": 0,
+            "windowId": 0,
+            "bracketedPaste": None,
+            "status": "stale",
+            "reason": None,
+        }
+        try:
+            _check_directory(entry)
+            root_abs = Path(os.path.abspath(self.root))
+            if Path(path).parent != root_abs:
+                raise AgentSocketError("forbidden", "session path is outside the discovery root")
+            meta = _read_meta(entry)
+            labels = _meta_labels(meta)
+            session = Session(name=entry.name, directory=entry, meta=meta)
+            instance_id = meta.get("instanceId")
+            record.update(
+                {
+                    "id": _finite_number(meta.get("id")),
+                    "sessionId": _finite_number(meta.get("sessionId", meta.get("id"))),
+                    "instanceId": str(instance_id) if isinstance(instance_id, str) and instance_id else None,
+                    "identity": session.identity,
+                    "startedAt": meta.get("startedAt") if isinstance(meta.get("startedAt"), str) else None,
+                    "name": meta.get("name") if isinstance(meta.get("name"), str) else None,
+                    "title": meta.get("title") if isinstance(meta.get("title"), str) else None,
+                    "animal": session.animal,
+                    "project": labels.get("project"),
+                    "role": labels.get("role"),
+                    "agent": labels.get("agent"),
+                    "model": None,
+                    "labels": labels,
+                    "cwd": meta.get("cwd") if isinstance(meta.get("cwd"), str) and meta.get("cwd") else None,
+                    "columns": _safe_int(meta.get("columns")),
+                    "rows": _safe_int(meta.get("rows")),
+                    "shellPid": _safe_int(meta.get("shellPid")),
+                    "konsolePid": _meta_pid(meta),
+                    "windowId": _safe_int(meta.get("windowId")),
+                    "bracketedPaste": meta.get("bracketedPaste")
+                    if isinstance(meta.get("bracketedPaste"), bool)
+                    else None,
+                }
+            )
+            if not _pid_alive(record["konsolePid"]):
+                raise AgentSocketError("stale", "the Konsole process is not running")
+            for channel in ("in", "out"):
+                if not _socket_ok(entry / channel):
+                    raise AgentSocketError("stale", f"the {channel} socket is missing")
+            # A directory can be disabled and re-enabled while metadata is
+            # being validated. Re-read only metadata; never open the sockets.
+            current_meta = _read_meta(entry)
+            current_session = Session(name=entry.name, directory=entry, meta=current_meta)
+            current_labels = _meta_labels(current_meta)
+            if (
+                current_session.identity != record["identity"]
+                or current_labels != labels
+                or current_session.animal != record["animal"]
+            ):
+                raise AgentSocketError("stale", "the session changed while inventory was read")
+            record["status"] = "present"
+            record["reason"] = None
+        except AgentSocketError as error:
+            record["status"] = "stale"
+            record["reason"] = error.message
+        return record
+
+    def inventory(self) -> dict[str, Any]:
+        """Return the versioned metadata-only JSON inventory contract.
+
+        Never opens the ``in`` or ``out`` sockets and never reads terminal
+        contents. Each record carries the exact absolute discovery directory
+        path, structured nullable animal label, explicit project/role/agent
+        labels (null when unknown), always-null model, stable identity and a
+        ``present``/``stale`` status with a reason.
+        """
+        if self.root.exists():
+            _check_directory(self.root)
+        records = [self._metadata_only_record(entry) for entry in self._entries()]
+        return {
+            "inventoryVersion": INVENTORY_VERSION,
+            "generatedAt": _inventory_timestamp(),
+            "availabilityBasis": INVENTORY_AVAILABILITY_BASIS,
+            "sessions": records,
+        }
+
+    def revalidate_path(self, path: str, expected_identity: str) -> dict[str, Any]:
+        """Revalidate one absolute discovery path against an expected identity.
+
+        This is the pre-Copy-path check for inventory consumers: it validates
+        the path is a direct non-hidden child of the runtime root, re-runs the
+        metadata-only validation and compares the current lifetime identity
+        (instanceId or legacy identity) without opening either socket. A
+        reused or replaced directory returns a stale record with valid=false.
+        """
+        if not isinstance(path, str) or not path or not isinstance(expected_identity, str) or not expected_identity:
+            raise AgentSocketError("bad-request", "path and a non-empty expected identity are required")
+        root_abs = Path(os.path.abspath(self.root))
+        candidate = Path(os.path.abspath(path))
+        if (
+            not Path(path).is_absolute()
+            or str(candidate) != path
+            or candidate.parent != root_abs
+            or candidate.name.startswith(".")
+            or candidate.name in ("", ".", "..")
+        ):
+            raise AgentSocketError("forbidden", f"{path!r} is not an exact session directory path under {self.root}")
+        if self.root.exists():
+            _check_directory(self.root)
+        record = self._metadata_only_record(candidate)
+        identity_matches = record["identity"] == expected_identity
+        if record["status"] == "present" and not identity_matches:
+            record = {
+                **record,
+                "status": "stale",
+                "reason": (
+                    f"session identity is {record['identity']!r}, expected {expected_identity!r}"
+                ),
+            }
+        valid = record["status"] == "present" and identity_matches
+        return {
+            "inventoryVersion": INVENTORY_VERSION,
+            "generatedAt": _inventory_timestamp(),
+            "availabilityBasis": INVENTORY_AVAILABILITY_BASIS,
+            "expectedIdentity": expected_identity,
+            "identityMatches": identity_matches,
+            "valid": valid,
+            "status": record["status"],
+            "reason": record["reason"],
+            "session": record,
+        }
 
     def resolve_labels(
         self,

@@ -1,0 +1,187 @@
+<!-- SPDX-FileCopyrightText: 2026 Ilya Glazkov <santarinto@gmail.com> -->
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+# Read-only session inventory contract
+
+External consumers such as a Plasma tray applet or dashboard can read a
+versioned, metadata-only JSON inventory of enabled Konsole Agent Sockets
+sessions without becoming an interactive terminal client. The contract is
+implemented by the same `AgentSockets` code as MCP and the JSON CLI:
+
+- Python: `AgentSockets().inventory()` and
+  `AgentSockets().revalidate_path(path, identity)`;
+- CLI: `konsole-agent-discover inventory` and
+  `konsole-agent-discover revalidate --path ... --identity ...`.
+
+This is not a web service and has no network listener. A consumer runs the
+module or CLI locally as the same user as Konsole and reads `stdout` JSON.
+
+`inventory` **never opens the `in` or `out` sockets** and never reads screen
+contents, scrollback, terminal emulation state, command history or foreground
+process state. It only reads filesystem metadata and the bounded regular
+`meta.json` file, checks ownership and file types, and checks whether
+`konsolePid` is alive with `kill(pid, 0)`. `availabilityBasis` is therefore
+always `"metadata-only"`.
+
+## Envelope
+
+```json
+{
+  "inventoryVersion": 1,
+  "generatedAt": "2027-01-01T12:34:56.789Z",
+  "availabilityBasis": "metadata-only",
+  "sessions": []
+}
+```
+
+- `inventoryVersion`: integer contract version, currently `1`. New additive
+  fields do not bump it; breaking changes would bump it.
+- `generatedAt`: UTC ISO-8601 timestamp with millisecond precision and `Z`,
+  generated once per snapshot.
+- `availabilityBasis`: always `"metadata-only"`.
+- `sessions`: array sorted by natural directory name, including both present
+  and stale discovery entries. A missing runtime root yields an empty array,
+  not an error.
+
+Each session object has a stable shape in both `present` and `stale` states:
+
+```json
+{
+  "session": "ai-server-4c1e9a2b",
+  "path": "/run/user/1000/konsole-agent/ai-server-4c1e9a2b",
+  "id": 1,
+  "sessionId": 1,
+  "instanceId": "6f5a4b3c-2d1e-4f0a-9b8c-7d6e5f4a3b2c",
+  "identity": "6f5a4b3c-2d1e-4f0a-9b8c-7d6e5f4a3b2c",
+  "startedAt": "2027-01-01T12:00:00.000Z",
+  "name": "ai-server",
+  "title": "fox — ai-server : zsh",
+  "animal": "fox",
+  "project": "ai-server",
+  "role": "deepseek",
+  "agent": "deepseek",
+  "model": null,
+  "labels": {
+    "project": "ai-server",
+    "role": "deepseek",
+    "agent": "deepseek"
+  },
+  "cwd": "/home/example/projects/ai-server",
+  "columns": 120,
+  "rows": 34,
+  "shellPid": 12345,
+  "konsolePid": 12300,
+  "windowId": 1,
+  "bracketedPaste": false,
+  "status": "present",
+  "reason": null
+}
+```
+
+A complete two-session example, including a stale row, is committed at
+[`docs/examples/session-inventory.json`](examples/session-inventory.json).
+
+## Field semantics
+
+| Field | Source and meaning |
+| --- | --- |
+| `session` | Discovery directory name (`<session-base>-<8-hex-hash>` for current plugins, or a legacy name). This is an alias/path component, not a lifetime identity. |
+| `path` | Absolute, validated path of that discovery directory. Use it for **Copy socket path**; revalidate before copying (see below). |
+| `id`, `sessionId` | Konsole session id from `meta.json` (`sessionId` falls back to legacy `id`). |
+| `instanceId` | Plugin-generated UUID of one enabled-socket lifetime, or `null` for legacy metadata without it. |
+| `identity` | Stable lifetime identity: `instanceId` when present, otherwise `legacy-pid:<konsolePid>`. Compare this value on revalidation. |
+| `startedAt` | Plugin enable timestamp string from `meta.json`, or `null`. |
+| `name` | Human-readable session name from `meta.json`, or `null`. |
+| `title` | Current terminal title from `meta.json` (may include an animal prefix), or `null`. Never infer other fields from it. |
+| `animal` | Structured nullable animal label allocated by the plugin for this socket lifetime, e.g. `"fox"`. `null` when the plugin did not allocate one: `AnimalTabTitles=false`, opt-out, a tab renamed manually before allocation, an allocation released after a manual rename, legacy metadata without the additive field, or invalid metadata. Never inferred from `title`. |
+| `project`, `role`, `agent` | Explicit labels from `KONSOLE_AGENT_PROJECT`, `KONSOLE_AGENT_ROLE`, `KONSOLE_AGENT_AGENT` at enable time. Unknown labels are `null`; they are never guessed from cwd, title, process or screen. `labels` contains only the non-null keys. |
+| `model` | Always `null`. The plugin reads no model identity; consumers must not invent one. |
+| `cwd`, `columns`, `rows`, `shellPid`, `konsolePid`, `windowId`, `bracketedPaste` | Existing discovery metadata, with safe defaults (`null` or `0`) when missing/invalid. |
+| `status` | `"present"` or `"stale"`. `present` means the entry passed the metadata-only checks below; it does **not** mean the `out` socket answered an interactive probe. |
+| `reason` | `null` when `present`; a human-readable stale reason otherwise. |
+
+The contract intentionally has **no busy state, context usage, model or
+prompt/command state** field. Those require interactive probing or data the
+plugin does not expose; leave them absent rather than fabricating values.
+
+## Presence, validation and stale reasons
+
+An entry is `present` only when all of these metadata-only checks pass:
+
+1. The runtime root is an owned real directory, not a symlink.
+2. The entry is an owned real directory, not a symlink (owner is the current
+   uid).
+3. `meta.json` is an owned regular file, not a symlink, at most 1 MiB, and
+   valid JSON describing an object.
+4. `konsolePid` is a positive in-range pid that is currently alive.
+5. `in` and `out` exist as owned Unix socket nodes, not symlinks. Neither is
+   connected to or probed.
+6. `meta.json` is read again after the checks; if `identity`, explicit labels
+   or `animal` changed during validation (for example the directory was
+   disabled and re-enabled), the entry is marked stale.
+
+Validation failures produce `status: "stale"` and a `reason` such as a
+symlink/owner/type error, malformed or oversized metadata, missing metadata,
+a dead Konsole process, a missing socket, or a concurrent session change.
+`session` and `path` are always populated; fields successfully read before a
+later failure may remain populated (for example `identity` of a dead-pid
+entry), while missing or malformed fields use `null`/`0` defaults. Stale
+entries are never opened, connected to or modified by the inventory call.
+
+The local plugin's `meta.json` version remains `1`: `animal` is an additive
+nullable field, and older metadata without it yields `animal: null`. New
+consumers must accept absent fields and legacy `identity` values. Existing
+`list` output stays additive: `path` and `animal` are added without renaming
+or removing old fields. `list_sessions` still probes `out` for its `live`
+field; use `inventory` when metadata-only access is required.
+
+## Revalidate before copying a path
+
+A discovery directory path can be removed when sockets are disabled or
+Konsole exits, and a later enable/restart can allocate the same path to a
+different socket lifetime. A remembered path is therefore a hint, not an
+identity. Before putting a path on the clipboard or reusing a stored path:
+
+1. Read it from an inventory row with `status: "present"` and a non-null
+   `identity`.
+2. Immediately before the copy/use, run the metadata-only revalidation:
+
+```sh
+konsole-agent-discover revalidate \
+    --path "$INVENTORY_PATH" --identity "$INVENTORY_IDENTITY"
+```
+
+or in Python:
+
+```python
+result = AgentSockets().revalidate_path(path, identity)
+if not (result["valid"] and result["identityMatches"] and result["session"]["status"] == "present"):
+    # Refresh inventory; do not copy or use the stale path.
+    ...
+```
+
+`revalidate` returns:
+
+```json
+{
+  "inventoryVersion": 1,
+  "generatedAt": "2027-01-01T12:34:57.123Z",
+  "availabilityBasis": "metadata-only",
+  "expectedIdentity": "6f5a4b3c-2d1e-4f0a-9b8c-7d6e5f4a3b2c",
+  "identityMatches": true,
+  "valid": true,
+  "status": "present",
+  "reason": null,
+  "session": { "...": "same record shape as inventory" }
+}
+```
+
+The CLI exits `0` only when `valid` is `true` (present and identity matches),
+and exits `1` for a stale/mismatched result (it still prints the JSON) or for
+a request error. The path must be the exact absolute directory path returned by
+inventory, directly under the runtime root; relative paths, traversal,
+symlinks and paths outside the root are rejected. A replaced or reused
+directory keeps its name but changes `identity` (or disappears), so
+`identityMatches` becomes `false`/`valid` becomes `false`. Revalidation is
+still a point-in-time check with no lock: the session can close immediately
+after it, so a client that later drives a session should verify its identity
+again rather than trusting a copied path as durable state.
