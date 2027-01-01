@@ -26,6 +26,19 @@ def _cli_json(argv: list[str]) -> tuple[int, object]:
     return code, json.loads(buffer.getvalue())
 
 
+def _forbid_sockets():
+    from unittest.mock import patch
+
+    def fail(*_args, **_kwargs):
+        raise AssertionError("metadata-only CLI inventory must not open a socket")
+
+    return (
+        patch("konsole_agent_mcp.protocol.FrameConnection.connect", fail),
+        patch("konsole_agent_mcp.protocol.AgentSockets._probe", staticmethod(fail)),
+        patch("konsole_agent_mcp.protocol.socket.socket", fail),
+    )
+
+
 def verify(root: Path, instance_deepseek: str, instance_astra: str) -> None:
     client = AgentSockets(root=root)
     all_sessions = client.list_sessions()
@@ -71,7 +84,45 @@ def verify(root: Path, instance_deepseek: str, instance_astra: str) -> None:
         and resolved["name"],
         (code, resolved),
     )
-    print("DISCOVERY QA verify filters/resolve/CLI OK")
+
+    # Metadata-only inventory contract: no socket connections while listing or
+    # revalidating, absolute paths, structured animal, explicit labels/unknowns.
+    patches = _forbid_sockets()
+    for patcher in patches:
+        patcher.start()
+    try:
+        code, inventory = _cli_json(["inventory"])
+        check(code == 0, (code, inventory))
+        check(inventory.get("inventoryVersion") == 1, inventory)
+        check(inventory.get("availabilityBasis") == "metadata-only", inventory)
+        check(isinstance(inventory.get("generatedAt"), str) and inventory["generatedAt"].endswith("Z"), inventory)
+        entries = inventory.get("sessions", [])
+        check(len(entries) == 3, entries)
+        instances = {entry["instanceId"] for entry in entries}
+        check(None not in instances and len(instances) == 3, entries)
+        check({instance_deepseek, instance_astra} <= instances, entries)
+        by_instance = {entry["instanceId"]: entry for entry in entries}
+        for entry in entries:
+            check(isinstance(entry["path"], str) and Path(entry["path"]).is_absolute(), entry)
+            check(Path(entry["path"]).parent == root, entry)
+            check(entry["identity"] == entry["instanceId"], entry)
+            check(entry["status"] == "present" and entry["reason"] is None, entry)
+            check(isinstance(entry["animal"], str) and bool(entry["animal"]), entry)
+            check(entry["model"] is None, entry)
+            check(entry["project"] == entry["labels"].get("project"), entry)
+            check(entry["agent"] == entry["labels"].get("agent"), entry)
+            check(entry["role"] == entry["labels"].get("role"), entry)
+        current = by_instance[instance_deepseek]
+        revalidated = client.revalidate_path(current["path"], current["identity"])
+        check(revalidated["valid"] is True and revalidated["status"] == "present", revalidated)
+        code, cli_revalidated = _cli_json(
+            ["revalidate", "--path", current["path"], "--identity", current["identity"]]
+        )
+        check(code == 0 and cli_revalidated["valid"] is True, (code, cli_revalidated))
+    finally:
+        for patcher in reversed(patches):
+            patcher.stop()
+    print("DISCOVERY QA metadata-only inventory/revalidate CLI OK")
 
 
 def ambiguous(root: Path) -> None:

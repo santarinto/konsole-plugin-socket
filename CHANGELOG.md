@@ -9,8 +9,73 @@ built against; see README.
 
 ## [Unreleased]
 
+### Added
+
+- Read-only metadata-only session inventory contract for external consumers:
+  `AgentSockets.inventory()` and `konsole-agent-discover inventory` return a
+  versioned JSON envelope (`inventoryVersion`, UTC `generatedAt`,
+  `availabilityBasis: "metadata-only"`) with validated absolute session
+  `path`, stable `identity`, nullable structured `animal`, explicit nullable
+  `project`/`role`/`agent` labels (unknown values are `null`), `model` always
+  `null`, existing metadata and `present`/`stale` status with a reason. It
+  never opens `in`/`out`, never reads terminal contents, validates ownership,
+  file types, symlinks, metadata size/JSON, live Konsole pid and socket nodes,
+  and detects metadata identity changes during a read.
+  `revalidate --path ... --identity ...` / `revalidate_path()` rechecks a path
+  and expected lifetime identity immediately before copying or reuse, rejecting replaced or reused
+  directories (KPLS-60).
+- Plugin `meta.json` now includes an additive nullable `animal` field carrying
+  the plugin-allocated animal label from tab-title state; it is `null` when
+  animal titles are off, a tab was renamed manually, the allocation was
+  released, or metadata is legacy/invalid. Metadata `version` stays `1`.
+  Existing `list_sessions` / CLI `list` output adds `path` and `animal`
+  without renaming fields, and `resolve` adds `animal`; metadata reads are
+  bounded to 1 MiB (KPLS-60).
+- Contract documentation and machine-readable example in
+  `docs/session-inventory.md` and `docs/examples/session-inventory.json`, with
+  unit fixtures for animal on/off/manual-rename/legacy, invalid/missing/
+  oversized metadata, dead/stale/reused instances, ownership/type/symlink
+  errors and zero socket connections; isolated Xvfb QA covers live animal
+  metadata and the inventory/revalidate CLI (KPLS-60).
+
 ### Fixed
 
+- PR #22 follow-up: no-follow directory `open()` returning `ENOTDIR` for a
+  symlink is now classified via a no-follow fd-relative stat as a forbidden
+  symlink instead of a plain non-directory; both `ELOOP` and `ENOTDIR` paths
+  are covered. JSON-escaped lone surrogates (`Cs`) in `instanceId`/labels are
+  rejected, corrupt surrogate metadata/path/error strings are sanitized or
+  safely escaped for strict UTF-8 CLI output while normal Unicode is
+  preserved, and `inventory`/`revalidate` now distinguish a truly missing root
+  (`ENOENT`, empty inventory / stale revalidation) from `EACCES`, `EIO`,
+  `ENOTDIR` and other failures, which propagate instead of looking empty
+  (KPLS-60).
+- PR #22 review follow-up: metadata-only inventory now opens the runtime root
+  and each session directory through no-follow directory descriptors, performs
+  fd-relative `meta.json`/socket stat and open (still never connecting to
+  `in`/`out`), and verifies the root and session pathnames still point to the
+  checked inodes before reporting `present`; swapped-in outside-root symlinks
+  or replacement directories are stale. `resolve()` and `Session.identity` now
+  enforce the same strict `instanceId` validation on every lookup path, with
+  absent/null still the legacy fallback (KPLS-60).
+- PR #22 review follow-up: `AgentSessionBridge` retains the intended
+  `animal` state when a metadata write fails and retries publication after a
+  recoverable write error instead of rolling back while the plugin allocation
+  changed. A live enabled tab renamed manually through the Konsole UI or D-Bus
+  now releases its animal allocation, restores only its own format, clears
+  `meta.json` `animal` while preserving the manual title, and avoids recursive
+  programmatic title updates; before-enable manual rename and
+  `AnimalTabTitles=false` regressions stay intact (KPLS-60).
+- Metadata-only inventory validation now rejects malformed `instanceId` values
+  (objects, arrays, numbers, booleans, empty/whitespace-padded strings, overlong
+  strings and control/bidi strings) as stale with `null` `instanceId`/`identity`
+  instead of coercing them into an identity string; absent or `null`
+  `instanceId` remains the documented `legacy-pid:<konsolePid>` fallback with
+  its pid-reuse limitation. `list_sessions` and instance-id resolution reject
+  malformed shapes the same way. `_read_meta` checks the opened file's owner
+  via `fstat` and uses `O_NONBLOCK` on Unix so a regular `meta.json` swapped to
+  a FIFO between stat and open cannot freeze inventory (KPLS-60 review
+  follow-up).
 - MCP server: `create_session` now reaches the session bus even when the
   server was launched without `DBUS_SESSION_BUS_ADDRESS` (scrubbed client
   environment): `qdbus6` calls default to

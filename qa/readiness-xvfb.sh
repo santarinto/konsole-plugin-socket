@@ -32,6 +32,28 @@ assert_no_err_socket() {
     [[ -S "$directory/out" ]] || qa_fail "нет сокета out в сессии $session"
 }
 
+ui_rename_session() {
+    local session=$1 marker=$2 dialog=
+    qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession "$session"
+    qa_focus_window "$WINDOW_ID"
+    xdotool_qa mousemove 450 200 click 1
+    xdotool_qa key --clearmodifiers ctrl+alt+s
+    for _ in $(seq 1 50); do
+        dialog=$(xdotool_qa getwindowfocus 2>/dev/null || true)
+        if [[ -n $dialog && $dialog != "$WINDOW_ID" ]]; then
+            break
+        fi
+        sleep 0.1
+    done
+    [[ -n $dialog && $dialog != "$WINDOW_ID" ]] \
+        || qa_fail "диалог переименования вкладки не открылся"
+    sleep 0.2
+    xdotool_qa key --clearmodifiers ctrl+a
+    xdotool_qa type --delay 20 "$marker"
+    xdotool_qa key Return
+    sleep 0.2
+}
+
 qa_start_konsole --show-tabbar
 
 stage runtime-absent
@@ -79,6 +101,26 @@ assert_no_err_socket 1
 stage animal-title
 python3 "$SCRIPT_DIR/readiness_check.py" animal-title "$(session_dir 1)" on
 python3 "$SCRIPT_DIR/readiness_check.py" animal-title "$(session_dir 1)" pair "$(session_dir 2)"
+
+stage animal-manual-ui-write-failure
+dir2=$(session_dir 2)
+old_animal=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["animal"])' "$dir2/meta.json")
+# A read-only session directory makes metadata publication fail. Renaming the
+# live tab through Konsole's Rename Tab dialog must retain the intended released
+# animal state and republish once the directory becomes writable again.
+chmod 0500 "$dir2"
+ui_rename_session 2 "MANUAL_UI_RENAME"
+python3 "$SCRIPT_DIR/readiness_check.py" wait-displayed-title \
+    "org.kde.konsole-$KONSOLE_PID" 2 "MANUAL_UI_RENAME"
+sleep 0.8
+python3 "$SCRIPT_DIR/readiness_check.py" check-meta-rename-failed \
+    "$dir2" "$old_animal" "MANUAL_UI_RENAME"
+chmod 0700 "$dir2"
+python3 "$SCRIPT_DIR/readiness_check.py" wait-meta-rename \
+    "$dir2" "MANUAL_UI_RENAME" none
+python3 "$SCRIPT_DIR/readiness_check.py" wait-displayed-title \
+    "org.kde.konsole-$KONSOLE_PID" 2 "MANUAL_UI_RENAME"
+
 printf '\n[AgentSockets]\nAnimalTabTitles=false\n' >> "$TMP_DIR/config/konsolerc"
 qa_new_session 1 3
 qa_enable_session 1 3 450 200
@@ -87,13 +129,36 @@ qa_disable_session 1 3 450 200
 # Back to session 1: its hidden view would not track window resizes in meta-watch.
 qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
 printf '[KonsoleWindow]\nEnableSecuritySensitiveDBusAPI=true\n' > "$TMP_DIR/config/konsolerc"
+
+stage animal-manual-before-enable
+qa_new_session 1 4
+ui_rename_session 4 "MANUAL_BEFORE_ENABLE"
+python3 "$SCRIPT_DIR/readiness_check.py" wait-displayed-title \
+    "org.kde.konsole-$KONSOLE_PID" 4 "MANUAL_BEFORE_ENABLE"
+qa_enable_session 1 4 450 200
+python3 "$SCRIPT_DIR/readiness_check.py" before-enable-manual-title \
+    "$(session_dir 4)" "org.kde.konsole-$KONSOLE_PID" 4 "MANUAL_BEFORE_ENABLE"
+qa_disable_session 1 4 450 200
+qa_close_session 4
+qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
+
 # Visible-title check on a freshly enabled session, before any input to it:
 # the displayed title and the window caption must already carry the animal.
+# Session 4 was just closed; Konsole reuses the lowest free session id.
 qa_new_session 1 4
 qa_enable_session 1 4 450 200
 python3 "$SCRIPT_DIR/readiness_check.py" animal-displayed "$(session_dir 4)" "org.kde.konsole-$KONSOLE_PID" "$WINDOW_ID"
+
+stage animal-manual-dbus
+python3 "$SCRIPT_DIR/readiness_check.py" animal-rename-dbus \
+    "$(session_dir 4)" "org.kde.konsole-$KONSOLE_PID" 4 "MANUAL_DBUS_RENAME"
 qa_disable_session 1 4 450 200
 qa_dbus /Windows/1 org.kde.konsole.Window.setCurrentSession 1
+assert_no_err_socket 1
+
+stage animal-manual-dbus-format
+python3 "$SCRIPT_DIR/readiness_check.py" animal-rename-dbus-format \
+    "$(session_dir 1)" "org.kde.konsole-$KONSOLE_PID" 1 "MANUAL_DBUS_FORMAT"
 assert_no_err_socket 1
 
 stage meta-concurrent
@@ -162,4 +227,4 @@ kill "$KONSOLE_PID" 2>/dev/null || true
 wait "$KONSOLE_PID" 2>/dev/null || true
 KONSOLE_PID=
 
-printf 'READINESS QA OK: runtime/err absent, xdotool input, scroll update+isolation, wire errors, busy, protocol extensions, concurrent meta.json, stale PID sweep, version mismatch refusal\n'
+printf 'READINESS QA OK: runtime/err absent, xdotool input, scroll update+isolation, wire errors, busy, protocol extensions, animal manual rename/UI/DBus/write-retry/before-enable, concurrent meta.json, stale PID sweep, version mismatch refusal\n'

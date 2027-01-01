@@ -99,6 +99,7 @@ bool AgentSessionBridge::start(QString *error)
     // remembered path still verify instanceId in meta.json.
     _instanceId = AgentRuntime::createInstanceId();
     _startedAt = AgentRuntime::currentStartedAt();
+    _animalName.clear();
     const QString directoryBase = AgentRuntime::sessionDirectoryBase(sessionNameBase(_controller->session()), _runtimeRoot);
     if (directoryBase.isEmpty()) {
         *error = QStringLiteral("Runtime path %1 is too long for a Unix socket").arg(_runtimeRoot);
@@ -171,6 +172,7 @@ bool AgentSessionBridge::failStart(const QString &message, QString *error)
 void AgentSessionBridge::stop()
 {
     _started = false;
+    _animalName.clear();
     _updateTimer.stop();
     _metadataTimer.stop();
     _lastMetadata.clear();
@@ -692,6 +694,27 @@ void AgentSessionBridge::updateMetadata()
     QString error;
     if (!writeMetadata(&error)) {
         qCWarning(agentSessionBridgeLog) << error;
+        scheduleMetadataUpdate();
+    }
+}
+
+void AgentSessionBridge::setAnimalName(const QString &animalName)
+{
+    const QString normalized = animalName.trimmed();
+    if (_animalName == normalized) {
+        return;
+    }
+    // Keep the intended plugin state even if this write fails: the animal
+    // allocation already changed. A later metadata write or the retry timer
+    // publishes the retained value once the filesystem recovers.
+    _animalName = normalized;
+    if (!_started) {
+        return;
+    }
+    QString error;
+    if (!writeMetadata(&error)) {
+        qCWarning(agentSessionBridgeLog) << error;
+        scheduleMetadataUpdate();
     }
 }
 
@@ -710,6 +733,8 @@ bool AgentSessionBridge::writeMetadata(QString *error)
     metadata.insert(QStringLiteral("instanceId"), _instanceId);
     metadata.insert(QStringLiteral("startedAt"), _startedAt);
     metadata.insert(QStringLiteral("name"), _sessionName);
+    metadata.insert(QStringLiteral("animal"),
+                    _animalName.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(_animalName));
     if (!_labels.isEmpty()) {
         metadata.insert(QStringLiteral("labels"), _labels);
     }

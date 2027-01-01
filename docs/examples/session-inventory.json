@@ -1,0 +1,65 @@
+{
+  "inventoryVersion": 1,
+  "generatedAt": "2027-01-01T12:34:56.789Z",
+  "availabilityBasis": "metadata-only",
+  "sessions": [
+    {
+      "session": "ai-server-4c1e9a2b",
+      "path": "/run/user/1000/konsole-agent/ai-server-4c1e9a2b",
+      "id": 1,
+      "sessionId": 1,
+      "instanceId": "6f5a4b3c-2d1e-4f0a-9b8c-7d6e5f4a3b2c",
+      "identity": "6f5a4b3c-2d1e-4f0a-9b8c-7d6e5f4a3b2c",
+      "startedAt": "2027-01-01T12:00:00.000Z",
+      "name": "ai-server",
+      "title": "fox — ai-server : zsh",
+      "animal": "fox",
+      "project": "ai-server",
+      "role": "deepseek",
+      "agent": "deepseek",
+      "model": null,
+      "labels": {
+        "project": "ai-server",
+        "role": "deepseek",
+        "agent": "deepseek"
+      },
+      "cwd": "/home/example/projects/ai-server",
+      "columns": 120,
+      "rows": 34,
+      "shellPid": 12345,
+      "konsolePid": 12300,
+      "windowId": 1,
+      "bracketedPaste": false,
+      "status": "present",
+      "reason": null
+    },
+    {
+      "session": "api-9b2f0d1e",
+      "path": "/run/user/1000/konsole-agent/api-9b2f0d1e",
+      "id": 2,
+      "sessionId": 2,
+      "instanceId": "0a1b2c3d-4e5f-4012-8394-a5b6c7d8e9f0",
+      "identity": "0a1b2c3d-4e5f-4012-8394-a5b6c7d8e9f0",
+      "startedAt": "2027-01-01T12:10:00.000Z",
+      "name": "api",
+      "title": "api : zsh",
+      "animal": null,
+      "project": "api",
+      "role": null,
+      "agent": null,
+      "model": null,
+      "labels": {
+        "project": "api"
+      },
+      "cwd": "/home/example/projects/api",
+      "columns": 120,
+      "rows": 34,
+      "shellPid": 54322,
+      "konsolePid": 54321,
+      "windowId": 2,
+      "bracketedPaste": false,
+      "status": "stale",
+      "reason": "the Konsole process is not running"
+    }
+  ]
+}
